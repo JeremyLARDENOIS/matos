@@ -139,6 +139,8 @@ interface MessageProps {
 	plain?: boolean
 	delivery?: 'pending' | 'failed'
 	queued?: boolean
+	/** Les actions de l'agent, sous son nom et avant son message. */
+	activity?: ReactNode
 	/** Arrête le run en cours pour que l'agent lise tout de suite ce message en file. */
 	onSendNow?: () => void
 	onRetry?: () => void
@@ -206,6 +208,7 @@ export function ThreadMessage({
 	plain = false,
 	delivery,
 	queued = false,
+	activity,
 	onSendNow,
 	onRetry,
 	onDiscard,
@@ -240,7 +243,13 @@ export function ThreadMessage({
 					>
 						{relativeAge(at)}
 					</time>
+					{agent ? (
+						<span className="ml-auto">
+							<CopyButton text={body} />
+						</span>
+					) : null}
 				</p>
+				{activity}
 				<div
 					className={cn(
 						'mt-1 text-[14.5px] leading-relaxed',
@@ -258,9 +267,11 @@ export function ThreadMessage({
 					onRetry={onRetry}
 					onDiscard={onDiscard}
 				/>
-				<div className="mt-0.5 flex h-7 items-center">
-					<CopyButton text={body} />
-				</div>
+				{agent ? null : (
+					<div className="mt-0.5 flex h-7 items-center">
+						<CopyButton text={body} />
+					</div>
+				)}
 			</div>
 		</li>
 	)

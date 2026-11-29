@@ -10,7 +10,11 @@ import { useIsCancelling } from '#/domain/tasks/hooks/use-cancel-run'
 import { useRunStream } from '#/domain/tasks/hooks/use-run-stream'
 import { isActiveRun, RUN_STATUS_LABEL } from '#/domain/tasks/run-agent'
 import { AgentTurn, StopButton, TurnHeader } from '#/domain/tasks/ui/agent-turn'
-import { formatElapsed } from '#/domain/tasks/ui/agent-turn-model'
+import {
+	formatElapsed,
+	groupLabel,
+	toolBlocks,
+} from '#/domain/tasks/ui/agent-turn-model'
 import { useRealtimeState } from '#/hooks/use-realtime'
 import { cn } from '#/lib/utils'
 
@@ -95,16 +99,31 @@ export function RunStatusPanel({
 	)
 }
 
+/** Le rapport final est déjà publié dans le fil : on ne le répète pas. */
+function withoutFinalReport<T extends { kind: string; seq: number }>(
+	events: ReadonlyArray<T>,
+): T[] {
+	const lastTool = Math.max(
+		-1,
+		...events.filter((e) => e.kind !== 'assistant_text').map((e) => e.seq),
+	)
+	return events.filter((e) => e.kind !== 'assistant_text' || e.seq < lastTool)
+}
+
 export function RunDetails({
 	run,
 	agent,
+	inline = false,
 }: {
 	run: Schemas.RunResponse
 	agent: Agent
+	/** Dans la bulle d'un message : ni puce de liste ni retrait. */
+	inline?: boolean
 }) {
+	const Wrapper = inline ? 'div' : 'li'
 	const [open, setOpen] = useState(false)
 	const [opened, setOpened] = useState(false)
-	const stream = useRunStream(opened ? run.id : null, false)
+	const stream = useRunStream(opened || inline ? run.id : null, false)
 	const reason =
 		(run.status === 'failed' || run.status === 'cancelled') && run.failure
 			? run.failure
@@ -113,12 +132,18 @@ export function RunDetails({
 		run.started_at && run.finished_at
 			? formatElapsed(Date.parse(run.finished_at) - Date.parse(run.started_at))
 			: null
+	const details =
+		run.status === 'succeeded'
+			? withoutFinalReport(stream.events)
+			: stream.events
+	const tools = toolBlocks(details)
+	const actions = tools.length > 0 ? groupLabel(tools) : null
 	const toggle = () => {
 		setOpen(!open)
 		setOpened(true)
 	}
 	return (
-		<li className="grid gap-1.5 pl-10">
+		<Wrapper className={cn('grid gap-1.5', !inline && 'pl-10')}>
 			<button
 				type="button"
 				aria-expanded={open}
@@ -133,6 +158,12 @@ export function RunDetails({
 					)}
 				/>
 				{took ? `Travaillé pendant ${took}` : 'Détails du run'}
+				{actions ? (
+					<>
+						<span aria-hidden="true">·</span>
+						<span>{actions}</span>
+					</>
+				) : null}
 				{run.status === 'succeeded' && took ? null : (
 					<>
 						<span aria-hidden="true">·</span>
@@ -146,17 +177,24 @@ export function RunDetails({
 			{open ? (
 				stream.loading ? (
 					<p className="m-0 text-[13px] text-muted-foreground">Chargement…</p>
-				) : stream.events.length === 0 ? (
+				) : details.length === 0 ? (
 					<p className="m-0 text-[13px] text-muted-foreground">
 						Aucun détail enregistré.
 					</p>
 				) : (
 					<AgentTurn
 						active={false}
-						events={stream.events}
+						events={details}
+						flat={inline}
 						live=""
 						header={
-							<TurnHeader agent={agent} active={false} status="Détail du run" />
+							inline ? undefined : (
+								<TurnHeader
+									agent={agent}
+									active={false}
+									status="Détail du run"
+								/>
+							)
 						}
 					/>
 				)
@@ -164,7 +202,7 @@ export function RunDetails({
 			{reason && run.status === 'cancelled' ? (
 				<InterruptedSeparator reason={reason} />
 			) : null}
-		</li>
+		</Wrapper>
 	)
 }
 

@@ -1,4 +1,6 @@
 import type { Schemas } from '#/api/api.client'
+import type { TaskStatus } from '#/domain/tasks/model'
+import type { IconStatus } from '#/domain/tasks/ui/status-icon'
 
 export type RunStatus = Schemas.RunStatusResponse
 
@@ -264,4 +266,27 @@ export function describeRunError(error: unknown): RunErrorInfo {
 		return info("Tu n'as pas le droit d'exécuter cet agent.")
 	}
 	return info("Le lancement de l'agent a échoué. Réessaie.")
+}
+
+/**
+ * Le rond d'une tâche : le dernier run dit où elle en est (en cours, en file,
+ * terminé, en échec, arrêté). Une carte déjà close garde son statut.
+ */
+export function runIconStatus(
+	card: TaskStatus,
+	latest: { status: RunStatus } | undefined,
+): IconStatus {
+	if (!latest) return card
+	switch (latest.status) {
+		case 'running':
+			return 'progress'
+		case 'queued':
+			return 'queued'
+		case 'succeeded':
+			return card === 'cancelled' ? card : 'done'
+		case 'failed':
+			return card === 'done' || card === 'cancelled' ? card : 'failed'
+		case 'cancelled':
+			return card === 'done' ? card : 'stopped'
+	}
 }

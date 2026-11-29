@@ -125,7 +125,7 @@ describe('placeRuns', () => {
 		pipeline: [],
 	})
 
-	it('puts a finished run under the last agent comment of its window', () => {
+	it('attaches a finished run to the last agent comment of its window', () => {
 		const items = placeRuns(
 			[
 				comment('h1', '2026-11-01T10:00:00Z', null),
@@ -135,8 +135,12 @@ describe('placeRuns', () => {
 			[run('r1', '2026-11-01T10:00:30Z', '2026-11-01T10:01:01Z')],
 		)
 		expect(
-			items.map((i) => (i.type === 'run' ? `run:${i.run.id}` : i.comment.id)),
-		).toEqual(['h1', 'a1', 'run:r1', 'h2'])
+			items.map((i) =>
+				i.type === 'run'
+					? `run:${i.run.id}`
+					: `${i.comment.id}:${i.runs.map((r) => r.id).join()}`,
+			),
+		).toEqual(['h1:', 'a1:r1', 'h2:'])
 	})
 
 	it('falls back to the last comment before the run ended', () => {

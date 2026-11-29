@@ -826,10 +826,18 @@ impl GithubClient {
         repository: &RepositoryRef,
         title: &str,
         body: &str,
+        author: Option<&SecretToken>,
     ) -> Result<String, GithubError> {
-        let token = self
-            .issues_token(installation_id, repository, "write")
-            .await?;
+        let app_token;
+        let token = match author {
+            Some(member) => member,
+            None => {
+                app_token = self
+                    .issues_token(installation_id, repository, "write")
+                    .await?;
+                &app_token.token
+            }
+        };
         let response = Self::send(
             self.request(
                 self.http
@@ -838,7 +846,7 @@ impl GithubClient {
                         repository.owner(),
                         repository.name()
                     )))
-                    .header(AUTHORIZATION, format!("Bearer {}", token.token.expose()))
+                    .header(AUTHORIZATION, format!("Bearer {}", token.expose()))
                     .json(&json!({ "title": title, "body": body })),
             ),
         )

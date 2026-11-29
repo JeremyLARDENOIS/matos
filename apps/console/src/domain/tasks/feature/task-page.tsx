@@ -5,7 +5,6 @@ import {
 	ArrowUp,
 	ClipboardList,
 	Layers,
-	PanelRight,
 	RotateCcw,
 } from 'lucide-react'
 import {
@@ -15,7 +14,6 @@ import {
 	useMemo,
 	useState,
 } from 'react'
-import { createPortal } from 'react-dom'
 import { EmptyState } from '#/components/layout/empty-state'
 import { InlineAlert } from '#/components/layout/inline-alert'
 import { useNotice } from '#/components/layout/notice'
@@ -25,15 +23,12 @@ import { Skeleton } from '#/components/ui/skeleton'
 import { hueOf } from '#/domain/agent-team/agent-identity'
 import { useTeamAgents } from '#/domain/agent-team/hooks/use-team-agents'
 import { TaskPlanPanel } from '#/domain/approvals/feature/task-plan-panel'
-import { TaskArtifactsPanel } from '#/domain/artifacts/feature/task-artifacts-panel'
 import { useMe } from '#/domain/identity/hooks/use-me'
 import { useProjects } from '#/domain/projects/hooks/use-projects'
-import { RunAgentDialog } from '#/domain/tasks/feature/run-agent-dialog'
 import {
 	RunDetails,
 	RunStatusPanel,
 } from '#/domain/tasks/feature/run-status-panel'
-import { SubtasksPanel } from '#/domain/tasks/feature/subtasks-panel'
 import { useAgentOf } from '#/domain/tasks/feature/use-agent-of'
 import {
 	type AgentRunOutcome,
@@ -41,7 +36,11 @@ import {
 	handoffNotice,
 	takeHandoff,
 } from '#/domain/tasks/handoff'
-import { useInterruptCard } from '#/domain/tasks/hooks/use-agent-run'
+import {
+	useInterruptCard,
+	useRefreshCard,
+	useRunCardAgent,
+} from '#/domain/tasks/hooks/use-agent-run'
 import {
 	useCancelRun,
 	useIsCancelling,
@@ -53,36 +52,32 @@ import {
 	useCard,
 	useCards,
 	useCommentCard,
-	useMoveCard,
 	useRetryComment,
 	useUpdateCard,
 } from '#/domain/tasks/hooks/use-tasks'
-import {
-	childrenOf,
-	columnOfStatus,
-	type TaskStatus,
-	toTask,
-} from '#/domain/tasks/model'
+import { childrenOf, toTask } from '#/domain/tasks/model'
 import {
 	canRunAgent,
+	describeRunError,
+	initialRunPlan,
 	isActiveRun,
 	MAX_EXTRA_REPOSITORIES,
+	runIconStatus,
+	runRequest,
 } from '#/domain/tasks/run-agent'
 import { taskPathId } from '#/domain/tasks/task-ids'
-import { STATUS_LABEL } from '#/domain/tasks/task-list'
-import { AgentAvatar } from '#/domain/tasks/ui/agent-chip'
 import { AgentMenu } from '#/domain/tasks/ui/agent-menu'
 import { StopButton } from '#/domain/tasks/ui/agent-turn'
 import { isAgentComment, placeRuns } from '#/domain/tasks/ui/agent-turn-model'
 import { AttachMenu } from '#/domain/tasks/ui/attach-menu'
 import { EditableTitle } from '#/domain/tasks/ui/editable-title'
-import { PropertiesPanel } from '#/domain/tasks/ui/properties-panel'
 import {
 	RepositoryAvatar,
 	RepositoryBadge,
 } from '#/domain/tasks/ui/repository-label'
 import { StatusIcon } from '#/domain/tasks/ui/status-icon'
 import { useStickToBottom } from '#/domain/tasks/ui/stick-to-bottom'
+import { TaskMeta } from '#/domain/tasks/ui/task-meta'
 import {
 	type Speaker,
 	Thread,
@@ -139,14 +134,6 @@ function Banner({
 	)
 }
 
-function useTopbarTarget(): HTMLElement | null {
-	const [target, setTarget] = useState<HTMLElement | null>(null)
-	useEffect(() => {
-		setTarget(document.getElementById('topbar-actions'))
-	}, [])
-	return target
-}
-
 function NotFound() {
 	return (
 		<Page>
@@ -170,7 +157,6 @@ export function TaskPage({ pathId }: Props) {
 	const id = taskPathId(pathId)
 	const detail = useCard(id)
 	const cards = useCards()
-	const move = useMoveCard()
 	const update = useUpdateCard()
 	const runningCards = useRunningCardIds()
 	const team = useTeamAgents().data?.items
@@ -178,13 +164,13 @@ export function TaskPage({ pathId }: Props) {
 	const me = useMe().data
 	const comment = useCommentCard()
 	const interrupt = useInterruptCard()
+	const relaunch = useRunCardAgent()
+	const refresh = useRefreshCard()
 	const agentOf = useAgentOf()
 	const [message, notify] = useNotice()
 	const [draft, setDraft] = useState('')
-	const [showProps, setShowProps] = useState(true)
 	const [runId, setRunId] = useState<string | null>(null)
 	const [runActive, setRunActive] = useState(false)
-	const [dialogOpen, setDialogOpen] = useState(false)
 	const client = useQueryClient()
 	const cancel = useCancelRun()
 	const retry = useRetryComment()
@@ -192,7 +178,6 @@ export function TaskPage({ pathId }: Props) {
 		runId: string
 		message: string
 	} | null>(null)
-	const topbar = useTopbarTarget()
 	const loadedRun = detail.data?.runs.find((r) => isActiveRun(r.status))
 	const adoptedSettled =
 		detail.data?.runs.some((r) => r.id === runId && !isActiveRun(r.status)) ??
@@ -293,6 +278,13 @@ export function TaskPage({ pathId }: Props) {
 		? tasks.find((t) => t.id === task.parentId)
 		: undefined
 	const kids = childrenOf(tasks, task.id)
+	const latestRun = [...detail.data.runs].sort(
+		(a, b) => Date.parse(b.created_at) - Date.parse(a.created_at),
+	)[0]
+	const failedRun =
+		latestRun?.status === 'failed' && !isActiveRun(latestRun.status)
+			? latestRun
+			: undefined
 	const activeRun = detail.data.runs.find(
 		(r) => r.id === shownRun && isActiveRun(r.status),
 	)
@@ -327,23 +319,43 @@ export function TaskPage({ pathId }: Props) {
 		follow.scrollToBottom()
 	}
 
+	const relaunchRun = () => {
+		const plan = initialRunPlan(
+			repositoryGrants,
+			(assignee?.connector_grants.length ?? 0) > 0,
+			`${task.title}\n${task.note ?? ''}`,
+		)
+		const primary = repositories[0] ?? failedRun?.repository ?? ''
+		const request = runRequest(
+			primary
+				? {
+						...plan,
+						target: 'repository',
+						repository: primary,
+						extraRepositories: repositories.slice(1),
+					}
+				: plan,
+			task.version,
+		)
+		relaunch.mutate(
+			{ path: { card_id: task.id }, body: request },
+			{
+				onSuccess: (started) => adopt({ run_id: started.run_id }),
+				onError: (error) => {
+					const info = describeRunError(error)
+					notify(info.message)
+					if (info.stale) refresh()
+				},
+			},
+		)
+		follow.scrollToBottom()
+	}
+
 	const conflictOr = (fallback: string) => (error: unknown) =>
 		notify(
 			(error as { status?: number } | null)?.status === 409
 				? 'Cette tâche a changé entre-temps, réessaie'
 				: fallback,
-		)
-
-	const changeStatus = (status: TaskStatus) =>
-		move.mutate(
-			{
-				path: { card_id: task.id },
-				body: { to: columnOfStatus(status), expected_version: task.version },
-			},
-			{
-				onSuccess: () => notify(`Statut : ${STATUS_LABEL[status]}`),
-				onError: conflictOr('Le changement de statut a échoué'),
-			},
 		)
 
 	const changeRepositories = (next: string[]) =>
@@ -403,29 +415,7 @@ export function TaskPage({ pathId }: Props) {
 
 	return (
 		<>
-			{topbar
-				? createPortal(
-						<button
-							type="button"
-							aria-label={
-								showProps ? 'Masquer les propriétés' : 'Afficher les propriétés'
-							}
-							onClick={() => setShowProps(!showProps)}
-							className="grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground"
-						>
-							<PanelRight aria-hidden="true" className="size-4" />
-						</button>,
-						topbar,
-					)
-				: null}
-			<div
-				className={cn(
-					'grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] leading-[1.4]',
-					showProps
-						? 'grid-cols-[minmax(0,1fr)_256px]'
-						: 'grid-cols-[minmax(0,1fr)]',
-				)}
-			>
+			<div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] leading-[1.4]">
 				<section className="flex min-h-0 min-w-0 flex-col">
 					<div ref={follow.scrollRef} className="flex-1 overflow-auto">
 						<div
@@ -436,7 +426,9 @@ export function TaskPage({ pathId }: Props) {
 								<div className="flex items-start gap-3">
 									<StatusIcon
 										status={
-											runningCards.has(task.id) ? 'progress' : task.status
+											runningCards.has(task.id)
+												? 'progress'
+												: runIconStatus(task.status, latestRun)
 										}
 										className="mt-[7px] size-[18px]"
 									/>
@@ -448,31 +440,24 @@ export function TaskPage({ pathId }: Props) {
 									<span className="mt-1.5 shrink-0 font-mono text-[13px] text-muted-foreground">
 										{task.shortId}
 									</span>
-									{runnable ? (
-										<Button
-											variant="outline"
-											size="sm"
-											onClick={() => setDialogOpen(true)}
-											disabled={running}
-											className="shrink-0"
-										>
-											<RotateCcw aria-hidden="true" className="size-3.5" />
-											Relancer…
-										</Button>
-									) : null}
 								</div>
-								<div className="flex flex-wrap items-center gap-x-4 gap-y-1 pl-[30px] text-[13px] text-muted-foreground">
-									<span>{STATUS_LABEL[task.status]}</span>
-									{task.card.project ? (
-										<span>{task.card.project.name}</span>
-									) : null}
-									{task.agentId ? (
-										<span className="flex items-center gap-1.5">
-											<AgentAvatar hue={agent.hue} size={16} />
-											{agent.name}
-										</span>
-									) : null}
-								</div>
+								<TaskMeta
+									task={task}
+									author={
+										speakerOf(
+											{
+												author_subject: task.card.created_by_subject,
+												author_actor: task.card.created_by_agent
+													? `agent:${task.card.created_by_agent}`
+													: null,
+											},
+											team,
+											me,
+											agentOf,
+										).name
+									}
+									subtasks={kids}
+								/>
 							</header>
 							{task.parentId ? (
 								<Banner
@@ -490,8 +475,6 @@ export function TaskPage({ pathId }: Props) {
 									. Le résultat remonte à l'agent parent.
 								</Banner>
 							) : null}
-							<SubtasksPanel task={task} tasks={tasks} onNotify={notify} />
-							<TaskArtifactsPanel cardId={task.id} />
 							<Thread>
 								{task.note ? (
 									<ThreadMessage
@@ -524,6 +507,18 @@ export function TaskPage({ pathId }: Props) {
 											speaker={speakerOf(item.comment, team, me, agentOf)}
 											body={item.comment.body}
 											at={item.comment.created_at}
+											activity={
+												item.runs.length > 0
+													? item.runs.map((run) => (
+															<RunDetails
+																key={run.id}
+																run={run}
+																agent={agent}
+																inline
+															/>
+														))
+													: undefined
+											}
 											delivery={
 												item.comment.failed
 													? 'failed'
@@ -563,6 +558,19 @@ export function TaskPage({ pathId }: Props) {
 										stopFailure?.runId === shownRun ? stopFailure.message : null
 									}
 								/>
+							) : null}
+							{failedRun && !running && runnable ? (
+								<div className="pl-10">
+									<Button
+										variant="outline"
+										size="sm"
+										onClick={relaunchRun}
+										disabled={relaunch.isPending}
+									>
+										<RotateCcw aria-hidden="true" className="size-3.5" />
+										Relancer
+									</Button>
+								</div>
 							) : null}
 							<TaskPlanPanel cardId={task.id} agentName={agent.name} />
 						</div>
@@ -673,42 +681,7 @@ export function TaskPage({ pathId }: Props) {
 						</form>
 					</div>
 				</section>
-				{showProps ? (
-					<PropertiesPanel
-						task={task}
-						agent={agent}
-						agents={(team ?? []).map((a) => ({
-							id: a.id,
-							name: agentOf(a.id).name,
-						}))}
-						subtasks={kids}
-						busy={move.isPending}
-						assigning={update.isPending}
-						running={running}
-						onStatus={changeStatus}
-						onAssign={changeAssignee}
-						onClose={() => setShowProps(false)}
-					/>
-				) : null}
 			</div>
-			{runnable && task.agentId ? (
-				<RunAgentDialog
-					key={`${task.agentId}:${repositoryGrants.join(',')}`}
-					cardId={task.id}
-					version={task.version}
-					agentId={task.agentId}
-					agentName={agent.name}
-					repositoryGrants={repositoryGrants}
-					hasConnectors={(assignee?.connector_grants.length ?? 0) > 0}
-					taskText={`${task.title}\n${task.note ?? ''}`}
-					open={dialogOpen}
-					onOpenChange={setDialogOpen}
-					onStarted={(id) => {
-						setRunId(id)
-						setRunActive(true)
-					}}
-				/>
-			) : null}
 			<Toast message={message} />
 		</>
 	)

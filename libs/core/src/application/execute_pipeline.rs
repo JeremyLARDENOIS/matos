@@ -1991,6 +1991,20 @@ impl<T: TaskRunner, H: CodeHost> ExecutePipeline<T, H> {
             .collect();
         let proposed = parse_issues(text, &allowed);
         let mut lines = proposed.refused;
+        let run = &context.run;
+        let author = self
+            .usecase
+            .member_git_token(
+                run.organization_id,
+                &run.initiated_by,
+                chrono::Duration::minutes(5),
+                host,
+            )
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!(run_id = %run.id, %error, "the member's GitHub token is unusable, the App opens the issues");
+                None
+            });
         for draft in proposed.drafts {
             let opened = host
                 .create_issue(
@@ -1999,6 +2013,7 @@ impl<T: TaskRunner, H: CodeHost> ExecutePipeline<T, H> {
                     &draft.repository,
                     &draft.title,
                     &draft.body,
+                    author.clone(),
                 )
                 .await;
             lines.push(match opened {

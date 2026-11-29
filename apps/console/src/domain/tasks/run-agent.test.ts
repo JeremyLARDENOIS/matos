@@ -6,6 +6,7 @@ import {
 	extraCandidates,
 	initialRunPlan,
 	mentionedRepository,
+	runIconStatus,
 	runRequest,
 	toggleExtra,
 	writesHint,
@@ -242,5 +243,20 @@ describe('extra repositories', () => {
 			describeRunError(new ApiRequestError(422, 'too_many_repositories', 'x'))
 				.message,
 		).toBe('Trop de dépôts : 4 dépôts supplémentaires au plus, sans doublon.')
+	})
+})
+
+describe('runIconStatus', () => {
+	it('follows the latest run, unless the card is already closed', () => {
+		expect(runIconStatus('todo', undefined)).toBe('todo')
+		expect(runIconStatus('todo', { status: 'running' })).toBe('progress')
+		expect(runIconStatus('todo', { status: 'queued' })).toBe('queued')
+		expect(runIconStatus('todo', { status: 'succeeded' })).toBe('done')
+		expect(runIconStatus('todo', { status: 'failed' })).toBe('failed')
+		expect(runIconStatus('todo', { status: 'cancelled' })).toBe('stopped')
+		expect(runIconStatus('done', { status: 'failed' })).toBe('done')
+		expect(runIconStatus('cancelled', { status: 'succeeded' })).toBe(
+			'cancelled',
+		)
 	})
 })

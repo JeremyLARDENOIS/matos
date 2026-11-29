@@ -337,10 +337,11 @@ impl CodeHost for GithubApps {
         repository: &RepositoryRef,
         title: &str,
         body: &str,
+        author: Option<SecretToken>,
     ) -> Result<String, CoreError> {
         self.required(organization_id)
             .await?
-            .create_issue(installation_id, repository, title, body)
+            .create_issue(installation_id, repository, title, body, author.as_ref())
             .await
             .map_err(|error| match error {
                 GithubError::MissingPermission("issues") => {

@@ -178,6 +178,13 @@ function blocksOf(
 	return blocks
 }
 
+/** Tous les appels d'outils du run, sous-agents compris. */
+export function toolBlocks(events: ReadonlyArray<RunStreamEvent>): ToolBlock[] {
+	return turnBlocks(events).filter(
+		(block): block is ToolBlock => block.type === 'tool',
+	)
+}
+
 /** Les appels d'outils qui se suivent forment un groupe, repliable d'un clic. */
 export function groupTools(blocks: ReadonlyArray<TurnBlock>): TurnItem[] {
 	const items: TurnItem[] = []
@@ -306,7 +313,7 @@ export function isNearBottom(
 }
 
 export type ThreadItem<C> =
-	| { type: 'comment'; comment: C }
+	| { type: 'comment'; comment: C; runs: Schemas.RunResponse[] }
 	| { type: 'run'; run: Schemas.RunResponse }
 
 interface Timed {
@@ -322,6 +329,7 @@ export function placeRuns<C extends Timed>(
 	comments: ReadonlyArray<C>,
 	runs: ReadonlyArray<Schemas.RunResponse>,
 ): ThreadItem<C>[] {
+	const before = new Map<number, Schemas.RunResponse[]>()
 	const after = new Map<number, Schemas.RunResponse[]>()
 	const finished = runs
 		.filter((run) => !isActiveRun(run.status))
@@ -336,15 +344,16 @@ export function placeRuns<C extends Timed>(
 			if (at <= end) fallback = index
 			if (isAgentComment(comment) && at >= start && at <= end) anchor = index
 		})
+		const placed = anchor >= 0 ? before : after
 		const index = anchor >= 0 ? anchor : fallback
-		after.set(index, [...(after.get(index) ?? []), run])
+		placed.set(index, [...(placed.get(index) ?? []), run])
 	}
 	const items: ThreadItem<C>[] = (after.get(-1) ?? []).map((run) => ({
 		type: 'run',
 		run,
 	}))
 	comments.forEach((comment, index) => {
-		items.push({ type: 'comment', comment })
+		items.push({ type: 'comment', comment, runs: before.get(index) ?? [] })
 		for (const run of after.get(index) ?? []) items.push({ type: 'run', run })
 	})
 	return items

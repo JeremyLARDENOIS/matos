@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderAtPath } from '#/components/layout/test-router'
 import { TaskPage } from '#/domain/tasks/feature/task-page'
@@ -13,7 +14,7 @@ import {
 import { type RunSubscriptionHandlers, realtimeStore } from '#/lib/realtime'
 import { clearAuth } from '#/store/auth.store'
 import { mockApi, withQueryClient } from '#/test-utils/api-mock'
-import { changeField, fieldValue, optionLabels } from '#/test-utils/select'
+import { changeField } from '#/test-utils/select'
 
 const realtime = vi.hoisted(() => ({
 	handlers: null as RunSubscriptionHandlers | null,
@@ -34,7 +35,6 @@ const EXTRA = ['/tasks', '/tasks/$taskId', '/agents/$agentId/{-$tab}']
 const ROOT = '11111111-aaaa-4000-8000-000000000001'
 const KID_DONE = '22222222-bbbb-4000-8000-000000000002'
 const KID_OPEN = '33333333-cccc-4000-8000-000000000003'
-const PARENT = '44444444-dddd-4000-8000-000000000004'
 
 const root = card(ROOT, {
 	title: 'Tâche racine',
@@ -139,7 +139,7 @@ describe('TaskPage', () => {
 		).toBe(true)
 	})
 
-	it('renders the card, its comments, properties and sub-tasks', async () => {
+	it('renders the card, its comments and properties', async () => {
 		mockApi(BASE)
 		await open(ROOT)
 		expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe(
@@ -149,18 +149,12 @@ describe('TaskPage', () => {
 		expect(screen.getByText('Contexte détaillé')).toBeTruthy()
 		expect(screen.getByText('Premier commentaire')).toBeTruthy()
 		expect(screen.getByText('Nathaël')).toBeTruthy()
-		expect(await screen.findByText('1 / 2 terminées')).toBeTruthy()
-		const props = screen.getByRole('complementary', { name: 'Propriétés' })
+		const props = screen.getByRole('group', { name: 'Propriétés' })
 		expect(within(props).getByText('Haute')).toBeTruthy()
 		expect(within(props).getByText('Site vitrine')).toBeTruthy()
 		expect(within(props).getByText('Acme')).toBeTruthy()
 		expect(within(props).getByText('routine')).toBeTruthy()
-		await waitFor(() =>
-			expect(within(props).getByText('Veille légale')).toBeTruthy(),
-		)
-		expect(fieldValue(screen.getByRole('combobox', { name: 'Statut' }))).toBe(
-			'todo',
-		)
+		expect(within(props).getByText(/Créée le/)).toBeTruthy()
 	})
 
 	it('shows the parent banner for a sub-task', async () => {
@@ -202,39 +196,6 @@ describe('TaskPage', () => {
 		).toBeTruthy()
 	})
 
-	it('moves the card with the expected version and toggles the properties', async () => {
-		const slot = document.createElement('div')
-		slot.id = 'topbar-actions'
-		document.body.append(slot)
-		const fetchMock = mockApi({
-			...BASE,
-			[`POST /api/v1/cards/${ROOT}/move`]: {
-				...root,
-				column: 'in_progress',
-				version: 8,
-			},
-		})
-		await open(ROOT)
-		await changeField(await screen.findByRole('combobox', { name: 'Statut' }), {
-			target: { value: 'progress' },
-		})
-		await waitFor(() =>
-			expect(jsonBody(fetchMock, 'POST', `/api/v1/cards/${ROOT}/move`)).toEqual(
-				{
-					to: 'in_progress',
-					expected_version: 7,
-				},
-			),
-		)
-		expect(await screen.findByText('Statut : En cours')).toBeTruthy()
-		fireEvent.click(screen.getByRole('button', { name: 'Fermer' }))
-		expect(screen.queryByRole('combobox', { name: 'Statut' })).toBeNull()
-		fireEvent.click(
-			screen.getByRole('button', { name: 'Afficher les propriétés' }),
-		)
-		expect(screen.getByRole('combobox', { name: 'Statut' })).toBeTruthy()
-	})
-
 	it('changes the assignee through the card update', async () => {
 		const fetchMock = mockApi({
 			...BASE,
@@ -245,16 +206,11 @@ describe('TaskPage', () => {
 			},
 		})
 		await open(ROOT)
-		const select = await screen.findByRole('combobox', { name: 'Assigné à' })
-		await waitFor(async () =>
-			expect(await optionLabels(select)).toEqual([
-				'Personne',
-				'Veille légale',
-				'Registre',
-			]),
+		const user = userEvent.setup()
+		await user.click(await screen.findByRole('button', { name: 'Agent' }))
+		await user.click(
+			await screen.findByRole('menuitemradio', { name: /Registre/ }),
 		)
-		expect(fieldValue(select)).toBe(AGENT_LEAD)
-		await changeField(select, { target: { value: AGENT_SUB } })
 		await waitFor(() =>
 			expect(jsonBody(fetchMock, 'PATCH', `/api/v1/cards/${ROOT}`)).toEqual({
 				assignee_agent_id: AGENT_SUB,
@@ -270,60 +226,6 @@ describe('TaskPage', () => {
 				).length,
 			).toBeGreaterThan(2),
 		)
-	})
-
-	it('unassigns and reports a conflict', async () => {
-		const fetchMock = mockApi({
-			...BASE,
-			[`PATCH /api/v1/cards/${ROOT}`]: {
-				status: 409,
-				body: { code: 'conflict', message: 'x', status: 409 },
-			},
-		})
-		await open(ROOT)
-		await changeField(
-			await screen.findByRole('combobox', { name: 'Assigné à' }),
-			{ target: { value: '' } },
-		)
-		await waitFor(() =>
-			expect(jsonBody(fetchMock, 'PATCH', `/api/v1/cards/${ROOT}`)).toEqual({
-				assignee_agent_id: null,
-				expected_version: 7,
-			}),
-		)
-		expect(
-			await screen.findByText('Cette tâche a changé entre-temps, réessaie'),
-		).toBeTruthy()
-	})
-
-	it('reports a version conflict', async () => {
-		mockApi({
-			...BASE,
-			[`POST /api/v1/cards/${ROOT}/move`]: {
-				status: 409,
-				body: { code: 'conflict', message: 'x', status: 409 },
-			},
-		})
-		await open(ROOT)
-		await changeField(await screen.findByRole('combobox', { name: 'Statut' }), {
-			target: { value: 'done' },
-		})
-		expect(
-			await screen.findByText('Cette tâche a changé entre-temps, réessaie'),
-		).toBeTruthy()
-	})
-
-	it('only offers the statuses backed by a column', async () => {
-		mockApi(BASE)
-		await open(ROOT)
-		const select = await screen.findByRole('combobox', { name: 'Statut' })
-		expect(await optionLabels(select)).toEqual([
-			'En cours',
-			'À faire',
-			'Proposé',
-			'Terminé',
-			'Rejeté',
-		])
 	})
 
 	it('posts a comment through the API', async () => {
@@ -426,121 +328,6 @@ describe('TaskPage', () => {
 				"Message en file : l'agent le lira à la fin de son tour.",
 			),
 		).toBeTruthy()
-	})
-
-	it('delegates a sub-task to a sub-agent as a child card', async () => {
-		const fetchMock = mockApi({
-			...BASE,
-			'GET /api/v1/cards': list([root]),
-			'POST /api/v1/cards': {
-				status: 201,
-				body: card(PARENT, { parent_id: ROOT }),
-			},
-		})
-		await open(ROOT)
-		await changeField(
-			await screen.findByRole('textbox', { name: 'Titre de la sous-tâche' }),
-			{ target: { value: 'Vérifier le SIREN' } },
-		)
-		await waitFor(async () =>
-			expect(
-				await optionLabels(
-					screen.getByRole('combobox', { name: 'Sous-agent' }),
-				),
-			).toContain('Registre'),
-		)
-		fireEvent.click(screen.getByRole('button', { name: 'Déléguer' }))
-		await waitFor(() =>
-			expect(jsonBody(fetchMock, 'POST', '/api/v1/cards')).toEqual({
-				title: 'Vérifier le SIREN',
-				assignee_agent_id: AGENT_SUB,
-				project_id: 'p1',
-				parent_id: ROOT,
-			}),
-		)
-		expect(await screen.findByText(/déléguée à Registre/)).toBeTruthy()
-	})
-
-	it('refuses past the parallel limit and an empty title', async () => {
-		const fetchMock = mockApi({
-			...BASE,
-			'GET /api/v1/cards': list([
-				root,
-				card(KID_DONE, { parent_id: ROOT }),
-				card(KID_OPEN, { parent_id: ROOT }),
-				card(PARENT, { parent_id: ROOT }),
-				card('55555555-eeee-4000-8000-000000000005', { parent_id: ROOT }),
-			]),
-		})
-		await open(ROOT)
-		const title = await screen.findByRole('textbox', {
-			name: 'Titre de la sous-tâche',
-		})
-		fireEvent.click(await screen.findByRole('button', { name: 'Déléguer' }))
-		expect(
-			await screen.findByText('Écris le titre de la sous-tâche'),
-		).toBeTruthy()
-		await changeField(title, { target: { value: 'Encore' } })
-		fireEvent.click(screen.getByRole('button', { name: 'Déléguer' }))
-		expect(
-			await screen.findByText('Limite atteinte : 3 sous-tâches en parallèle'),
-		).toBeTruthy()
-		expect(jsonBody(fetchMock, 'POST', '/api/v1/cards')).toBeUndefined()
-	})
-
-	it('refuses to delegate past the depth limit', async () => {
-		mockApi({
-			...BASE,
-			[`GET /api/v1/cards/${KID_OPEN}`]: {
-				card: card(KID_OPEN, {
-					parent_id: PARENT,
-					assignee_agent_id: AGENT_LEAD,
-				}),
-				comments: [],
-				runs: [],
-			},
-			'GET /api/v1/cards': list([
-				card('66666666-ffff-4000-8000-000000000006', {}),
-				card(PARENT, { parent_id: '66666666-ffff-4000-8000-000000000006' }),
-				card(KID_OPEN, { parent_id: PARENT, assignee_agent_id: AGENT_LEAD }),
-			]),
-		})
-		await open(KID_OPEN)
-		await changeField(
-			await screen.findByRole('textbox', { name: 'Titre de la sous-tâche' }),
-			{ target: { value: 'Trop profond' } },
-		)
-		fireEvent.click(screen.getByRole('button', { name: 'Déléguer' }))
-		expect(
-			await screen.findByText('Profondeur maximale atteinte (2)'),
-		).toBeTruthy()
-	})
-
-	it('lists the artifacts of the task and opens one', async () => {
-		const artifact = {
-			id: 'art1',
-			kind: 'markdown',
-			title: 'Compte rendu',
-			card_id: ROOT,
-			created_by: 'agent',
-			created_at: new Date().toISOString(),
-			updated_at: new Date().toISOString(),
-		}
-		const fetchMock = mockApi({
-			...BASE,
-			'GET /api/v1/artifacts': { items: [artifact], next_cursor: null },
-			'GET /api/v1/artifacts/art1': { ...artifact, content: '## Synthèse' },
-		})
-		await open(ROOT)
-		fireEvent.click(await screen.findByRole('button', { name: /Compte rendu/ }))
-		const dialog = await screen.findByRole('dialog')
-		expect(
-			await within(dialog).findByRole('heading', { name: 'Synthèse' }),
-		).toBeTruthy()
-		const request = fetchMock.mock.calls
-			.map(([input]) => new URL(String(input)))
-			.find((url) => url.pathname === '/api/v1/artifacts')
-		expect(request?.searchParams.get('card_id')).toBe(ROOT)
 	})
 })
 
@@ -905,7 +692,7 @@ describe('TaskPage live thread', () => {
 		).toHaveLength(1)
 	})
 
-	it('shows run details under the final comment, loaded only when opened', async () => {
+	it('shows one fold above the final comment, with its action count', async () => {
 		const done = runRow('succeeded', {
 			finished_at: '2026-11-01T10:01:00.000Z',
 		})
@@ -949,11 +736,13 @@ describe('TaskPage live thread', () => {
 		)
 		const detailsAt = items.findIndex((t) => t.includes('Travaillé pendant'))
 		const mercisAt = items.findIndex((t) => t.includes('Merci'))
-		expect(detailsAt).toBeGreaterThan(finalAt)
-		expect(detailsAt).toBeLessThan(mercisAt)
-		expect(
-			callsTo(fetchMock, 'GET', `/api/v1/runs/${LIVE_RUN}/events`),
-		).toHaveLength(0)
+		expect(detailsAt).toBe(finalAt)
+		expect(items[finalAt]?.indexOf('Travaillé pendant')).toBeLessThan(
+			items[finalAt]?.indexOf('Voici le résultat final') ?? 0,
+		)
+		expect(finalAt).toBeLessThan(mercisAt)
+		expect(await screen.findByText('1 action')).toBeTruthy()
+		expect(screen.queryByRole('button', { name: /chercher/ })).toBeNull()
 		fireEvent.click(toggle)
 		expect(await screen.findByRole('button', { name: /chercher/ })).toBeTruthy()
 		expect(

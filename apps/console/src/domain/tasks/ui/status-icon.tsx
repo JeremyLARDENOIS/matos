@@ -1,7 +1,13 @@
 import type { TaskStatus } from '#/domain/tasks/model'
 import { cn } from '#/lib/utils'
 
-const TONE: Record<TaskStatus, string> = {
+/** Ce que le rond montre : le statut de la carte, ou l'état du dernier run. */
+export type IconStatus = TaskStatus | 'queued' | 'failed' | 'stopped'
+
+const TONE: Record<IconStatus, string> = {
+	queued: 'text-muted-foreground',
+	failed: 'text-signal-danger',
+	stopped: 'text-signal-attention-ink',
 	todo: 'text-signal-attention-ink',
 	progress: 'text-primary',
 	done: 'text-signal-success',
@@ -18,8 +24,48 @@ const RING = {
 	className: 'stroke-current',
 } as const
 
-function Glyph({ status }: { status: TaskStatus }) {
+function Glyph({ status }: { status: IconStatus }) {
 	switch (status) {
+		case 'queued':
+			return (
+				<>
+					<circle {...RING} className="stroke-border" />
+					<path
+						d="M8 2a6 6 0 0 1 6 6"
+						fill="none"
+						strokeWidth="1.8"
+						strokeLinecap="round"
+						className="origin-center animate-spin stroke-current [animation-duration:2.4s]"
+					/>
+				</>
+			)
+		case 'failed':
+			return (
+				<>
+					<circle {...RING} />
+					<path
+						d="M8 4.8v3.8M8 10.9v.1"
+						fill="none"
+						strokeWidth="1.8"
+						strokeLinecap="round"
+						className="stroke-current"
+					/>
+				</>
+			)
+		case 'stopped':
+			return (
+				<>
+					<circle {...RING} />
+					<rect
+						x="5.6"
+						y="5.6"
+						width="4.8"
+						height="4.8"
+						rx="1"
+						className="fill-current"
+					/>
+				</>
+			)
 		case 'todo':
 			return <circle {...RING} />
 		case 'progress':
@@ -67,7 +113,7 @@ function Glyph({ status }: { status: TaskStatus }) {
 }
 
 interface Props {
-	status: TaskStatus
+	status: IconStatus
 	className?: string
 }
 

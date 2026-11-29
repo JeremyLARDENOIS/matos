@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { Plus } from 'lucide-react'
 import { useRunningCardIds } from '#/domain/tasks/hooks/use-running-cards'
-import type { Task } from '#/domain/tasks/model'
+import type { Task, TaskStatus } from '#/domain/tasks/model'
 import { taskPathId } from '#/domain/tasks/task-ids'
 import type { TaskGroup } from '#/domain/tasks/task-list'
 import { AgentChip } from '#/domain/tasks/ui/agent-chip'
@@ -22,6 +22,13 @@ interface Props {
 
 const TAG = 'font-mono text-[11px] font-medium whitespace-nowrap text-faint'
 
+/** Une tâche confiée à un agent qui ne tourne plus est terminée. */
+function rowStatus(task: Task, running: boolean): TaskStatus {
+	if (running) return 'progress'
+	if (task.status === 'todo' && task.agentId) return 'done'
+	return task.status
+}
+
 function TaskRow({ task, agent }: { task: Task; agent: AgentView }) {
 	const running = useRunningCardIds().has(task.id)
 	return (
@@ -30,7 +37,7 @@ function TaskRow({ task, agent }: { task: Task; agent: AgentView }) {
 			params={{ taskId: taskPathId(task.id) }}
 			className="flex min-h-9 w-full min-w-0 items-center gap-2.5 border-t px-3 py-1.5 first:border-t-0 hover:bg-secondary"
 		>
-			<StatusIcon status={running ? 'progress' : task.status} />
+			<StatusIcon status={rowStatus(task, running)} />
 			<span className={TAG}>{task.shortId}</span>
 			<span className="min-w-0 flex-1">
 				<b className="block truncate font-medium leading-[19px]">

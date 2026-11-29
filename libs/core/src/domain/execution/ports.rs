@@ -58,7 +58,8 @@ pub trait CodeHost: Send + Sync {
         repository: &RepositoryRef,
     ) -> impl Future<Output = Result<Vec<RepositoryIssue>, CoreError>> + Send;
 
-    /// Opens an issue and returns its URL.
+    /// Opens an issue and returns its URL. With `author`, the issue is opened
+    /// in that member's name; without, in the App's.
     fn create_issue(
         &self,
         _organization_id: OrganizationId,
@@ -66,6 +67,7 @@ pub trait CodeHost: Send + Sync {
         _repository: &RepositoryRef,
         _title: &str,
         _body: &str,
+        _author: Option<SecretToken>,
     ) -> impl Future<Output = Result<String, CoreError>> + Send {
         std::future::ready(Err(CoreError::Invalid(
             "this code host cannot open issues".into(),

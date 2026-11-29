@@ -403,7 +403,10 @@ export function AgentTurn({
 	header,
 	avatar,
 	since,
+	flat = false,
 }: {
+	/** Les appels d'outils à plat, sans le repli « N actions » par groupe. */
+	flat?: boolean
 	events: ReadonlyArray<RunStreamEvent>
 	live: string
 	active: boolean
@@ -430,9 +433,15 @@ export function AgentTurn({
 					<div className="mt-1 grid gap-2">
 						{blocks.length > 0 ? (
 							<ul className="m-0 grid list-none gap-2 p-0">
-								{blocks.map((block) => (
-									<BlockView key={block.key} item={block} active={active} />
-								))}
+								{blocks.map((block) =>
+									flat && block.type === 'tools' ? (
+										<li key={block.key} className="min-w-0">
+											<ToolList tools={block.tools} />
+										</li>
+									) : (
+										<BlockView key={block.key} item={block} active={active} />
+									),
+								)}
 							</ul>
 						) : null}
 						{live ? (
