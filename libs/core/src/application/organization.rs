@@ -1,8 +1,15 @@
-use matos_common::CoreError;
+use matos_common::{AgentId, CoreError, OrganizationId};
 use matos_macros::transactional;
 
 use super::MatosUseCase;
-use crate::{Organization, domain::organization::service::OrganizationService};
+use crate::{
+    Organization,
+    domain::{
+        authorization::Subject,
+        card::relations::check_agent,
+        organization::{ports::OrganizationRepository, service::OrganizationService},
+    },
+};
 
 impl MatosUseCase {
     #[transactional(organization)]
@@ -13,5 +20,39 @@ impl MatosUseCase {
         OrganizationService::new(organization_repository)
             .by_issuer(issuer_url)
             .await
+    }
+
+    #[transactional(organization)]
+    pub async fn default_agent(
+        &self,
+        organization_id: OrganizationId,
+    ) -> Result<Option<AgentId>, CoreError> {
+        let mut organization_repository = organization_repository;
+        organization_repository.default_agent(organization_id).await
+    }
+
+    /// Sets, or with `None` clears, the agent new tasks start with. Only an
+    /// administrator of the organization may, and the agent must be one of
+    /// its own that is not archived.
+    #[transactional(organization, crew_agent)]
+    pub async fn set_default_agent(
+        &self,
+        subject: Subject,
+        agent: Option<AgentId>,
+    ) -> Result<Option<AgentId>, CoreError> {
+        let mut organization_repository = organization_repository;
+        let mut crew_agent_repository = crew_agent_repository;
+        if !subject.is_admin || subject.actor.is_some() {
+            return Err(CoreError::Forbidden {
+                reason: Some("only an administrator sets the default agent".into()),
+            });
+        }
+        if let Some(agent) = agent {
+            check_agent(&mut crew_agent_repository, subject.organization_id, agent).await?;
+        }
+        organization_repository
+            .set_default_agent(subject.organization_id, agent)
+            .await?;
+        Ok(agent)
     }
 }

@@ -58,6 +58,7 @@ use matos_handlers_conversations::{
 };
 use matos_handlers_identity::{
     self as identity,
+    default_agent::{DefaultAgentResponse, SetDefaultAgentRequest},
     list_members::{MemberListResponse, MemberResponse},
     me::{MeOrganization, MeResponse},
 };
@@ -165,6 +166,8 @@ use utoipa::{
         health::ready,
         identity::me::handler,
         identity::list_members::handler,
+        identity::default_agent::get_handler,
+        identity::default_agent::put_handler,
         runs::submit_transcript::handler,
         runs::list_runs::handler,
         runs::list_active_runs::handler,
@@ -297,6 +300,8 @@ use utoipa::{
         ApiErrorResponse,
         MeResponse,
         MeOrganization,
+        DefaultAgentResponse,
+        SetDefaultAgentRequest,
         MemberListResponse,
         MemberResponse,
         SubmitTranscriptRequest,

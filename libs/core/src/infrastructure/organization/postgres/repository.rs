@@ -1,4 +1,4 @@
-use matos_common::{CoreError, OrganizationId};
+use matos_common::{AgentId, CoreError, OrganizationId};
 use matos_macros::repository;
 
 use super::model::OrganizationRow;
@@ -53,5 +53,34 @@ impl OrganizationRepository for PgOrganizationRepository<'_> {
         .map_err(map_sqlx_error)?
         .map(Organization::try_from)
         .transpose()
+    }
+
+    async fn default_agent(&mut self, id: OrganizationId) -> Result<Option<AgentId>, CoreError> {
+        let mut tx = self.tx.lock().await;
+        let found = sqlx::query_scalar!(
+            "SELECT default_agent_id FROM organizations WHERE id = $1",
+            id.0,
+        )
+        .fetch_optional(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(found.flatten().map(AgentId))
+    }
+
+    async fn set_default_agent(
+        &mut self,
+        id: OrganizationId,
+        agent: Option<AgentId>,
+    ) -> Result<(), CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query!(
+            "UPDATE organizations SET default_agent_id = $2 WHERE id = $1",
+            id.0,
+            agent.map(|agent| agent.0),
+        )
+        .execute(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(())
     }
 }

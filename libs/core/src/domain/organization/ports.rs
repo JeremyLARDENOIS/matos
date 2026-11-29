@@ -1,4 +1,4 @@
-use matos_common::{CoreError, OrganizationId};
+use matos_common::{AgentId, CoreError, OrganizationId};
 
 use super::Organization;
 
@@ -13,4 +13,16 @@ pub trait OrganizationRepository: Send {
         &mut self,
         id: OrganizationId,
     ) -> impl Future<Output = Result<Option<Organization>, CoreError>> + Send;
+
+    /// The agent a new task starts with when its author picks none.
+    fn default_agent(
+        &mut self,
+        id: OrganizationId,
+    ) -> impl Future<Output = Result<Option<AgentId>, CoreError>> + Send;
+
+    fn set_default_agent(
+        &mut self,
+        id: OrganizationId,
+        agent: Option<AgentId>,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
 }
