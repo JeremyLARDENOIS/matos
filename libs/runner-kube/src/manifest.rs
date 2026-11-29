@@ -17,7 +17,7 @@ use k8s_openapi::{
 use matos_common::RunId;
 use matos_core::domain::execution::{
     PLAN_PATH, REPORT_PATH, TaskSpec, companion::companion_lines, contribution::CONTRIBUTION_PATH,
-    extra_repository_lines, harness::Harness,
+    extra_repository_lines, harness::Harness, issues::ISSUES_PATH,
 };
 
 use crate::{config::KubeRunnerConfig, error::RunnerError};
@@ -106,6 +106,7 @@ fn environment(config: &KubeRunnerConfig, spec: &TaskSpec, secret: &str) -> Vec<
         plain("MATOS_MODE", spec.mode.as_str()),
         plain("REPORT_PATH", REPORT_PATH),
         plain("PLAN_PATH", PLAN_PATH),
+        plain("ISSUES_PATH", ISSUES_PATH),
         plain("CONTRIBUTION_PATH", CONTRIBUTION_PATH),
         plain("COMMIT_AUTHOR_NAME", &spec.commit.author.name),
         plain("COMMIT_AUTHOR_EMAIL", &spec.commit.author.email),

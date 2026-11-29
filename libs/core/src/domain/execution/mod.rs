@@ -2,6 +2,7 @@ pub mod companion;
 pub mod contribution;
 pub mod guard;
 pub mod harness;
+pub mod issues;
 pub mod ports;
 pub mod report;
 pub mod repository_config;
@@ -496,6 +497,17 @@ pub enum TaskMarker {
     },
     /// The plan is complete, as `ReportEnd` for the report.
     PlanEnd {
+        sha256: String,
+        bytes: u64,
+        #[serde(default)]
+        truncated: bool,
+    },
+    /// A piece of the issues an audit proposes, base64.
+    IssuesChunk {
+        data: String,
+    },
+    /// The issues are complete, as `ReportEnd` for the report.
+    IssuesEnd {
         sha256: String,
         bytes: u64,
         #[serde(default)]

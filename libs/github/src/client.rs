@@ -774,7 +774,9 @@ impl GithubClient {
         installation_id: i64,
         repository: &RepositoryRef,
     ) -> Result<Vec<RepositoryIssue>, GithubError> {
-        let token = self.issues_token(installation_id, repository).await?;
+        let token = self
+            .issues_token(installation_id, repository, "read")
+            .await?;
         let api_base = self.app.api_base.trim_end_matches('/');
         let mut next = Some(self.url(&format!(
             "/repos/{}/{}/issues?state=open&sort=created&direction=desc&per_page=100",
@@ -816,10 +818,41 @@ impl GithubClient {
         Ok(issues)
     }
 
+    /// Opens an issue and returns its URL. Needs the `issues: write`
+    /// permission, which an App created without it must be re-approved for.
+    pub async fn create_issue(
+        &self,
+        installation_id: i64,
+        repository: &RepositoryRef,
+        title: &str,
+        body: &str,
+    ) -> Result<String, GithubError> {
+        let token = self
+            .issues_token(installation_id, repository, "write")
+            .await?;
+        let response = Self::send(
+            self.request(
+                self.http
+                    .post(self.url(&format!(
+                        "/repos/{}/{}/issues",
+                        repository.owner(),
+                        repository.name()
+                    )))
+                    .header(AUTHORIZATION, format!("Bearer {}", token.token.expose()))
+                    .json(&json!({ "title": title, "body": body })),
+            ),
+        )
+        .await
+        .map_err(missing_issues_permission)?;
+        let created: IssueEntry = Self::decode(response).await?;
+        Ok(created.html_url)
+    }
+
     async fn issues_token(
         &self,
         installation_id: i64,
         repository: &RepositoryRef,
+        access: &str,
     ) -> Result<InstallationToken, GithubError> {
         let jwt = jwt::sign(
             self.app.app_id,
@@ -835,7 +868,7 @@ impl GithubClient {
                     .bearer_auth(jwt)
                     .json(&json!({
                         "repositories": [repository.name()],
-                        "permissions": {"issues": "read"},
+                        "permissions": {"issues": access},
                     })),
             ),
         )

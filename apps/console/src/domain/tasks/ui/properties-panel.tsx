@@ -24,6 +24,8 @@ interface Props {
 	subtasks: ReadonlyArray<Task>
 	busy?: boolean
 	assigning?: boolean
+	/** A run is working on the task: the card is not touched until it ends. */
+	running?: boolean
 	onStatus: (status: TaskStatus) => void
 	onAssign: (agentId: string | null) => void
 	onClose: () => void
@@ -68,6 +70,7 @@ export function PropertiesPanel({
 	subtasks,
 	busy = false,
 	assigning = false,
+	running = false,
 	onStatus,
 	onAssign,
 	onClose,
@@ -188,7 +191,7 @@ export function PropertiesPanel({
 					</span>
 				</Row>
 				<Row label="Créée">{formatDate(card.created_at)}</Row>
-				<Row label="Mise à jour">{task.age}</Row>
+				<Row label="Mise à jour">{running ? 'En cours' : task.age}</Row>
 			</Group>
 		</aside>
 	)

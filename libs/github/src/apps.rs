@@ -330,6 +330,26 @@ impl CodeHost for GithubApps {
             })
     }
 
+    async fn create_issue(
+        &self,
+        organization_id: OrganizationId,
+        installation_id: i64,
+        repository: &RepositoryRef,
+        title: &str,
+        body: &str,
+    ) -> Result<String, CoreError> {
+        self.required(organization_id)
+            .await?
+            .create_issue(installation_id, repository, title, body)
+            .await
+            .map_err(|error| match error {
+                GithubError::MissingPermission("issues") => {
+                    CoreError::Invalid("github_app_issues_permission_missing".into())
+                }
+                other => other.into(),
+            })
+    }
+
     async fn branch_head(
         &self,
         organization_id: OrganizationId,

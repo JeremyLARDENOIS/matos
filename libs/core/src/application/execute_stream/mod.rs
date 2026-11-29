@@ -134,6 +134,7 @@ pub(super) struct StreamReader {
     digest: Digest,
     report: ReportAssembler,
     plan: ReportAssembler,
+    issues: ReportAssembler,
     contributions: HashMap<Option<String>, ReportAssembler>,
     blocked: Option<Vec<String>>,
     qualities: HashMap<Option<String>, Quality>,
@@ -176,6 +177,7 @@ impl StreamReader {
             digest: Digest::default(),
             report: ReportAssembler::default(),
             plan: ReportAssembler::default(),
+            issues: ReportAssembler::default(),
             contributions: HashMap::new(),
             blocked: None,
             qualities: HashMap::new(),
@@ -197,6 +199,7 @@ impl StreamReader {
         self.digest = Digest::default();
         self.report = ReportAssembler::default();
         self.plan = ReportAssembler::default();
+        self.issues = ReportAssembler::default();
         self.contributions.clear();
         self.blocked = None;
         self.qualities.clear();
@@ -365,6 +368,12 @@ impl StreamReader {
         self.document(&self.plan, "plan")
     }
 
+    /// The issues the output carried, redacted; `None` without a complete and
+    /// intact text, which proposes none.
+    pub(super) fn issues(&self) -> Option<String> {
+        self.document(&self.issues, "issues")
+    }
+
     /// The title and body the change run wrote, redacted; `None` without a
     /// complete and intact text.
     pub(super) fn contribution(&self) -> Option<String> {
@@ -418,6 +427,15 @@ impl StreamReader {
                 if let Some(slot) = self.contribution_slot(repository) {
                     slot.end(sha256, *bytes, *truncated);
                 }
+                self.dirty = true;
+            }
+            TaskLine::Matos(TaskMarker::IssuesChunk { data }) => self.issues.chunk(data),
+            TaskLine::Matos(TaskMarker::IssuesEnd {
+                sha256,
+                bytes,
+                truncated,
+            }) => {
+                self.issues.end(sha256, *bytes, *truncated);
                 self.dirty = true;
             }
             TaskLine::Matos(TaskMarker::PlanChunk { data }) => self.plan.chunk(data),

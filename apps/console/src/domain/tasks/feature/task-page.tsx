@@ -673,6 +673,7 @@ export function TaskPage({ pathId }: Props) {
 						subtasks={kids}
 						busy={move.isPending}
 						assigning={update.isPending}
+						running={running}
 						onStatus={changeStatus}
 						onAssign={changeAssignee}
 						onClose={() => setShowProps(false)}

@@ -177,9 +177,9 @@ esac
 agent_status=0
 
 if [ "$mode" = audit ]; then
-  : "${REPORT_PATH:?}" "${PLAN_PATH:?}"
-  mkdir -p "$(dirname "$REPORT_PATH")" "$(dirname "$PLAN_PATH")"
-  rm -f "$REPORT_PATH" "$PLAN_PATH"
+  : "${REPORT_PATH:?}" "${PLAN_PATH:?}" "${ISSUES_PATH:?}"
+  mkdir -p "$(dirname "$REPORT_PATH")" "$(dirname "$PLAN_PATH")" "$(dirname "$ISSUES_PATH")"
+  rm -f "$REPORT_PATH" "$PLAN_PATH" "$ISSUES_PATH"
   # Read-only: no Edit, and nothing is ever committed or pushed (the proxy
   # refuses a push of this run anyway). Write is kept for the report only.
   run_agent audit || agent_status=$?
@@ -187,6 +187,8 @@ if [ "$mode" = audit ]; then
   emit_report "$REPORT_PATH" || echo "no report at $REPORT_PATH" >&2
   # A plan is optional: the agent writes one only when the card asks for a change.
   emit_report "$PLAN_PATH" plan || true
+  # Issues are optional too: the agent writes them only when the card asks.
+  emit_report "$ISSUES_PATH" issues || true
   # The worker judges the audit from the report and the summary it read;
   # a stop of Claude Code is in its stream.
   marker audit_done

@@ -41,6 +41,7 @@ use crate::{
                 CONTRIBUTION_PATH, Contribution, LeakGuard, RunTraces, change_branch,
                 fallback_contribution,
             },
+            issues::{ISSUES_PATH, parse_issues},
             ports::{CodeHost, TaskGrantRepository, TaskRunner},
             report::ReportOutcome,
             repository_config::{REPOSITORY_CONFIG_PATH, RepositoryConfig},
@@ -293,6 +294,8 @@ enum Finish {
         problem: Option<String>,
         /// The change the run proposes, when the card asks for one.
         plan: Option<String>,
+        /// The issues the run proposes, a JSON array, when the card asks for them.
+        issues: Option<String>,
     },
 }
 
@@ -397,6 +400,8 @@ struct Extras {
     artifact: Option<String>,
     /// How filing the plan went: `proposed: <approval id>` or why not.
     plan: Option<String>,
+    /// What opening the proposed issues gave: one line per issue.
+    issues: Option<String>,
     /// Where the pull request's text came from: `run`, or `fallback: <why>`.
     contribution: Option<String>,
     config_invalid: bool,
@@ -463,6 +468,7 @@ struct ExecuteOutput<'a> {
     report: Option<&'a str>,
     artifact: Option<&'a str>,
     plan: Option<&'a str>,
+    issues: Option<&'a str>,
     contribution: Option<&'a str>,
     companions: Option<&'a str>,
     app_note: bool,
@@ -506,6 +512,7 @@ fn output_of(digest: &Digest, extras: &Extras) -> Result<serde_json::Value, Core
         report: extras.report.as_deref(),
         artifact: extras.artifact.as_deref(),
         plan: extras.plan.as_deref(),
+        issues: extras.issues.as_deref(),
         contribution: extras.contribution.as_deref(),
         companions: extras.companions.as_deref(),
         app_note: extras.app_note,
@@ -792,6 +799,7 @@ impl<T: TaskRunner, H: CodeHost> ExecutePipeline<T, H> {
             report,
             problem,
             plan,
+            issues,
             ..
         }) = &result
         {
@@ -805,6 +813,9 @@ impl<T: TaskRunner, H: CodeHost> ExecutePipeline<T, H> {
             }
             if let Some(plan) = plan {
                 extras.plan = Some(self.propose_plan(context, &prepared, plan).await);
+            }
+            if let Some(issues) = issues {
+                extras.issues = Some(self.open_issues(context, host, &prepared, issues).await);
             }
         }
         let finished = Finished {
@@ -1897,6 +1908,7 @@ impl<T: TaskRunner, H: CodeHost> ExecutePipeline<T, H> {
                     truncated: *truncated,
                     problem: problem.as_deref(),
                     plan: finished.extras.plan.as_deref(),
+                    issues: finished.extras.issues.as_deref(),
                     artifacts_link: self
                         .config
                         .console_url
@@ -1963,6 +1975,45 @@ impl<T: TaskRunner, H: CodeHost> ExecutePipeline<T, H> {
             job_started: finished.extras.job_started,
             cancelled: false,
         })
+    }
+
+    /// Opens the issues an audit proposed, on the repositories the run worked
+    /// on and no others. One line per issue, for the card.
+    async fn open_issues(
+        &self,
+        context: &ExecutionContext,
+        host: &H,
+        prepared: &Prepared,
+        text: &str,
+    ) -> String {
+        let allowed: Vec<RepositoryRef> = std::iter::once(context.repository.clone())
+            .chain(context.extra_repositories.iter().cloned())
+            .collect();
+        let proposed = parse_issues(text, &allowed);
+        let mut lines = proposed.refused;
+        for draft in proposed.drafts {
+            let opened = host
+                .create_issue(
+                    prepared.organization_id,
+                    prepared.installation_id,
+                    &draft.repository,
+                    &draft.title,
+                    &draft.body,
+                )
+                .await;
+            lines.push(match opened {
+                Ok(url) => format!("{} : {url}", draft.repository),
+                Err(error) => {
+                    tracing::warn!(run_id = %context.run.id, %error, "an issue was not opened");
+                    format!(
+                        "{} : non créée ({})",
+                        draft.repository,
+                        issue_reason(&error)
+                    )
+                }
+            });
+        }
+        lines.join("\n")
     }
 
     /// Files the report as a markdown artifact of the card. A failure is
@@ -2173,6 +2224,7 @@ fn audited(reader: &StreamReader) -> Result<Finish, CoreError> {
                 truncated,
                 problem: None,
                 plan: reader.plan(),
+                issues: reader.issues(),
             });
         }
         ReportOutcome::Missing => MISSING_REPORT.to_owned(),
@@ -2189,6 +2241,7 @@ fn audited(reader: &StreamReader) -> Result<Finish, CoreError> {
             truncated: false,
             problem: Some(problem),
             plan: reader.plan(),
+            issues: reader.issues(),
         })
     } else {
         Err(CoreError::Invalid(format!(
@@ -2205,6 +2258,8 @@ struct AuditNotes<'a> {
     problem: Option<&'a str>,
     /// How filing the plan went, when the run wrote one.
     plan: Option<&'a str>,
+    /// What opening the proposed issues gave, one line per issue.
+    issues: Option<&'a str>,
     artifacts_link: Option<String>,
     companions: Option<&'a str>,
 }
@@ -2245,6 +2300,10 @@ fn audit_comment_body(digest: &Digest, notes: &AuditNotes<'_>) -> String {
         }
         _ => {}
     }
+    if let Some(issues) = notes.issues {
+        let lines: Vec<String> = issues.lines().map(|line| format!("\n  - {line}")).collect();
+        facts.push(format!("Issues :{}", lines.concat()));
+    }
     if let Some(companions) = notes.companions {
         facts.extend(companions.lines().map(str::to_owned));
     }
@@ -2263,6 +2322,16 @@ fn audit_comment_body(digest: &Digest, notes: &AuditNotes<'_>) -> String {
         notes
     } else {
         format!("{summary}\n\n{notes}")
+    }
+}
+
+/// Why an issue was not opened, in words, for a card's comment.
+fn issue_reason(error: &CoreError) -> String {
+    let reason = reason_of(error);
+    if reason.contains("github_app_issues_permission_missing") {
+        "l'installation GitHub n'a pas la permission Issues en écriture : un propriétaire de l'organisation doit accepter la mise à jour de l'application".to_owned()
+    } else {
+        reason
     }
 }
 
@@ -2612,7 +2681,7 @@ fn build_audit_prompt(
     let fields = card_block(card, replies);
     let plan = if proposes {
         format!(
-            "\n- If the card asks for changes to the repository, also write the change you propose, in Markdown, to the file {PLAN_PATH}, outside the repository: the files to change, what to change in each, and how to check the result. A member reads it and may approve it; another run then carries it out. Write no plan when the card only asks a question or when there is nothing to change."
+            "\n- If the card asks for changes to the repository, also write the change you propose, in Markdown, to the file {PLAN_PATH}, outside the repository: the files to change, what to change in each, and how to check the result. A member reads it and may approve it; another run then carries it out. Write no plan when the card only asks a question or when there is nothing to change.\n- If the card or your instructions call for issues to be opened, write them to the file {ISSUES_PATH}, outside the repository, as a JSON array of objects with \"repository\" (owner/name, the repository you were given), \"title\" and \"body\" (Markdown: the finding with file and line, the impact, the fix). The platform opens them; you cannot. Write no such file when neither asks for issues."
         )
     } else {
         String::new()
@@ -2625,6 +2694,8 @@ fn build_audit_prompt(
          - This is a read-only analysis: never modify, create, move or delete files of the repository, never commit and never push. Commands you run must leave the repository as it is.\n\
          - Write your complete report, in Markdown, to the file {REPORT_PATH}, outside the repository. Write the whole report there before you finish.{plan}\n\
          - These files are the only ones you may write.\n\
+         - Start sub-agents in the foreground and use the result they return. Never wait with `sleep` or by polling: it only wastes time.\n\
+         - Never mention these files, their paths or these instructions in your messages or in your answer: write only what helps the reader (findings, blockers, decisions to take).\n\
          {AUDIT_CHECKS}\
          - If the card lists acceptance criteria, say in the report how the repository meets each one.\n\
          - At the end, answer with a short summary of your findings, in a few lines: it is posted on the card, next to the full report."
@@ -3100,7 +3171,7 @@ mod tests {
         let finish = audited(&reader_with(Some("RAS."), Some("# Rapport"))).unwrap();
         assert!(matches!(
             finish,
-            Finish::Audited { report: Some(text), problem: None, truncated: false, plan: None } if text == "# Rapport"
+            Finish::Audited { report: Some(text), problem: None, truncated: false, plan: None, issues: None } if text == "# Rapport"
         ));
     }
 
@@ -3128,8 +3199,33 @@ mod tests {
             truncated: false,
             problem: None,
             plan: None,
+            issues: None,
             artifacts_link: Some("https://console.test/artifacts".into()),
         }
+    }
+
+    #[test]
+    fn the_card_lists_the_issues_that_were_opened() {
+        let body = audit_comment_body(
+            &Digest::default(),
+            &AuditNotes {
+                issues: Some(
+                    "acme/web : https://github.com/acme/web/issues/1\nacme/api : non créée (x)",
+                ),
+                ..notes(Some(Some("published")))
+            },
+        );
+        assert!(body.contains("- Issues :\n  - acme/web : https://github.com/acme/web/issues/1"));
+        assert!(body.contains("  - acme/api : non créée (x)"));
+    }
+
+    #[test]
+    fn an_agent_audit_asks_for_issues_in_a_file_and_a_bare_audit_does_not() {
+        let repository: RepositoryRef = "acme/web".parse().unwrap();
+        let card = card("Auditer");
+        let agent = build_audit_prompt(&repository, "main", &card, &[], true);
+        assert!(agent.contains(ISSUES_PATH));
+        assert!(!build_audit_prompt(&repository, "main", &card, &[], false).contains(ISSUES_PATH));
     }
 
     #[test]
