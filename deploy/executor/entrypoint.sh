@@ -140,7 +140,7 @@ run_agent() {
           --include-partial-messages \
           --model "$MODEL" \
           --max-turns "$MAX_TURNS" \
-          --allowedTools "Read,Glob,Grep,Bash,Write" \
+          --allowedTools "Read,Glob,Grep,Bash,Write,Agent" \
           --disallowedTools "Edit,MultiEdit,NotebookEdit"
       else
         claude -p "$PROMPT" \
@@ -149,7 +149,7 @@ run_agent() {
           --include-partial-messages \
           --model "$MODEL" \
           --max-turns "$MAX_TURNS" \
-          --allowedTools "Read,Edit,Write,Glob,Grep,Bash"
+          --allowedTools "Read,Edit,Write,Glob,Grep,Bash,Agent"
       fi
       ;;
     codex)
