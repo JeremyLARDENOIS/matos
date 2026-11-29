@@ -13,11 +13,10 @@ import { InlineAlert } from '#/components/layout/inline-alert'
 import { Page } from '#/components/layout/page'
 import { PageHeader } from '#/components/layout/page-header'
 import { Button } from '#/components/ui/button'
-import { NativeSelect } from '#/components/ui/native-select'
+import { FormSelect } from '#/components/ui/form-select'
 import { Skeleton } from '#/components/ui/skeleton'
 import { TextInput } from '#/components/ui/text-input'
 import { useTeamAgents } from '#/domain/agent-team/hooks/use-team-agents'
-import { NewTaskDialog } from '#/domain/tasks/feature/new-task-dialog'
 import { useAgentOf } from '#/domain/tasks/feature/use-agent-of'
 import { useCards } from '#/domain/tasks/hooks/use-tasks'
 import { type Task, toTask } from '#/domain/tasks/model'
@@ -91,7 +90,7 @@ export function TasksPage({ search }: Props) {
 	const agentOf = useAgentOf()
 	const navigate = useNavigate()
 	const [text, setText] = useState(query)
-	const [dialogOpen, setDialogOpen] = useState(false)
+	const newTask = () => void navigate({ to: '/tasks/nouvelle' })
 	const [panel, setPanel] = useState<Panel | null>(null)
 	const update = (patch: Partial<TasksSearch>) =>
 		void navigate({
@@ -129,7 +128,7 @@ export function TasksPage({ search }: Props) {
 				description={cards.data ? `${open} ouvertes` : undefined}
 			/>
 			<div className="mb-3 flex flex-wrap items-center gap-2">
-				<Button variant="outline" onClick={() => setDialogOpen(true)}>
+				<Button variant="outline" onClick={newTask}>
 					<Plus aria-hidden="true" />
 					Nouvelle tâche
 				</Button>
@@ -210,7 +209,7 @@ export function TasksPage({ search }: Props) {
 					{panel === 'filter' ? (
 						<>
 							<Control id="tasks-filter-status" label="Statut">
-								<NativeSelect
+								<FormSelect
 									id="tasks-filter-status"
 									value={filters.status ?? ''}
 									onChange={(event) =>
@@ -227,10 +226,10 @@ export function TasksPage({ search }: Props) {
 											{STATUS_LABEL[s]}
 										</option>
 									))}
-								</NativeSelect>
+								</FormSelect>
 							</Control>
 							<Control id="tasks-filter-agent" label="Agent">
-								<NativeSelect
+								<FormSelect
 									id="tasks-filter-agent"
 									value={filters.agent ?? ''}
 									onChange={(event) =>
@@ -244,10 +243,10 @@ export function TasksPage({ search }: Props) {
 											{agentOf(a.id).name}
 										</option>
 									))}
-								</NativeSelect>
+								</FormSelect>
 							</Control>
 							<Control id="tasks-filter-project" label="Projet">
-								<NativeSelect
+								<FormSelect
 									id="tasks-filter-project"
 									value={filters.project ?? ''}
 									onChange={(event) =>
@@ -261,7 +260,7 @@ export function TasksPage({ search }: Props) {
 											{name}
 										</option>
 									))}
-								</NativeSelect>
+								</FormSelect>
 							</Control>
 							{filterCount ? (
 								<Button
@@ -280,7 +279,7 @@ export function TasksPage({ search }: Props) {
 						</>
 					) : panel === 'sort' ? (
 						<Control id="tasks-sort" label="Trier par">
-							<NativeSelect
+							<FormSelect
 								id="tasks-sort"
 								value={sort}
 								onChange={(event) =>
@@ -292,11 +291,11 @@ export function TasksPage({ search }: Props) {
 										{label}
 									</option>
 								))}
-							</NativeSelect>
+							</FormSelect>
 						</Control>
 					) : (
 						<Control id="tasks-group" label="Grouper par">
-							<NativeSelect
+							<FormSelect
 								id="tasks-group"
 								value={grouping}
 								onChange={(event) =>
@@ -308,7 +307,7 @@ export function TasksPage({ search }: Props) {
 										{label}
 									</option>
 								))}
-							</NativeSelect>
+							</FormSelect>
 						</Control>
 					)}
 				</div>
@@ -336,15 +335,10 @@ export function TasksPage({ search }: Props) {
 						: 'Modifie la recherche ou les filtres.'}{' '}
 				</div>
 			) : board ? (
-				<TasksBoard
-					groups={groups}
-					agentOf={agentOf}
-					onAdd={() => setDialogOpen(true)}
-				/>
+				<TasksBoard groups={groups} agentOf={agentOf} onAdd={newTask} />
 			) : (
 				<TasksList groups={groups} agentOf={agentOf} />
 			)}
-			<NewTaskDialog open={dialogOpen} onOpenChange={setDialogOpen} />
 		</Page>
 	)
 }

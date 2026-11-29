@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { SectionCard } from '#/components/layout/section-card'
 import { Button } from '#/components/ui/button'
+import { FormSelect } from '#/components/ui/form-select'
 import {
 	useAddTrigger,
 	useRemoveTrigger,
@@ -221,7 +222,7 @@ export function TriggersPanel({ routine, now, notify }: Props) {
 			</SectionCard>
 			{routine.archived ? null : (
 				<div className="flex gap-1.5">
-					<select
+					<FormSelect
 						id={selectId}
 						aria-label="Type de déclencheur"
 						className={cn(CTL, 'max-w-[220px]')}
@@ -232,7 +233,7 @@ export function TriggersPanel({ routine, now, notify }: Props) {
 					>
 						<option value="planning">Planning</option>
 						<option value="webhook">Webhook</option>
-					</select>
+					</FormSelect>
 					<Button
 						type="button"
 						variant="outline"

@@ -2,6 +2,7 @@ import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { SectionCard } from '#/components/layout/section-card'
 import { Button } from '#/components/ui/button'
+import { FormSelect } from '#/components/ui/form-select'
 import { useTeamAgents } from '#/domain/agent-team/hooks/use-team-agents'
 import {
 	canDelegate,
@@ -123,7 +124,7 @@ export function SubtasksPanel({ task, tasks, onNotify }: Props) {
 					}}
 				>
 					<div className="flex flex-wrap gap-1.5 px-3 pt-2.5 pb-3">
-						<select
+						<FormSelect
 							aria-label="Sous-agent"
 							value={subAgent || (subs[0]?.id ?? '')}
 							onChange={(event) => setSubAgent(event.target.value)}
@@ -135,7 +136,7 @@ export function SubtasksPanel({ task, tasks, onNotify }: Props) {
 									{agentOf(a.id).name}{' '}
 								</option>
 							))}
-						</select>
+						</FormSelect>
 						<input
 							aria-label="Titre de la sous-tâche"
 							placeholder="Sous-tâche à déléguer…"

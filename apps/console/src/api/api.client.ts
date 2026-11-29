@@ -194,6 +194,7 @@ export namespace Schemas {
     priority: PriorityDto;
     project?: (null | ProjectRefResponse) | undefined;
     provenance?: (null | ProvenanceResponse) | undefined;
+    repositories: Array<string>;
     repository_hint?: (string | null) | undefined;
     title: string;
     updated_at: string;
@@ -420,6 +421,7 @@ export namespace Schemas {
     resource_id?: (string | null) | undefined;
     resource_kind: string;
   };
+  export type DefaultAgentResponse = Partial<{ agent_id: null | AgentId }>;
   export type DocumentTextResponse = { model: string; pages: number; text: string };
   export type ExecuteCardRequest = {
     expected_version: number;
@@ -713,6 +715,7 @@ export namespace Schemas {
     parent_id?: (null | CardId) | undefined;
     priority?: (null | PriorityDto) | undefined;
     project_id?: (null | ProjectId) | undefined;
+    repositories?: (Array<string> | null) | undefined;
     title?: (string | null) | undefined;
   };
   export type PatchedCardResponse = CardResponse & Partial<{ agent_run: null | AgentRunOutcome }>;
@@ -801,6 +804,7 @@ export namespace Schemas {
   };
   export type SaveBudgetsRequest = Partial<{ agents: Array<AgentLimitRequest>; organization: null | LimitRequest }>;
   export type SendMessageRequest = Partial<{ message: string | null }>;
+  export type SetDefaultAgentRequest = Partial<{ agent_id: null | AgentId }>;
   export type SetGithubPersonalTokenActiveRequest = { active: boolean };
   export type SkillId = string;
   export type SkillResponse = {
@@ -2059,6 +2063,27 @@ export namespace Endpoints {
     parameters: never;
     responses: { 200: Schemas.ModelCatalogResponse; 401: Schemas.ApiErrorResponse; 403: Schemas.ApiErrorResponse };
   };
+  export type get_GetDefaultAgent = {
+    method: "GET";
+    path: "/api/v1/organization/default-agent";
+    requestFormat: "json";
+    parameters: never;
+    responses: { 200: Schemas.DefaultAgentResponse; 401: Schemas.ApiErrorResponse };
+  };
+  export type put_SetDefaultAgent = {
+    method: "PUT";
+    path: "/api/v1/organization/default-agent";
+    requestFormat: "json";
+    parameters: {
+      body: Schemas.SetDefaultAgentRequest;
+    };
+    responses: {
+      200: Schemas.DefaultAgentResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
+    };
+  };
   export type get_ListProjects = {
     method: "GET";
     path: "/api/v1/projects";
@@ -2839,6 +2864,7 @@ export type EndpointByMethod = {
     "/api/v1/members": Endpoints.get_ListMembers;
     "/api/v1/model-assignments": Endpoints.get_GetModelAssignments;
     "/api/v1/models": Endpoints.get_ListModels;
+    "/api/v1/organization/default-agent": Endpoints.get_GetDefaultAgent;
     "/api/v1/projects": Endpoints.get_ListProjects;
     "/api/v1/projects/{project_id}": Endpoints.get_GetProject;
     "/api/v1/projects/{project_id}/worksites": Endpoints.get_ListWorksites;
@@ -2916,6 +2942,7 @@ export type EndpointByMethod = {
     "/api/v1/me/github/token": Endpoints.put_PutMyGithubToken;
     "/api/v1/me/providers/{kind}": Endpoints.put_PutMyProvider;
     "/api/v1/model-assignments": Endpoints.put_PutModelAssignments;
+    "/api/v1/organization/default-agent": Endpoints.put_SetDefaultAgent;
     "/api/v1/providers/{kind}": Endpoints.put_PutProvider;
   };
   patch: {

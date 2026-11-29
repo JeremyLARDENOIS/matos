@@ -27,6 +27,7 @@ import { useTeamAgents } from '#/domain/agent-team/hooks/use-team-agents'
 import { TaskPlanPanel } from '#/domain/approvals/feature/task-plan-panel'
 import { TaskArtifactsPanel } from '#/domain/artifacts/feature/task-artifacts-panel'
 import { useMe } from '#/domain/identity/hooks/use-me'
+import { useProjects } from '#/domain/projects/hooks/use-projects'
 import { RunAgentDialog } from '#/domain/tasks/feature/run-agent-dialog'
 import {
 	RunDetails,
@@ -60,13 +61,24 @@ import {
 	type TaskStatus,
 	toTask,
 } from '#/domain/tasks/model'
-import { canRunAgent, isActiveRun } from '#/domain/tasks/run-agent'
+import {
+	canRunAgent,
+	isActiveRun,
+	MAX_EXTRA_REPOSITORIES,
+} from '#/domain/tasks/run-agent'
 import { taskPathId } from '#/domain/tasks/task-ids'
 import { STATUS_LABEL } from '#/domain/tasks/task-list'
 import { AgentAvatar } from '#/domain/tasks/ui/agent-chip'
+import { AgentMenu } from '#/domain/tasks/ui/agent-menu'
 import { StopButton } from '#/domain/tasks/ui/agent-turn'
 import { isAgentComment, placeRuns } from '#/domain/tasks/ui/agent-turn-model'
+import { AttachMenu } from '#/domain/tasks/ui/attach-menu'
+import { EditableTitle } from '#/domain/tasks/ui/editable-title'
 import { PropertiesPanel } from '#/domain/tasks/ui/properties-panel'
+import {
+	RepositoryAvatar,
+	RepositoryBadge,
+} from '#/domain/tasks/ui/repository-label'
 import { StatusIcon } from '#/domain/tasks/ui/status-icon'
 import { useStickToBottom } from '#/domain/tasks/ui/stick-to-bottom'
 import {
@@ -159,6 +171,7 @@ export function TaskPage({ pathId }: Props) {
 	const move = useMoveCard()
 	const update = useUpdateCard()
 	const team = useTeamAgents().data?.items
+	const projects = useProjects(false).data?.items ?? []
 	const me = useMe().data
 	const comment = useCommentCard()
 	const agentOf = useAgentOf()
@@ -184,7 +197,7 @@ export function TaskPage({ pathId }: Props) {
 	const running = runActive || Boolean(loadedRun)
 	const stoppable = running && shownRun !== null
 	const cancelling = useIsCancelling(shownRun)
-	const follow = useStickToBottom(running)
+	const follow = useStickToBottom(running, pathId)
 	const tasks = useMemo(
 		() => (cards.data?.items ?? []).map((card) => toTask(card)),
 		[cards.data],
@@ -240,13 +253,23 @@ export function TaskPage({ pathId }: Props) {
 
 	if (detail.isPending) {
 		return (
-			<Page>
-				<output className="grid gap-2">
-					<span className="sr-only">Chargement…</span>
-					<Skeleton className="h-8 w-2/3 rounded-md" />
-					<Skeleton className="h-24 rounded-md" />
-				</output>
-			</Page>
+			<div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_256px] grid-rows-[minmax(0,1fr)] leading-[1.4]">
+				<section className="flex min-h-0 min-w-0 flex-col">
+					<output className="mx-auto grid w-full max-w-[820px] flex-1 content-start gap-3 px-5 pt-8 sm:px-8">
+						<span className="sr-only">Chargement…</span>
+						<Skeleton className="h-8 w-2/3 rounded-md" />
+						<Skeleton className="h-24 rounded-md" />
+					</output>
+					<div className="mx-auto w-full max-w-[820px] px-5 pb-5 sm:px-8">
+						<div className="h-[106px] rounded-2xl border bg-card shadow-sm" />
+					</div>
+				</section>
+				<aside aria-hidden="true" className="border-l bg-card">
+					<div className="flex h-9 items-center border-b pl-3 text-[13px] font-semibold">
+						Propriétés
+					</div>
+				</aside>
+			</div>
 		)
 	}
 	if (detail.isError) {
@@ -275,6 +298,7 @@ export function TaskPage({ pathId }: Props) {
 	const thread = placeRuns(comments, detail.data.runs)
 	const runnable = canRunAgent(task.card.column, task.agentId !== null)
 	const assignee = team?.find((a) => a.id === task.agentId)
+	const repositories = task.card.repositories ?? []
 	const repositoryGrants = assignee?.repository_grants ?? []
 
 	const send = (interrupt: boolean) => {
@@ -307,6 +331,42 @@ export function TaskPage({ pathId }: Props) {
 			{
 				onSuccess: () => notify(`Statut : ${STATUS_LABEL[status]}`),
 				onError: conflictOr('Le changement de statut a échoué'),
+			},
+		)
+
+	const changeRepositories = (next: string[]) =>
+		update.mutate(
+			{
+				path: { card_id: task.id },
+				body: { repositories: next, expected_version: task.version },
+			},
+			{
+				onSuccess: () => notify('Dépôts modifiés'),
+				onError: conflictOr('Le changement de dépôts a échoué'),
+			},
+		)
+
+	const changeProject = (projectId: string) =>
+		update.mutate(
+			{
+				path: { card_id: task.id },
+				body: { project_id: projectId || null, expected_version: task.version },
+			},
+			{
+				onSuccess: () => notify('Projet modifié'),
+				onError: conflictOr('Le changement de projet a échoué'),
+			},
+		)
+
+	const changeTitle = (title: string) =>
+		update.mutate(
+			{
+				path: { card_id: task.id },
+				body: { title, expected_version: task.version },
+			},
+			{
+				onSuccess: () => notify('Titre modifié'),
+				onError: conflictOr('Le changement de titre a échoué'),
 			},
 		)
 
@@ -348,9 +408,9 @@ export function TaskPage({ pathId }: Props) {
 				: null}
 			<div
 				className={cn(
-					'grid min-h-0 flex-1 leading-[1.4]',
+					'grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] leading-[1.4]',
 					showProps
-						? 'grid-cols-[minmax(0,1fr)_320px]'
+						? 'grid-cols-[minmax(0,1fr)_256px]'
 						: 'grid-cols-[minmax(0,1fr)]',
 				)}
 			>
@@ -366,9 +426,11 @@ export function TaskPage({ pathId }: Props) {
 										status={task.status}
 										className="mt-[7px] size-[18px]"
 									/>
-									<h1 className="m-0 min-w-0 flex-1 text-[22px] leading-snug font-semibold tracking-[-0.01em] text-balance">
-										{task.title}
-									</h1>
+									<EditableTitle
+										title={task.title}
+										pending={update.isPending}
+										onSave={changeTitle}
+									/>
 									<span className="mt-1.5 shrink-0 font-mono text-[13px] text-muted-foreground">
 										{task.shortId}
 									</span>
@@ -519,30 +581,54 @@ export function TaskPage({ pathId }: Props) {
 								rows={2}
 								onChange={(event) => setDraft(event.target.value)}
 								onKeyDown={(event) => {
-									if (
-										event.key === 'Enter' &&
-										(event.metaKey || event.ctrlKey)
-									) {
+									if (event.key !== 'Enter' || event.nativeEvent.isComposing) {
+										return
+									}
+									const modified = event.metaKey || event.ctrlKey
+									if (modified || !event.shiftKey) {
 										event.preventDefault()
-										send(event.shiftKey && stoppable)
+										send(modified && event.shiftKey && stoppable)
 									}
 								}}
 								className="block max-h-60 min-h-12 w-full resize-none border-0 bg-transparent p-0 text-[14.5px] outline-none field-sizing-content placeholder:text-muted-foreground"
 							/>
 							<div className="mt-2 flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
-								{task.agentId ? (
-									<span className="flex min-w-0 items-center gap-1.5">
-										<AgentAvatar hue={agent.hue} size={18} />
-										<span className="text-foreground">{agent.name}</span>
+								<AttachMenu
+									projects={projects.map((p) => ({
+										value: p.project.id,
+										label: p.project.name,
+									}))}
+									project={task.card.project?.id ?? ''}
+									onProject={changeProject}
+									repositories={repositoryGrants.map((name) => ({
+										value: name,
+										label: name,
+										icon: <RepositoryAvatar name={name} />,
+									}))}
+									repos={repositories}
+									onRepos={changeRepositories}
+									maxRepos={1 + MAX_EXTRA_REPOSITORIES}
+								/>
+								{task.card.project ? (
+									<span className="inline-flex h-6 items-center rounded-full bg-secondary px-2 text-xs text-secondary-foreground">
+										{task.card.project.name}
 									</span>
 								) : null}
+								<RepositoryBadge
+									repositories={repositories}
+									onRemove={(name) =>
+										changeRepositories(repositories.filter((r) => r !== name))
+									}
+								/>
 								{agent.model ? (
-									<>
-										<span className="text-faint">·</span>
-										<span>{agent.model}</span>
-									</>
+									<span className="truncate">{agent.model}</span>
 								) : null}
 								<span className="ml-auto flex items-center gap-2">
+									<AgentMenu
+										agents={team ?? []}
+										value={task.agentId ?? ''}
+										onChange={changeAssignee}
+									/>
 									{stoppable ? (
 										<StopButton cancelling={cancelling} onStop={stop} />
 									) : null}
@@ -563,7 +649,7 @@ export function TaskPage({ pathId }: Props) {
 										aria-label="Envoyer"
 										aria-keyshortcuts="Control+Enter Meta+Enter"
 										title="Envoyer (⌘ Entrée)"
-										className="grid size-8 place-items-center rounded-full bg-foreground text-background transition-opacity disabled:opacity-40"
+										className="grid size-8 cursor-pointer place-items-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
 									>
 										<ArrowUp aria-hidden="true" className="size-4" />
 									</button>

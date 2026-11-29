@@ -2,6 +2,7 @@ import { type FormEvent, useState } from 'react'
 import { InlineAlert } from '#/components/layout/inline-alert'
 import { SectionCard } from '#/components/layout/section-card'
 import { Button } from '#/components/ui/button'
+import { FormSelect } from '#/components/ui/form-select'
 import {
 	SLUG_MAX,
 	type SourceDraft,
@@ -137,7 +138,7 @@ export function SourceFormView({
 					label="Agent par défaut"
 					hint="Chaque événement crée une tâche assignée à cet agent."
 				>
-					<select
+					<FormSelect
 						className={CTL}
 						aria-label="Agent par défaut"
 						value={draft.defaultAgentId}
@@ -159,13 +160,13 @@ export function SourceFormView({
 								{a.name}
 							</option>
 						))}
-					</select>
+					</FormSelect>
 				</Fr>
 				<Fr
 					label="Projet"
 					hint="Les tâches créées sont rangées dans ce projet."
 				>
-					<select
+					<FormSelect
 						className={CTL}
 						aria-label="Projet"
 						value={draft.projectId}
@@ -180,7 +181,7 @@ export function SourceFormView({
 								{p.name}
 							</option>
 						))}
-					</select>
+					</FormSelect>
 				</Fr>
 				<Fr
 					label="Lancer l'agent"

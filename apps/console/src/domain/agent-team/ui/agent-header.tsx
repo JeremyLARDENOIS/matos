@@ -1,4 +1,4 @@
-import { Archive, MoreHorizontal, Pause, Play, Plus } from 'lucide-react'
+import { Archive, MoreHorizontal, Pause, Play, Plus, Star } from 'lucide-react'
 import { Button } from '#/components/ui/button'
 import {
 	DropdownMenu,
@@ -17,6 +17,9 @@ interface Props {
 	paused: boolean
 	mood?: MascotState
 	busy?: boolean
+	/** Cet agent est celui des nouvelles tâches. */
+	isDefault?: boolean
+	onToggleDefault?: () => void
 	onAssign: () => void
 	onTogglePause: () => void
 	onToggleArchive: () => void
@@ -31,6 +34,8 @@ export function AgentHeader({
 	paused,
 	mood = 'idle',
 	busy = false,
+	isDefault = false,
+	onToggleDefault,
 	onAssign,
 	onTogglePause,
 	onToggleArchive,
@@ -48,6 +53,12 @@ export function AgentHeader({
 				<div className="flex min-w-0 flex-col gap-2">
 					<h1 className="m-0 text-[28px] leading-[1.15] font-semibold tracking-[-0.02em] [overflow-wrap:anywhere] max-sm:text-[22px]">
 						{agent.name}
+						{isDefault ? (
+							<span className="ml-3 inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 align-middle text-xs font-medium tracking-normal text-muted-foreground">
+								<Star aria-hidden="true" className="size-3" />
+								Agent par défaut
+							</span>
+						) : null}
 						{agent.archived ? (
 							<span className="ml-3 inline-block rounded-full border px-2.5 py-0.5 align-middle text-xs font-medium tracking-normal text-muted-foreground">
 								Archivé
@@ -108,6 +119,14 @@ export function AgentHeader({
 							</Button>
 						</DropdownMenuTrigger>
 						<DropdownMenuContent align="start">
+							{onToggleDefault ? (
+								<DropdownMenuItem onSelect={onToggleDefault}>
+									<Star aria-hidden="true" />
+									{isDefault
+										? 'Ne plus utiliser par défaut'
+										: 'Utiliser par défaut pour les nouvelles tâches'}
+								</DropdownMenuItem>
+							) : null}
 							<DropdownMenuItem
 								variant="destructive"
 								onSelect={onToggleArchive}

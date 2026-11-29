@@ -1,4 +1,5 @@
 import { type ReactNode, useId } from 'react'
+import { FormSelect } from '#/components/ui/form-select'
 import { CTL, Fr } from '#/domain/sources/ui/kit'
 
 export interface SelectOption<T extends string = string> {
@@ -26,7 +27,7 @@ export function SelectField<T extends string>({
 	const id = useId()
 	return (
 		<Fr label={<label htmlFor={id}>{label}</label>} hint={hint}>
-			<select
+			<FormSelect
 				id={id}
 				className={CTL}
 				value={value}
@@ -41,7 +42,7 @@ export function SelectField<T extends string>({
 						{option.label}
 					</option>
 				))}
-			</select>
+			</FormSelect>
 		</Fr>
 	)
 }

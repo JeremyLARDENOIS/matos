@@ -5,7 +5,7 @@ import { Page } from '#/components/layout/page'
 import { PageHeader } from '#/components/layout/page-header'
 import { TabNav } from '#/components/layout/tab-nav'
 import { Button } from '#/components/ui/button'
-import { NativeSelect } from '#/components/ui/native-select'
+import { FormSelect } from '#/components/ui/form-select'
 import { useTeamAgents } from '#/domain/agent-team/hooks/use-team-agents'
 import { useAgentHue } from '#/domain/audit/hooks/use-agent-hue'
 import {
@@ -79,7 +79,7 @@ function RunsTab() {
 	return (
 		<>
 			<div className="mb-2.5 flex flex-wrap gap-2">
-				<NativeSelect
+				<FormSelect
 					aria-label="Filtrer par agent"
 					value={agentId}
 					onChange={(e) => setAgentId(e.target.value)}
@@ -91,8 +91,8 @@ function RunsTab() {
 							{agent.name}
 						</option>
 					))}
-				</NativeSelect>
-				<NativeSelect
+				</FormSelect>
+				<FormSelect
 					aria-label="Filtrer par statut"
 					value={status}
 					onChange={(e) =>
@@ -106,7 +106,7 @@ function RunsTab() {
 							{item.label}
 						</option>
 					))}
-				</NativeSelect>
+				</FormSelect>
 				{query.data ? (
 					<span className="self-center text-xs text-muted-foreground">
 						{query.data.total} au total

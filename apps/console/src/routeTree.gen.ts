@@ -23,6 +23,7 @@ import { Route as AppSourcesIndexRouteImport } from './routes/_app.sources.index
 import { Route as AppRoutinesIndexRouteImport } from './routes/_app.routines.index'
 import { Route as AppArtifactsIndexRouteImport } from './routes/_app.artifacts.index'
 import { Route as AppAgentsIndexRouteImport } from './routes/_app.agents.index'
+import { Route as AppTasksNouvelleRouteImport } from './routes/_app.tasks.nouvelle'
 import { Route as AppTasksTaskIdRouteImport } from './routes/_app.tasks.$taskId'
 import { Route as AppSourcesNouvelleRouteImport } from './routes/_app.sources.nouvelle'
 import { Route as AppRoutinesNouvelleRouteImport } from './routes/_app.routines.nouvelle'
@@ -108,6 +109,11 @@ const AppArtifactsIndexRoute = AppArtifactsIndexRouteImport.update({
 const AppAgentsIndexRoute = AppAgentsIndexRouteImport.update({
   id: '/agents/',
   path: '/agents/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppTasksNouvelleRoute = AppTasksNouvelleRouteImport.update({
+  id: '/tasks/nouvelle',
+  path: '/tasks/nouvelle',
   getParentRoute: () => AppRoute,
 } as any)
 const AppTasksTaskIdRoute = AppTasksTaskIdRouteImport.update({
@@ -226,6 +232,7 @@ export interface FileRoutesByFullPath {
   '/routines/nouvelle': typeof AppRoutinesNouvelleRoute
   '/sources/nouvelle': typeof AppSourcesNouvelleRoute
   '/tasks/$taskId': typeof AppTasksTaskIdRoute
+  '/tasks/nouvelle': typeof AppTasksNouvelleRoute
   '/agents/': typeof AppAgentsIndexRoute
   '/artifacts/': typeof AppArtifactsIndexRoute
   '/routines/': typeof AppRoutinesIndexRoute
@@ -258,6 +265,7 @@ export interface FileRoutesByTo {
   '/routines/nouvelle': typeof AppRoutinesNouvelleRoute
   '/sources/nouvelle': typeof AppSourcesNouvelleRoute
   '/tasks/$taskId': typeof AppTasksTaskIdRoute
+  '/tasks/nouvelle': typeof AppTasksNouvelleRoute
   '/agents': typeof AppAgentsIndexRoute
   '/artifacts': typeof AppArtifactsIndexRoute
   '/routines': typeof AppRoutinesIndexRoute
@@ -292,6 +300,7 @@ export interface FileRoutesById {
   '/_app/routines/nouvelle': typeof AppRoutinesNouvelleRoute
   '/_app/sources/nouvelle': typeof AppSourcesNouvelleRoute
   '/_app/tasks/$taskId': typeof AppTasksTaskIdRoute
+  '/_app/tasks/nouvelle': typeof AppTasksNouvelleRoute
   '/_app/agents/': typeof AppAgentsIndexRoute
   '/_app/artifacts/': typeof AppArtifactsIndexRoute
   '/_app/routines/': typeof AppRoutinesIndexRoute
@@ -326,6 +335,7 @@ export interface FileRouteTypes {
     | '/routines/nouvelle'
     | '/sources/nouvelle'
     | '/tasks/$taskId'
+    | '/tasks/nouvelle'
     | '/agents/'
     | '/artifacts/'
     | '/routines/'
@@ -358,6 +368,7 @@ export interface FileRouteTypes {
     | '/routines/nouvelle'
     | '/sources/nouvelle'
     | '/tasks/$taskId'
+    | '/tasks/nouvelle'
     | '/agents'
     | '/artifacts'
     | '/routines'
@@ -391,6 +402,7 @@ export interface FileRouteTypes {
     | '/_app/routines/nouvelle'
     | '/_app/sources/nouvelle'
     | '/_app/tasks/$taskId'
+    | '/_app/tasks/nouvelle'
     | '/_app/agents/'
     | '/_app/artifacts/'
     | '/_app/routines/'
@@ -509,6 +521,13 @@ declare module '@tanstack/react-router' {
       path: '/agents'
       fullPath: '/agents/'
       preLoaderRoute: typeof AppAgentsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/tasks/nouvelle': {
+      id: '/_app/tasks/nouvelle'
+      path: '/tasks/nouvelle'
+      fullPath: '/tasks/nouvelle'
+      preLoaderRoute: typeof AppTasksNouvelleRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/tasks/$taskId': {
@@ -650,6 +669,7 @@ interface AppRouteChildren {
   AppRoutinesNouvelleRoute: typeof AppRoutinesNouvelleRoute
   AppSourcesNouvelleRoute: typeof AppSourcesNouvelleRoute
   AppTasksTaskIdRoute: typeof AppTasksTaskIdRoute
+  AppTasksNouvelleRoute: typeof AppTasksNouvelleRoute
   AppAgentsIndexRoute: typeof AppAgentsIndexRoute
   AppArtifactsIndexRoute: typeof AppArtifactsIndexRoute
   AppRoutinesIndexRoute: typeof AppRoutinesIndexRoute
@@ -681,6 +701,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppRoutinesNouvelleRoute: AppRoutinesNouvelleRoute,
   AppSourcesNouvelleRoute: AppSourcesNouvelleRoute,
   AppTasksTaskIdRoute: AppTasksTaskIdRoute,
+  AppTasksNouvelleRoute: AppTasksNouvelleRoute,
   AppAgentsIndexRoute: AppAgentsIndexRoute,
   AppArtifactsIndexRoute: AppArtifactsIndexRoute,
   AppRoutinesIndexRoute: AppRoutinesIndexRoute,

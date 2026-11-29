@@ -17,6 +17,7 @@ const card = (
 	title: `Carte ${id}`,
 	description: '',
 	labels: [],
+	repositories: [],
 	acceptance_criteria: [],
 	priority: 'normal',
 	created_at: '2026-11-18T10:00:00Z',

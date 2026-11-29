@@ -9,6 +9,7 @@ import {
 	mockApi,
 	withQueryClient,
 } from '#/test-utils/api-mock'
+import { pickOption } from '#/test-utils/select'
 
 const NOW = new Date().toISOString()
 const AGENT_ID = 'a0000000-0000-4000-8000-000000000001'
@@ -87,11 +88,11 @@ describe('ArtifactsPage', () => {
 	it('filters by kind and agent through the API', async () => {
 		const fetchMock = await open()
 		await screen.findAllByRole('article')
-		await userEvent.selectOptions(
+		await pickOption(
 			screen.getByRole('combobox', { name: 'Filtrer par type' }),
 			'json',
 		)
-		await userEvent.selectOptions(
+		await pickOption(
 			screen.getByRole('combobox', { name: 'Filtrer par agent' }),
 			AGENT_ID,
 		)

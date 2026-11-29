@@ -11,6 +11,7 @@ import {
 } from '#/domain/tasks/test-fixtures'
 import { clearAuth } from '#/store/auth.store'
 import { mockApi, withQueryClient } from '#/test-utils/api-mock'
+import { changeField, fieldValue } from '#/test-utils/select'
 
 const EXTRA = [
 	'/tasks',
@@ -247,11 +248,11 @@ describe('run agent', () => {
 					.getAttribute('aria-checked'),
 			).toBe('true')
 			expect(
-				(
+				fieldValue(
 					within(dialog).getByRole('combobox', {
 						name: 'Dépôt',
-					}) as HTMLSelectElement
-				).value,
+					}),
+				),
 			).toBe('acme/api')
 			expect(
 				within(dialog).getByText(
@@ -259,7 +260,7 @@ describe('run agent', () => {
 				),
 			).toBeTruthy()
 
-			fireEvent.change(
+			await changeField(
 				within(dialog).getByRole('textbox', { name: /Branche de base/ }),
 				{ target: { value: 'develop' } },
 			)
@@ -306,7 +307,7 @@ describe('run agent', () => {
 				fireEvent.click(
 					within(dialog).getByRole('checkbox', { name: 'acme/web' }),
 				)
-				fireEvent.change(
+				await changeField(
 					within(dialog).getByRole('combobox', { name: 'Dépôt' }),
 					{
 						target: { value: 'acme/web' },

@@ -1,3 +1,4 @@
+import { FormSelect } from '#/components/ui/form-select'
 import type { AgentForm } from '#/domain/agent-team/agent-config'
 import { CTL, FieldRow, Note } from '#/domain/agent-team/ui/field-row'
 import { Options } from '#/domain/agent-team/ui/options'
@@ -17,7 +18,7 @@ export function PermsTab({ form, onChange }: Props) {
 					label="Profil"
 					hint="Collaboration normale : défaut du travail courant"
 				>
-					<select
+					<FormSelect
 						aria-label="Profil"
 						className={CTL}
 						value={form.trust}
@@ -26,7 +27,7 @@ export function PermsTab({ form, onChange }: Props) {
 						<Options
 							values={['Lecture seule', 'Collaboration normale', 'Avancé']}
 						/>
-					</select>
+					</FormSelect>
 				</FieldRow>
 				<Note>
 					Les permissions avancées restent modifiables par l'extension de

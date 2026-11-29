@@ -1,5 +1,5 @@
 import { Combobox } from '#/components/ui/combobox'
-import { NativeSelect } from '#/components/ui/native-select'
+import { FormSelect } from '#/components/ui/form-select'
 
 export interface FilterOption {
 	id: string
@@ -25,7 +25,7 @@ export function MetricsFilters({
 }: Props) {
 	return (
 		<>
-			<NativeSelect
+			<FormSelect
 				aria-label="Filtrer par agent"
 				value={agentId}
 				onChange={(e) => onAgent(e.target.value)}
@@ -37,7 +37,7 @@ export function MetricsFilters({
 						{agent.name}
 					</option>
 				))}
-			</NativeSelect>
+			</FormSelect>
 			<Combobox
 				aria-label="Filtrer par tâche"
 				value={cardId}

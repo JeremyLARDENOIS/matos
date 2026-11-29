@@ -3,7 +3,7 @@ import { useState } from 'react'
 import type { Schemas } from '#/api/api.client'
 import { InlineAlert } from '#/components/layout/inline-alert'
 import { Button } from '#/components/ui/button'
-import { NativeSelect } from '#/components/ui/native-select'
+import { FormSelect } from '#/components/ui/form-select'
 import {
 	type BudgetDraft,
 	draftsOf,
@@ -171,7 +171,7 @@ function BudgetEditor({
 			</Rows>
 			<div className="flex flex-wrap items-center gap-2 border-t px-3 py-2">
 				<Plus aria-hidden="true" className="size-4 text-muted-foreground" />
-				<NativeSelect
+				<FormSelect
 					aria-label="Ajouter un budget"
 					value=""
 					onChange={(e) => add(e.target.value)}
@@ -186,7 +186,7 @@ function BudgetEditor({
 							{agent.name}
 						</option>
 					))}
-				</NativeSelect>
+				</FormSelect>
 				<span className="flex-1" />
 				<Button type="button" variant="outline" onClick={onCancel}>
 					Annuler

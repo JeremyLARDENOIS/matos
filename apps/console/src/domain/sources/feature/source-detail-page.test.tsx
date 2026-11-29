@@ -6,6 +6,7 @@ import { SourceDetailPage } from '#/domain/sources/feature/source-detail-page'
 import { source, sourceEvent } from '#/domain/sources/test-fixtures'
 import { clearAuth } from '#/store/auth.store'
 import { mockApi, withQueryClient } from '#/test-utils/api-mock'
+import { pickOption } from '#/test-utils/select'
 import { DEV } from '#/test-utils/team-agents'
 
 const ID = 's1'
@@ -189,11 +190,10 @@ describe('SourceDetailPage', () => {
 		const fetchMock = await open('parametres', {
 			[`PATCH /api/v1/sources/${ID}`]: SOURCE,
 		})
-		await screen.findByRole('option', { name: DEV.name })
 		expect((screen.getByLabelText('Slug') as HTMLInputElement).value).toBe(
 			'pieces-chatwoot',
 		)
-		await user.selectOptions(screen.getByLabelText('Agent par défaut'), '')
+		await pickOption(screen.getByLabelText('Agent par défaut'), '')
 		await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
 		expect(await screen.findByText('Source enregistrée')).toBeTruthy()
 		expect(calls(fetchMock, 'PATCH')[0]?.body).toEqual({

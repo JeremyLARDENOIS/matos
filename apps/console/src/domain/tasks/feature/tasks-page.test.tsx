@@ -3,17 +3,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderAtPath } from '#/components/layout/test-router'
 import { TasksPage } from '#/domain/tasks/feature/tasks-page'
 import type { TasksSearch } from '#/domain/tasks/task-search'
-import {
-	AGENT_LEAD,
-	AGENTS_ROUTE,
-	agent,
-	card,
-	jsonBody,
-} from '#/domain/tasks/test-fixtures'
+import { AGENT_LEAD, AGENTS_ROUTE, card } from '#/domain/tasks/test-fixtures'
 import { clearAuth } from '#/store/auth.store'
 import { mockApi, withQueryClient } from '#/test-utils/api-mock'
+import { changeField } from '#/test-utils/select'
 
-const EXTRA = ['/tasks', '/tasks/$taskId', '/agents/$agentId/{-$tab}']
+const EXTRA = [
+	'/tasks',
+	'/tasks/$taskId',
+	'/tasks/nouvelle',
+	'/agents/$agentId/{-$tab}',
+]
 
 const ID_A = '11111111-aaaa-4000-8000-000000000001'
 const ID_B = '22222222-bbbb-4000-8000-000000000002'
@@ -102,7 +102,7 @@ describe('TasksPage', () => {
 		mockApi(BASE)
 		await render()
 		await screen.findByText('Alpha')
-		fireEvent.change(
+		await changeField(
 			screen.getByRole('textbox', { name: 'Rechercher des tâches' }),
 			{ target: { value: 'beta' } },
 		)
@@ -134,21 +134,21 @@ describe('TasksPage', () => {
 		const { router } = await render()
 		await screen.findByText('Alpha')
 		fireEvent.click(screen.getByRole('button', { name: 'Filtrer' }))
-		fireEvent.change(screen.getByLabelText('Statut'), {
+		await changeField(screen.getByLabelText('Statut'), {
 			target: { value: 'done' },
 		})
 		await waitFor(() =>
 			expect(router.state.location.search).toMatchObject({ statut: 'done' }),
 		)
 		fireEvent.click(screen.getByRole('button', { name: 'Trier' }))
-		fireEvent.change(screen.getByLabelText('Trier par'), {
+		await changeField(screen.getByLabelText('Trier par'), {
 			target: { value: 'titre' },
 		})
 		await waitFor(() =>
 			expect(router.state.location.search).toMatchObject({ tri: 'titre' }),
 		)
 		fireEvent.click(screen.getByRole('button', { name: 'Grouper' }))
-		fireEvent.change(screen.getByLabelText('Grouper par'), {
+		await changeField(screen.getByLabelText('Grouper par'), {
 			target: { value: 'agent' },
 		})
 		await waitFor(() =>
@@ -199,173 +199,14 @@ describe('TasksPage', () => {
 		).toBeTruthy()
 	})
 
-	it('creates a card from the dialog and sends the chosen fields', async () => {
-		const created = card('44444444-dddd-4000-8000-000000000004', {
-			title: 'Ma tâche',
-		})
-		const fetchMock = mockApi({
-			...BASE,
-			'POST /api/v1/cards': { status: 201, body: created },
-		})
-		await render()
+	it('opens the new task chat page', async () => {
+		mockApi(BASE)
+		const { router } = await render()
 		fireEvent.click(
 			await screen.findByRole('button', { name: 'Nouvelle tâche' }),
 		)
-		fireEvent.click(
-			await screen.findByRole('button', { name: 'Créer la tâche' }),
-		)
-		expect(await screen.findByText('Écris le titre de la tâche')).toBeTruthy()
-		fireEvent.change(screen.getByLabelText('Titre'), {
-			target: { value: 'Ma tâche' },
-		})
 		await waitFor(() =>
-			expect(screen.getByRole('option', { name: 'Site vitrine' })).toBeTruthy(),
+			expect(router.state.location.pathname).toBe('/tasks/nouvelle'),
 		)
-		fireEvent.change(screen.getByLabelText('Projet'), {
-			target: { value: 'p1' },
-		})
-		fireEvent.change(screen.getByLabelText('Priorité'), {
-			target: { value: 'high' },
-		})
-		fireEvent.change(screen.getByLabelText('Assigner à'), {
-			target: { value: AGENT_LEAD },
-		})
-		fireEvent.change(screen.getByLabelText('Tâche parente'), {
-			target: { value: ID_B },
-		})
-		expect(screen.getByText(/commence dès la création/)).toBeTruthy()
-		fireEvent.click(screen.getByRole('button', { name: 'Créer et lancer' }))
-		await waitFor(() =>
-			expect(jsonBody(fetchMock, 'POST', '/api/v1/cards')).toEqual({
-				title: 'Ma tâche',
-				description: null,
-				priority: 'high',
-				assignee_agent_id: AGENT_LEAD,
-				project_id: 'p1',
-				parent_id: ID_B,
-				repository: null,
-			}),
-		)
-		await waitFor(() =>
-			expect(
-				screen.queryByRole('button', { name: 'Créer et lancer' }),
-			).toBeNull(),
-		)
-	})
-
-	it('asks for the repository when the agent has several and no connector', async () => {
-		const fetchMock = mockApi({
-			...BASE,
-			'GET /api/v1/team/agents': {
-				items: [
-					agent(AGENT_LEAD, 'Auditeur', {
-						repository_grants: ['acme/web', 'acme/api'],
-					}),
-				],
-			},
-			'POST /api/v1/cards': {
-				status: 201,
-				body: card('44444444-dddd-4000-8000-000000000004'),
-			},
-		})
-		await render()
-		fireEvent.click(
-			await screen.findByRole('button', { name: 'Nouvelle tâche' }),
-		)
-		fireEvent.change(await screen.findByLabelText('Titre'), {
-			target: { value: 'Auditer' },
-		})
-		await waitFor(() =>
-			expect(screen.getByRole('option', { name: 'Auditeur' })).toBeTruthy(),
-		)
-		expect(screen.queryByLabelText('Dépôt')).toBeNull()
-		fireEvent.change(screen.getByLabelText('Assigner à'), {
-			target: { value: AGENT_LEAD },
-		})
-		fireEvent.change(screen.getByLabelText('Dépôt'), {
-			target: { value: 'acme/api' },
-		})
-		fireEvent.click(screen.getByRole('button', { name: 'Créer et lancer' }))
-		await waitFor(() =>
-			expect(jsonBody(fetchMock, 'POST', '/api/v1/cards')).toMatchObject({
-				assignee_agent_id: AGENT_LEAD,
-				repository: 'acme/api',
-			}),
-		)
-	})
-
-	it('offers extra repositories and posts them', async () => {
-		const fetchMock = mockApi({
-			...BASE,
-			'GET /api/v1/team/agents': {
-				items: [
-					agent(AGENT_LEAD, 'Auditeur', {
-						repository_grants: ['acme/web', 'acme/api', 'acme/docs'],
-					}),
-				],
-			},
-			'POST /api/v1/cards': {
-				status: 201,
-				body: card('44444444-dddd-4000-8000-000000000004'),
-			},
-		})
-		await render()
-		fireEvent.click(
-			await screen.findByRole('button', { name: 'Nouvelle tâche' }),
-		)
-		fireEvent.change(await screen.findByLabelText('Titre'), {
-			target: { value: 'Auditer' },
-		})
-		await waitFor(() =>
-			expect(screen.getByRole('option', { name: 'Auditeur' })).toBeTruthy(),
-		)
-		fireEvent.change(screen.getByLabelText('Assigner à'), {
-			target: { value: AGENT_LEAD },
-		})
-		expect(screen.queryByText(/Autres dépôts à modifier/)).toBeNull()
-		fireEvent.change(screen.getByLabelText('Dépôt'), {
-			target: { value: 'acme/api' },
-		})
-		expect(screen.queryByRole('checkbox', { name: 'acme/api' })).toBeNull()
-		fireEvent.click(screen.getByRole('checkbox', { name: 'acme/docs' }))
-		fireEvent.click(screen.getByRole('button', { name: 'Créer et lancer' }))
-		await waitFor(() =>
-			expect(jsonBody(fetchMock, 'POST', '/api/v1/cards')).toMatchObject({
-				repository: 'acme/api',
-				extra_repositories: ['acme/docs'],
-			}),
-		)
-	})
-
-	it('shows the API error when the creation fails', async () => {
-		mockApi({
-			...BASE,
-			'POST /api/v1/cards': {
-				status: 422,
-				body: { code: 'invalid', message: 'x', status: 422 },
-			},
-		})
-		await render()
-		fireEvent.click(
-			await screen.findByRole('button', { name: 'Nouvelle tâche' }),
-		)
-		fireEvent.change(await screen.findByLabelText('Titre'), {
-			target: { value: 'X' },
-		})
-		fireEvent.click(screen.getByRole('button', { name: 'Créer la tâche' }))
-		expect(
-			await screen.findByText('Les informations de la tâche sont invalides.'),
-		).toBeTruthy()
-	})
-
-	it('closes the dialog on cancel without creating', async () => {
-		const fetchMock = mockApi(BASE)
-		await render()
-		fireEvent.click(
-			await screen.findByRole('button', { name: 'Nouvelle tâche' }),
-		)
-		fireEvent.click(await screen.findByRole('button', { name: 'Annuler' }))
-		expect(screen.queryByRole('button', { name: 'Créer la tâche' })).toBeNull()
-		expect(jsonBody(fetchMock, 'POST', '/api/v1/cards')).toBeUndefined()
 	})
 })

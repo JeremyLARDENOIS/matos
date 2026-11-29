@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { Button } from '#/components/ui/button'
+import { FormSelect } from '#/components/ui/form-select'
 import type { AgentForm } from '#/domain/agent-team/agent-config'
 import type { TeamAgent } from '#/domain/agent-team/team-agent'
 import { AgentAvatar } from '#/domain/agent-team/ui/agent-avatar'
@@ -51,14 +52,14 @@ function Choice({
 }) {
 	return (
 		<FieldRow label={label} hint={hint}>
-			<select
+			<FormSelect
 				aria-label={label}
 				className={CTL}
 				value={value}
 				onChange={(event) => onChange(event.target.value)}
 			>
 				<Options values={values} />
-			</select>
+			</FormSelect>
 		</FieldRow>
 	)
 }
@@ -184,7 +185,7 @@ export function DelegationTab({
 			{candidates.length > 0 ? (
 				<DetailSection title="Ajouter un sous-agent" flush>
 					<div className="flex gap-2 px-6 py-5">
-						<select
+						<FormSelect
 							aria-label="Agent à ajouter"
 							className={CTL}
 							value={selected}
@@ -195,7 +196,7 @@ export function DelegationTab({
 									{c.name}
 								</option>
 							))}
-						</select>
+						</FormSelect>
 						<Button
 							type="button"
 							disabled={!selected}

@@ -12,6 +12,7 @@ const EXTRA = [
 	'/audit/{-$tab}',
 	'/tasks',
 	'/tasks/$taskId',
+	'/tasks/nouvelle',
 ]
 
 const NOW = Date.now()
@@ -259,11 +260,19 @@ describe('DashboardPage', () => {
 		}
 	})
 
-	it('opens the new task dialog', async () => {
-		await renderDashboard(FULL)
+	it('opens the new task chat page', async () => {
+		mockApi(FULL)
+		const { router } = await renderAtPath(
+			withQueryClient(<DashboardPage />),
+			'/',
+			EXTRA,
+		)
+		await screen.findByRole('heading', { name: 'Tableau de bord' })
 		await userEvent.click(
 			screen.getByRole('button', { name: 'Nouvelle tâche' }),
 		)
-		expect(await screen.findByRole('dialog')).toBeTruthy()
+		await waitFor(() =>
+			expect(router.state.location.pathname).toBe('/tasks/nouvelle'),
+		)
 	})
 })

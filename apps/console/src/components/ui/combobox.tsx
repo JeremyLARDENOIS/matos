@@ -68,7 +68,7 @@ type ComboboxProps = SingleProps | MultiProps
 const TYPEAHEAD_RESET_MS = 500
 
 const ROW =
-	'relative flex cursor-default items-center gap-2 rounded-md py-1.5 pr-8 pl-2 select-none data-[active=true]:bg-accent data-[active=true]:text-accent-foreground data-[disabled=true]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*=size-])]:size-4'
+	'relative flex cursor-pointer items-center gap-2 rounded-md py-1.5 pr-8 pl-2 select-none aria-selected:bg-foreground/10 data-[active=true]:bg-foreground/15 data-[active=true]:text-foreground data-[disabled=true]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*=size-])]:size-4'
 
 function Combobox(props: ComboboxProps) {
 	const {
@@ -389,7 +389,7 @@ function Combobox(props: ComboboxProps) {
 	}
 
 	const status = loading ? (
-		<span role="status" className={FIELD_SLOT}>
+		<span role="status" className={cn(FIELD_SLOT, 'h-6 self-start')}>
 			<Loader2 aria-hidden="true" className="animate-spin" />
 			<span className="sr-only">{loadingText}</span>
 		</span>
@@ -401,7 +401,7 @@ function Combobox(props: ComboboxProps) {
 			aria-label={multiple ? 'Tout effacer' : 'Effacer la sélection'}
 			onMouseDown={keepFocus}
 			onClick={clearAll}
-			className={FIELD_ICON_BUTTON}
+			className={cn(FIELD_ICON_BUTTON, 'mt-0.5 self-start')}
 		>
 			<X aria-hidden="true" className="size-3.5" />
 		</button>
@@ -444,8 +444,9 @@ function Combobox(props: ComboboxProps) {
 							aria-label={labelOf(value)}
 							onKeyDown={(event) => onChipKeyDown(event, index, value)}
 							data-slot="combobox-chip"
-							className="inline-flex h-5 max-w-full items-center gap-1 rounded-sm bg-secondary pr-0.5 pl-1.5 text-xs text-secondary-foreground"
+							className="my-0.5 inline-flex h-5 max-w-full items-center gap-1 rounded-sm bg-secondary pr-0.5 pl-1.5 [&>img]:size-3.5 text-xs text-secondary-foreground"
 						>
+							{everyOption.find((option) => option.value === value)?.icon}
 							<span className="truncate">{labelOf(value)}</span>
 							<button
 								type="button"
@@ -462,6 +463,9 @@ function Combobox(props: ComboboxProps) {
 							</button>
 						</span>
 					))
+				: null}
+			{!multiple && query === null
+				? everyOption.find((option) => option.value === props.value)?.icon
 				: null}
 			<input
 				{...sharedAria}
@@ -499,7 +503,7 @@ function Combobox(props: ComboboxProps) {
 						openList()
 					}
 				}}
-				className={FIELD_ICON_BUTTON}
+				className={cn(FIELD_ICON_BUTTON, 'mt-0.5 self-start')}
 			>
 				<ChevronDown aria-hidden="true" className="size-4" />
 			</button>

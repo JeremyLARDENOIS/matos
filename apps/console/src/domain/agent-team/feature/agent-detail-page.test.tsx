@@ -11,6 +11,7 @@ import { card } from '#/domain/tasks/test-fixtures'
 import { clearAuth } from '#/store/auth.store'
 import { mockApi, withQueryClient } from '#/test-utils/api-mock'
 import { HARNESS_LIST } from '#/test-utils/harnesses'
+import { fieldValue, optionLabels, pickOption } from '#/test-utils/select'
 import {
 	DEV,
 	identityOf,
@@ -29,6 +30,7 @@ const EXTRA = [
 	'/agents/$agentId/{-$tab}',
 	'/tasks',
 	'/tasks/$taskId',
+	'/tasks/nouvelle',
 ]
 
 type Page = Parameters<typeof AgentDetailPage>[0]
@@ -43,13 +45,13 @@ async function open(props: Page, extra: Routes = {}, agent = DEV) {
 		'GET /api/v1/runs/active': { items: [] },
 		...extra,
 	})
-	await renderAtPath(
+	const { router } = await renderAtPath(
 		withQueryClient(<AgentDetailPage {...props} />),
 		`/agents/${props.agentId}`,
 		EXTRA,
 	)
 	await screen.findByRole('navigation', { name: "Sections de l'agent" })
-	return fetchMock
+	return Object.assign(fetchMock, { router })
 }
 
 function patches(fetchMock: ReturnType<typeof mockApi>, method = 'PATCH') {
@@ -227,18 +229,14 @@ describe('agent detail page', () => {
 		})
 	})
 
-	it('opens the new task dialog with the agent preselected', async () => {
+	it('opens the new task chat page with the agent preselected', async () => {
 		const user = userEvent.setup()
-		await open({ agentId: 'a-dev' })
+		const { router } = await open({ agentId: 'a-dev' })
 		await user.click(screen.getByRole('button', { name: 'Assigner une tâche' }))
-		const dialog = await screen.findByRole('dialog')
-		expect(within(dialog).getByText('Nouvelle tâche')).toBeTruthy()
 		await waitFor(() =>
-			expect(
-				(within(dialog).getByLabelText('Assigner à') as HTMLSelectElement)
-					.value,
-			).toBe('a-dev'),
+			expect(router.state.location.pathname).toBe('/tasks/nouvelle'),
 		)
+		expect(router.state.location.search).toMatchObject({ agent: 'a-dev' })
 	})
 
 	it('shows a loading state, then not-found on 404', async () => {
@@ -448,19 +446,13 @@ describe('agent detail page', () => {
 		it('patches identity, role, model and hierarchy', async () => {
 			const user = userEvent.setup()
 			const fetchMock = await open({ agentId: 'a-dev', tab: 'runtime' })
-			await screen.findByRole('option', {
-				name: 'Veille légale (Sous-domaines)',
-			})
 			await user.clear(screen.getByLabelText('Nom'))
 			await user.type(screen.getByLabelText('Nom'), 'Dev 2')
 			await user.clear(screen.getByLabelText('Description'))
 			await user.type(screen.getByLabelText('Description'), 'Nouvelle')
-			await user.selectOptions(screen.getByLabelText('Rôle'), 'DevOps')
-			await user.selectOptions(
-				screen.getByLabelText('Modèle'),
-				'claude-haiku-5-5',
-			)
-			await user.selectOptions(screen.getByLabelText('Rapporte à'), 'a-legal')
+			await pickOption(screen.getByLabelText('Rôle'), 'DevOps')
+			await pickOption(screen.getByLabelText('Modèle'), 'claude-haiku-5-5')
+			await pickOption(screen.getByLabelText('Rapporte à'), 'a-legal')
 			await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
 			expect(await screen.findByText(/Enregistré · révision 2/)).toBeTruthy()
 			expect(patches(fetchMock)[0]?.body).toEqual({
@@ -480,15 +472,13 @@ describe('agent detail page', () => {
 				{},
 				{ ...DEV, model: 'gpt-6-mini' },
 			)
-			await screen.findByRole('option', { name: 'Codex' })
-			expect(
-				(screen.getByLabelText('Adaptateur') as HTMLSelectElement).value,
-			).toBe('Codex')
-			expect(
-				within(screen.getByLabelText('Modèle'))
-					.getAllByRole('option')
-					.map((o) => o.textContent),
-			).toEqual(['gpt-6-sol', 'gpt-6-mini'])
+			await waitFor(() =>
+				expect(fieldValue(screen.getByLabelText('Adaptateur'))).toBe('Codex'),
+			)
+			expect(await optionLabels(screen.getByLabelText('Modèle'))).toEqual([
+				'gpt-6-sol',
+				'gpt-6-mini',
+			])
 			expect(
 				screen.getByText(/L'adaptateur est décidé par le modèle/),
 			).toBeTruthy()
@@ -497,13 +487,8 @@ describe('agent detail page', () => {
 					.getByRole('link', { name: 'Gérer mes fournisseurs' })
 					.getAttribute('href'),
 			).toBe('/providers')
-			await user.selectOptions(
-				screen.getByLabelText('Adaptateur'),
-				'Antigravity',
-			)
-			expect((screen.getByLabelText('Modèle') as HTMLSelectElement).value).toBe(
-				'gemini-3-pro',
-			)
+			await pickOption(screen.getByLabelText('Adaptateur'), 'Antigravity')
+			expect(fieldValue(screen.getByLabelText('Modèle'))).toBe('gemini-3-pro')
 			await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
 			await waitFor(() => expect(patches(fetchMock)).toHaveLength(1))
 			expect(patches(fetchMock)[0]?.body).toMatchObject({
@@ -514,24 +499,18 @@ describe('agent detail page', () => {
 
 		it('keeps an unknown current model as an extra first option', async () => {
 			await open({ agentId: 'a-dev', tab: 'runtime' })
-			await screen.findByRole('option', { name: 'claude-opus-5' })
-			const options = within(screen.getByLabelText('Modèle')).getAllByRole(
-				'option',
-			)
-			expect(options[0]?.textContent).toBe('Claude Sonnet 5.5')
+			const options = await optionLabels(screen.getByLabelText('Modèle'))
+			expect(options[0]).toBe('Claude Sonnet 5.5')
 			expect(options).toHaveLength(4)
-			expect(
-				(screen.getByLabelText('Adaptateur') as HTMLSelectElement).value,
-			).toBe('Claude Code')
+			expect(fieldValue(screen.getByLabelText('Adaptateur'))).toBe(
+				'Claude Code',
+			)
 		})
 
 		it('moves an agent back to the direction with a null parent', async () => {
 			const user = userEvent.setup()
 			const fetchMock = await open({ agentId: 'a-dev', tab: 'runtime' })
-			await user.selectOptions(
-				screen.getByLabelText('Rapporte à'),
-				'Aucun (direction)',
-			)
+			await pickOption(screen.getByLabelText('Rapporte à'), 'Aucun (direction)')
 			await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
 			await waitFor(() => expect(patches(fetchMock)).toHaveLength(1))
 			expect(patches(fetchMock)[0]?.body).toEqual({
@@ -553,7 +532,7 @@ describe('agent detail page', () => {
 				},
 				teamAgent('a-chief', 'Chief of Staff'),
 			)
-			await user.selectOptions(screen.getByLabelText('Rapporte à'), 'a-dev')
+			await pickOption(screen.getByLabelText('Rapporte à'), 'a-dev')
 			await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
 			expect(await screen.findByText(/ne peut pas dépendre/)).toBeTruthy()
 			expect(screen.getByText('Modifications non enregistrées')).toBeTruthy()
@@ -565,10 +544,7 @@ describe('agent detail page', () => {
 			expect(
 				screen.queryByRole('button', { name: 'Lancer le test' }),
 			).toBeNull()
-			await user.selectOptions(
-				screen.getByLabelText('Effort de réflexion'),
-				'Élevé',
-			)
+			await pickOption(screen.getByLabelText('Effort de réflexion'), 'Élevé')
 			await user.click(screen.getByRole('switch', { name: 'Activer Chrome' }))
 			await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
 			expect(
@@ -589,10 +565,9 @@ describe('agent detail page', () => {
 				{},
 				{ ...DEV, config: { effort: 'Moyen', chrome: 'oui' } },
 			)
-			expect(
-				(screen.getByLabelText('Effort de réflexion') as HTMLSelectElement)
-					.value,
-			).toBe('Moyen')
+			expect(fieldValue(screen.getByLabelText('Effort de réflexion'))).toBe(
+				'Moyen',
+			)
 			expect(
 				screen
 					.getByRole('switch', { name: 'Activer Chrome' })
@@ -747,12 +722,10 @@ describe('agent detail page', () => {
 				LEGAL,
 			)
 			const select = await screen.findByLabelText('Agent à ajouter')
-			const names = within(select)
-				.getAllByRole('option')
-				.map((o) => o.textContent)
+			const names = await optionLabels(select)
 			expect(names).not.toContain('Veille légale (Sous-domaines)')
 			expect(names).not.toContain('Chief of Staff')
-			await user.selectOptions(select, 'a-dev')
+			await pickOption(select, 'a-dev')
 			await user.click(screen.getByRole('button', { name: 'Ajouter' }))
 			await waitFor(() => expect(patches(fetchMock)).toHaveLength(1))
 			expect(patches(fetchMock)[0]).toEqual({
@@ -773,10 +746,7 @@ describe('agent detail page', () => {
 				},
 				LEGAL,
 			)
-			await user.selectOptions(
-				await screen.findByLabelText('Agent à ajouter'),
-				'a-dev',
-			)
+			await pickOption(await screen.findByLabelText('Agent à ajouter'), 'a-dev')
 			await user.click(screen.getByRole('button', { name: 'Ajouter' }))
 			expect(await screen.findByText(/ne peut pas dépendre/)).toBeTruthy()
 		})
@@ -809,10 +779,7 @@ describe('agent detail page', () => {
 			const user = userEvent.setup()
 			const fetchMock = await open({ agentId: 'a-dev', tab: 'team' })
 			await user.click(screen.getByRole('switch', { name: 'Peut déléguer' }))
-			await user.selectOptions(
-				screen.getByLabelText('Profondeur maximale'),
-				'3',
-			)
+			await pickOption(screen.getByLabelText('Profondeur maximale'), '3')
 			await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
 			await waitFor(() => expect(patches(fetchMock)).toHaveLength(1))
 			expect(patches(fetchMock)[0]?.body).toMatchObject({

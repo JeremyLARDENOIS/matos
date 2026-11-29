@@ -8,19 +8,38 @@ function prefersReducedMotion(): boolean {
 	)
 }
 
-export function useStickToBottom(enabled: boolean) {
+/** Le temps pendant lequel un nouveau fil se cale en bas, tant que l'utilisateur n'a pas touché au défilement. */
+const SETTLE_MS = 2000
+
+export function useStickToBottom(enabled: boolean, resetKey?: string) {
 	const [scroller, setScroller] = useState<HTMLElement | null>(null)
 	const [content, setContent] = useState<HTMLElement | null>(null)
 	const [atBottom, setAtBottom] = useState(true)
 	const pinned = useRef(true)
 	const following = useRef(enabled)
+	const settling = useRef(true)
 
 	useEffect(() => {
 		following.current = enabled
 	}, [enabled])
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `resetKey` et `scroller` relancent la mise en place sans être lus
+	useEffect(() => {
+		settling.current = true
+		const timer = setTimeout(() => {
+			settling.current = false
+		}, SETTLE_MS)
+		return () => clearTimeout(timer)
+	}, [resetKey, scroller])
+
 	useEffect(() => {
 		if (!scroller) return
+		const settled = () => {
+			settling.current = false
+		}
+		for (const event of ['wheel', 'touchmove', 'keydown'] as const) {
+			scroller.addEventListener(event, settled, { passive: true })
+		}
 		const measure = () => {
 			const near = isNearBottom(scroller)
 			pinned.current = near
@@ -32,13 +51,16 @@ export function useStickToBottom(enabled: boolean) {
 			typeof ResizeObserver === 'undefined' || !content
 				? null
 				: new ResizeObserver(() => {
-						if (following.current && pinned.current) {
+						if (settling.current || (following.current && pinned.current)) {
 							scroller.scrollTop = scroller.scrollHeight
 						}
 					})
 		if (content) observer?.observe(content)
 		return () => {
 			scroller.removeEventListener('scroll', measure)
+			for (const event of ['wheel', 'touchmove', 'keydown'] as const) {
+				scroller.removeEventListener(event, settled)
+			}
 			observer?.disconnect()
 		}
 	}, [scroller, content])

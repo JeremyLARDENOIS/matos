@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ProjectsPage } from '#/domain/projects/feature/projects-page'
 import { clearAuth } from '#/store/auth.store'
 import { mockApi, withQueryClient } from '#/test-utils/api-mock'
+import { pickOption } from '#/test-utils/select'
 
 const project = (
 	id: string,
@@ -154,7 +155,7 @@ describe('ProjectsPage', () => {
 			'acme',
 		)
 		await userEvent.type(within(dialog).getByLabelText('Nom du dépôt'), 'neuf')
-		await userEvent.selectOptions(
+		await pickOption(
 			within(dialog).getByLabelText('Client (facultatif)'),
 			'cl1',
 		)

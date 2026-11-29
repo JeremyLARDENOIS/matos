@@ -5,7 +5,7 @@ import {
 	useNavigate,
 	useRouter,
 } from '@tanstack/react-router'
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { AuthGate } from '#/components/auth-gate'
 import { AppRail, type RailBadges } from '#/components/layout/app-rail'
 import { AppTopbar } from '#/components/layout/app-topbar'
@@ -24,7 +24,6 @@ import { useMe } from '#/domain/identity/hooks/use-me'
 import { useInboxUnreadCount } from '#/domain/inbox/hooks/use-inbox'
 import { useRoutine } from '#/domain/routines/hooks/use-routines'
 import { useSource } from '#/domain/sources/hooks/use-sources'
-import { NewTaskDialog } from '#/domain/tasks/feature/new-task-dialog'
 import { useCards } from '#/domain/tasks/hooks/use-tasks'
 import { useMediaQuery } from '#/hooks/use-media-query'
 import { usePersistedFlag } from '#/hooks/use-persisted-flag'
@@ -32,6 +31,7 @@ import { useRealtime } from '#/hooks/use-realtime'
 import { useTheme } from '#/hooks/use-theme'
 import { shortName } from '#/lib/agent-name'
 import { resolveTheme, systemPrefersDark } from '#/lib/theme'
+import { cn } from '#/lib/utils'
 
 export const Route = createFileRoute('/_app')({ component: AppLayout })
 
@@ -57,7 +57,7 @@ function AppLayout() {
 	const { pathname } = useLocation()
 	const navigate = useNavigate()
 	const { open, setOpen } = useCommandPalette()
-	const [newTaskOpen, setNewTaskOpen] = useState(false)
+	const newTask = () => void navigate({ to: '/tasks/nouvelle' })
 	const agents = useTeamAgents().data?.items
 	const cards = useCards().data?.items
 	const liveCount = useActiveRuns().data?.items.length ?? 0
@@ -124,7 +124,7 @@ function AppLayout() {
 				id: 'new-task',
 				group: 'Action',
 				label: 'Nouvelle tâche',
-				run: () => setNewTaskOpen(true),
+				to: '/tasks/nouvelle',
 			},
 			{
 				id: 'new-routine',
@@ -147,24 +147,31 @@ function AppLayout() {
 		else command.run?.()
 	}
 
+	const fixedHeight = pathname.startsWith('/tasks/')
+
 	return (
 		<AuthGate>
 			<TooltipProvider>
-				<div className="flex min-h-dvh">
+				<div
+					className={cn(
+						'flex',
+						fixedHeight ? 'h-dvh overflow-hidden' : 'min-h-dvh',
+					)}
+				>
 					<AppRail
 						sections={NAV_SECTIONS}
 						expanded={expanded}
 						canExpand={canExpand}
 						onExpandedChange={setExpanded}
 						onSearch={() => setOpen(true)}
-						onNewTask={() => setNewTaskOpen(true)}
+						onNewTask={newTask}
 						liveAgents={liveAgents}
 						liveCount={liveCount}
 						badges={badges}
 						organization={organization}
 						footer={(isExpanded) => <UserMenuFeature compact={!isExpanded} />}
 					/>
-					<div className="flex min-w-0 flex-1 flex-col">
+					<div className="flex min-h-0 min-w-0 flex-1 flex-col">
 						<AppTopbar
 							crumbs={breadcrumbs(pathname, names)}
 							organization={organization}
@@ -175,12 +182,11 @@ function AppLayout() {
 							onRefresh={() => void router.invalidate()}
 							showRefresh={!pathname.startsWith('/tasks/')}
 						/>
-						<main className="flex min-w-0 flex-1 flex-col">
+						<main className="flex min-h-0 min-w-0 flex-1 flex-col">
 							<Outlet />
 						</main>
 					</div>
 				</div>
-				<NewTaskDialog open={newTaskOpen} onOpenChange={setNewTaskOpen} />
 				<CommandPalette
 					open={open}
 					onOpenChange={setOpen}

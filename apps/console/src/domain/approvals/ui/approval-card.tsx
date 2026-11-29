@@ -1,7 +1,16 @@
 import { Link } from '@tanstack/react-router'
+import { Maximize2 } from 'lucide-react'
 import { useId, useState } from 'react'
 import { Markdown } from '#/components/markdown'
 import { Button } from '#/components/ui/button'
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogHeader,
+	DialogTitle,
+	DialogTrigger,
+} from '#/components/ui/dialog'
 import {
 	type Approval,
 	type Decision,
@@ -91,6 +100,31 @@ export function ApprovalCard({
 					>
 						<Markdown source={plan.plan} variant="document" />
 					</section>
+					<Dialog>
+						<DialogTrigger asChild>
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								className="w-fit"
+								aria-label={`Ouvrir le plan en grand : ${a.title}`}
+							>
+								<Maximize2 aria-hidden="true" className="size-3.5" />
+								Ouvrir le plan en grand
+							</Button>
+						</DialogTrigger>
+						<DialogContent className="h-[90vh] max-w-5xl">
+							<DialogHeader>
+								<DialogTitle>{a.title}</DialogTitle>
+								<DialogDescription>
+									{plan.repository} depuis {plan.baseBranch}
+								</DialogDescription>
+							</DialogHeader>
+							<div className="min-h-0 flex-1 overflow-auto rounded-md border bg-background px-5 py-4">
+								<Markdown source={plan.plan} variant="document" />
+							</div>
+						</DialogContent>
+					</Dialog>
 					{plan.truncated ? (
 						<p className="m-0 text-xs text-muted-foreground">
 							Le plan était trop long : sa fin est coupée.

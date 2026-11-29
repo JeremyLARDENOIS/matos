@@ -5,7 +5,7 @@ import { InlineAlert } from '#/components/layout/inline-alert'
 import { Page } from '#/components/layout/page'
 import { PageHeader } from '#/components/layout/page-header'
 import { Button } from '#/components/ui/button'
-import { NativeSelect } from '#/components/ui/native-select'
+import { FormSelect } from '#/components/ui/form-select'
 import { useTeamAgents } from '#/domain/agent-team/hooks/use-team-agents'
 import { ArtifactSheet } from '#/domain/artifacts/feature/artifact-sheet'
 import { useArtifacts } from '#/domain/artifacts/hooks/use-artifacts'
@@ -37,7 +37,7 @@ export function ArtifactsPage() {
 				description="Livrables produits par les agents"
 			/>
 			<div className="mb-2.5 flex flex-wrap gap-2">
-				<NativeSelect
+				<FormSelect
 					aria-label="Filtrer par type"
 					value={kind}
 					onChange={(e) => setKind(e.target.value as ArtifactKind | '')}
@@ -49,8 +49,8 @@ export function ArtifactsPage() {
 							{item.label}
 						</option>
 					))}
-				</NativeSelect>
-				<NativeSelect
+				</FormSelect>
+				<FormSelect
 					aria-label="Filtrer par agent"
 					value={agentId}
 					onChange={(e) => setAgentId(e.target.value)}
@@ -62,7 +62,7 @@ export function ArtifactsPage() {
 							{agent.name}
 						</option>
 					))}
-				</NativeSelect>
+				</FormSelect>
 			</div>
 			{query.isPending ? (
 				<output className="block text-[13px] text-muted-foreground">

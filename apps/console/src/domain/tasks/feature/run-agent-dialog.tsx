@@ -12,8 +12,8 @@ import {
 	DialogTitle,
 } from '#/components/ui/dialog'
 import { Field } from '#/components/ui/field'
+import { FormSelect } from '#/components/ui/form-select'
 import { Input } from '#/components/ui/input'
-import { NativeSelect } from '#/components/ui/native-select'
 import { RadioGroup, RadioGroupItem } from '#/components/ui/radio-group'
 import {
 	useRefreshCard,
@@ -30,6 +30,7 @@ import {
 	writesHint,
 } from '#/domain/tasks/run-agent'
 import { ExtraRepositories } from '#/domain/tasks/ui/extra-repositories'
+import { RepositoryLabel } from '#/domain/tasks/ui/repository-label'
 
 interface Props {
 	cardId: string
@@ -182,7 +183,7 @@ export function RunAgentDialog({
 				{withRepositories && onRepository ? (
 					<div className="grid gap-3 sm:grid-cols-2">
 						<Field label="Dépôt" id={repositoryId}>
-							<NativeSelect
+							<FormSelect
 								id={repositoryId}
 								className="font-mono"
 								value={plan.repository}
@@ -190,10 +191,10 @@ export function RunAgentDialog({
 							>
 								{repositoryGrants.map((name) => (
 									<option key={name} value={name}>
-										{name}
+										<RepositoryLabel name={name} />
 									</option>
 								))}
-							</NativeSelect>
+							</FormSelect>
 						</Field>
 						<Field
 							label="Branche de base"

@@ -1,10 +1,11 @@
 import { Check, ChevronRight, Loader2, Square, X } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { Markdown } from '#/components/markdown'
 import type { RunStreamEvent } from '#/domain/tasks/run-stream'
 import { AgentAvatar } from '#/domain/tasks/ui/agent-chip'
 import {
 	foldValue,
+	formatElapsed,
 	type ToolStatus,
 	type TurnBlock,
 	turnBlocks,
@@ -177,18 +178,45 @@ function BlockView({ block }: { block: TurnBlock }) {
 	return <ToolRow block={block} />
 }
 
+function WorkingIndicator({ since }: { since?: string }) {
+	const start = since ? Date.parse(since) : Number.NaN
+	const [now, setNow] = useState(() => Date.now())
+	useEffect(() => {
+		const timer = setInterval(() => setNow(Date.now()), 1000)
+		return () => clearInterval(timer)
+	}, [])
+	return (
+		<p
+			aria-live="off"
+			className="m-0 flex items-center gap-2 text-[13px] text-muted-foreground"
+		>
+			<Loader2
+				aria-hidden="true"
+				className="size-3.5 animate-spin motion-reduce:animate-none"
+			/>
+			<span>
+				Travaille
+				{Number.isNaN(start) ? '…' : ` depuis ${formatElapsed(now - start)}`}
+			</span>
+		</p>
+	)
+}
+
 export function AgentTurn({
 	events,
 	live,
 	active,
 	header,
 	avatar,
+	since,
 }: {
 	events: ReadonlyArray<RunStreamEvent>
 	live: string
 	active: boolean
 	header?: ReactNode
 	avatar?: { hue: number }
+	/** Le début du run : l'indicateur « Travaille depuis… » compte à partir de là. */
+	since?: string
 }) {
 	const blocks = turnBlocks(events)
 	return (
@@ -204,7 +232,7 @@ export function AgentTurn({
 			{avatar ? <AgentAvatar hue={avatar.hue} size={28} /> : null}
 			<div className="min-w-0">
 				{header}
-				{blocks.length > 0 || live ? (
+				{blocks.length > 0 || live || active ? (
 					<div className="mt-1 grid gap-2">
 						{blocks.length > 0 ? (
 							<ul className="m-0 grid list-none gap-2 p-0">
@@ -225,6 +253,7 @@ export function AgentTurn({
 								<Markdown source={live} />
 							</div>
 						) : null}
+						{active && !live ? <WorkingIndicator since={since} /> : null}
 					</div>
 				) : null}
 			</div>

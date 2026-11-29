@@ -55,6 +55,7 @@ export function applyCardPatch(
 	if (body.description != null) next.description = body.description
 	if (body.priority != null) next.priority = body.priority
 	if (body.labels != null) next.labels = body.labels
+	if (body.repositories != null) next.repositories = body.repositories
 	if (body.acceptance_criteria != null) {
 		next.acceptance_criteria = body.acceptance_criteria
 	}

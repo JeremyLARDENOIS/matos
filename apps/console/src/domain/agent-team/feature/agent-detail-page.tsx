@@ -1,4 +1,4 @@
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { UserX } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import type { Schemas } from '#/api/api.client'
@@ -19,6 +19,10 @@ import {
 } from '#/domain/agent-team/agent-tabs'
 import { DIRECTION } from '#/domain/agent-team/constants'
 import { adapterNameOf } from '#/domain/agent-team/harness'
+import {
+	useDefaultAgent,
+	useSetDefaultAgent,
+} from '#/domain/agent-team/hooks/use-default-agent'
 import { useHarnesses } from '#/domain/agent-team/hooks/use-harnesses'
 import {
 	useActiveRuns,
@@ -58,7 +62,6 @@ import { SourcesTab } from '#/domain/agent-team/ui/sources-tab'
 import { useMcpConnectors } from '#/domain/connectors/hooks/use-mcp-connectors'
 import { useGithubRepositoryChoices } from '#/domain/integrations/hooks/use-github'
 import { useSkillCatalog } from '#/domain/skills/hooks/use-skills'
-import { NewTaskDialog } from '#/domain/tasks/feature/new-task-dialog'
 import { useCards } from '#/domain/tasks/hooks/use-tasks'
 import { type Task, toTask } from '#/domain/tasks/model'
 import { shortName } from '#/lib/agent-name'
@@ -101,7 +104,9 @@ function AgentDetailBody({ agent, agents, tab, mode }: BodyProps) {
 	const identity = useTeamAgentIdentity(agent.id)
 	const harnesses = useHarnesses().data?.harnesses ?? []
 	const [draft, setDraft] = useState<AgentForm | null>(null)
-	const [assignTo, setAssignTo] = useState<string | null>(null)
+	const navigate = useNavigate()
+	const defaultAgent = useDefaultAgent()
+	const setDefaultAgent = useSetDefaultAgent()
 	const [message, setMessage] = useNotice()
 	const connectors = useMcpConnectors(false)
 	const repositories = useGithubRepositoryChoices(tab === 'connectors')
@@ -259,6 +264,25 @@ function AgentDetailBody({ agent, agents, tab, mode }: BodyProps) {
 			},
 		)
 
+	const assign = (agentId: string) =>
+		void navigate({ to: '/tasks/nouvelle', search: { agent: agentId } })
+
+	const toggleDefault = () => {
+		const makeDefault = defaultAgent.data?.agent_id !== agent.id
+		setDefaultAgent.mutate(
+			{ body: { agent_id: makeDefault ? agent.id : null } },
+			{
+				onSuccess: () =>
+					setMessage(
+						makeDefault
+							? `${agent.name} démarre désormais les nouvelles tâches`
+							: 'Plus d’agent par défaut',
+					),
+				onError: (error) => setMessage(describeAgentError(error)),
+			},
+		)
+	}
+
 	const taskById = new Map(allTasks.map((t) => [t.id, t]))
 	const recent: DelegatedTask[] = allTasks
 		.filter((t) => t.parentId && taskById.get(t.parentId)?.agentId === agent.id)
@@ -296,7 +320,9 @@ function AgentDetailBody({ agent, agents, tab, mode }: BodyProps) {
 							: 'idle'
 				}
 				busy={update.isPending}
-				onAssign={() => setAssignTo(agent.id)}
+				isDefault={defaultAgent.data?.agent_id === agent.id}
+				onToggleDefault={toggleDefault}
+				onAssign={() => assign(agent.id)}
 				onTogglePause={togglePause}
 				onToggleArchive={toggleArchive}
 			/>
@@ -365,7 +391,7 @@ function AgentDetailBody({ agent, agents, tab, mode }: BodyProps) {
 						form={form}
 						onChange={patch}
 						onRemove={removeSub}
-						onAssign={(sub) => setAssignTo(sub.id)}
+						onAssign={(sub) => assign(sub.id)}
 						onAdd={(id) =>
 							send(
 								{ reports_to: agent.id, change_summary: 'hiérarchie' },
@@ -417,16 +443,6 @@ function AgentDetailBody({ agent, agents, tab, mode }: BodyProps) {
 					busy={update.isPending}
 					onCancel={() => setDraft(null)}
 					onSave={save}
-				/>
-			) : null}
-			{assignTo !== null ? (
-				<NewTaskDialog
-					key={assignTo}
-					open
-					defaultAgentId={assignTo}
-					onOpenChange={(open) => {
-						if (!open) setAssignTo(null)
-					}}
 				/>
 			) : null}
 		</Page>

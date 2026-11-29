@@ -10,6 +10,7 @@ import {
 	mockApi,
 	withQueryClient,
 } from '#/test-utils/api-mock'
+import { pickOption } from '#/test-utils/select'
 
 const EXTRA = ['/audit/{-$tab}', '/tasks/$taskId']
 const NOW = Date.now()
@@ -180,11 +181,11 @@ describe('AuditPage', () => {
 				.getByRole('link', { name: 'Sonde de mise en page' })
 				.getAttribute('href'),
 		).toBe('/tasks/c1')
-		await userEvent.selectOptions(
+		await pickOption(
 			screen.getByRole('combobox', { name: 'Filtrer par statut' }),
 			'failed',
 		)
-		await userEvent.selectOptions(
+		await pickOption(
 			screen.getByRole('combobox', { name: 'Filtrer par agent' }),
 			AGENT_ID,
 		)

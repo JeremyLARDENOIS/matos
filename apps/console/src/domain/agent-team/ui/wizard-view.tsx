@@ -2,6 +2,7 @@ import { Link } from '@tanstack/react-router'
 import { cloneElement, type ReactElement, type ReactNode, useId } from 'react'
 import { Button } from '#/components/ui/button'
 import { Combobox } from '#/components/ui/combobox'
+import { FormSelect } from '#/components/ui/form-select'
 import {
 	DIRECTION,
 	EFFORTS,
@@ -472,13 +473,13 @@ export function WizardView({
 						</h1>
 						<div className="mt-3 grid grid-cols-2 gap-x-3.5 gap-y-2.5">
 							<Field label="Rôle">
-								<select
+								<FormSelect
 									className={CTL}
 									value={state.role}
 									onChange={(event) => onChange({ role: event.target.value })}
 								>
 									<Options values={ROLES} />
-								</select>
+								</FormSelect>
 							</Field>
 							<Field label="Titre">
 								<input
@@ -489,7 +490,7 @@ export function WizardView({
 								/>
 							</Field>
 							<Field label="Rapporte à">
-								<select
+								<FormSelect
 									className={CTL}
 									value={state.reports}
 									onChange={(event) =>
@@ -502,28 +503,28 @@ export function WizardView({
 											...reportsOptions,
 										]}
 									/>
-								</select>
+								</FormSelect>
 							</Field>
 							<Field label="Modèle">
-								<select
+								<FormSelect
 									className={CTL}
 									value={state.model}
 									onChange={(event) => onChange({ model: event.target.value })}
 								>
 									<Options values={harness?.models ?? [state.model]} />
-								</select>
+								</FormSelect>
 							</Field>
 							<Field label="Effort de réflexion">
-								<select
+								<FormSelect
 									className={CTL}
 									value={state.effort}
 									onChange={(event) => onChange({ effort: event.target.value })}
 								>
 									<Options values={EFFORTS} />
-								</select>
+								</FormSelect>
 							</Field>
 							<Field label="Cadence des réveils">
-								<select
+								<FormSelect
 									className={CTL}
 									value={state.interval}
 									onChange={(event) =>
@@ -531,7 +532,7 @@ export function WizardView({
 									}
 								>
 									<Options values={WAKE_INTERVALS} />
-								</select>
+								</FormSelect>
 							</Field>
 							<label className="col-span-full grid gap-1 text-xs text-muted-foreground">
 								Instructions de départ (AGENTS.md)

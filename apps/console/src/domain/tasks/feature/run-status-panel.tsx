@@ -1,4 +1,4 @@
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, CircleStop } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { Schemas } from '#/api/api.client'
 import { InlineAlert } from '#/components/layout/inline-alert'
@@ -71,6 +71,7 @@ export function RunStatusPanel({
 				events={stream.events}
 				live={stream.live}
 				avatar={agent}
+				since={run.data?.started_at ?? run.data?.created_at}
 				header={
 					<TurnHeader
 						agent={agent}
@@ -130,12 +131,8 @@ export function RunDetails({
 				<span aria-hidden="true">·</span>
 				<span>{RUN_STATUS_LABEL[run.status]}</span>
 			</button>
-			{reason ? (
-				run.status === 'failed' ? (
-					<InlineAlert tone="danger">{reason}</InlineAlert>
-				) : (
-					<p className="m-0 text-[13px] text-muted-foreground">{reason}</p>
-				)
+			{reason && run.status === 'failed' ? (
+				<InlineAlert tone="danger">{reason}</InlineAlert>
 			) : null}
 			{open ? (
 				stream.loading ? (
@@ -155,6 +152,24 @@ export function RunDetails({
 					/>
 				)
 			) : null}
+			{reason && run.status === 'cancelled' ? (
+				<InterruptedSeparator reason={reason} />
+			) : null}
 		</li>
+	)
+}
+
+function InterruptedSeparator({ reason }: { reason: string }) {
+	return (
+		<div className="-ml-10 flex items-center gap-3 py-2 text-[13px] text-muted-foreground">
+			<span aria-hidden="true" className="h-px flex-1 bg-border" />
+			<span className="inline-flex items-center gap-1.5">
+				<CircleStop aria-hidden="true" className="size-3.5" />
+				<b className="font-semibold text-foreground">Run interrompu</b>
+				<span aria-hidden="true">·</span>
+				<span>{reason}</span>
+			</span>
+			<span aria-hidden="true" className="h-px flex-1 bg-border" />
+		</div>
 	)
 }

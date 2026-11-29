@@ -13,6 +13,7 @@ import {
 import { type RunSubscriptionHandlers, realtimeStore } from '#/lib/realtime'
 import { clearAuth } from '#/store/auth.store'
 import { mockApi, withQueryClient } from '#/test-utils/api-mock'
+import { changeField, fieldValue, optionLabels } from '#/test-utils/select'
 
 const realtime = vi.hoisted(() => ({
 	handlers: null as RunSubscriptionHandlers | null,
@@ -157,10 +158,9 @@ describe('TaskPage', () => {
 		await waitFor(() =>
 			expect(within(props).getByText('Veille légale')).toBeTruthy(),
 		)
-		expect(
-			(screen.getByRole('combobox', { name: 'Statut' }) as HTMLSelectElement)
-				.value,
-		).toBe('todo')
+		expect(fieldValue(screen.getByRole('combobox', { name: 'Statut' }))).toBe(
+			'todo',
+		)
 	})
 
 	it('shows the parent banner for a sub-task', async () => {
@@ -215,7 +215,7 @@ describe('TaskPage', () => {
 			},
 		})
 		await open(ROOT)
-		fireEvent.change(await screen.findByRole('combobox', { name: 'Statut' }), {
+		await changeField(await screen.findByRole('combobox', { name: 'Statut' }), {
 			target: { value: 'progress' },
 		})
 		await waitFor(() =>
@@ -246,15 +246,15 @@ describe('TaskPage', () => {
 		})
 		await open(ROOT)
 		const select = await screen.findByRole('combobox', { name: 'Assigné à' })
-		await waitFor(() =>
-			expect(
-				within(select)
-					.getAllByRole('option')
-					.map((o) => o.textContent),
-			).toEqual(['Personne', 'Veille légale', 'Registre']),
+		await waitFor(async () =>
+			expect(await optionLabels(select)).toEqual([
+				'Personne',
+				'Veille légale',
+				'Registre',
+			]),
 		)
-		expect((select as HTMLSelectElement).value).toBe(AGENT_LEAD)
-		fireEvent.change(select, { target: { value: AGENT_SUB } })
+		expect(fieldValue(select)).toBe(AGENT_LEAD)
+		await changeField(select, { target: { value: AGENT_SUB } })
 		await waitFor(() =>
 			expect(jsonBody(fetchMock, 'PATCH', `/api/v1/cards/${ROOT}`)).toEqual({
 				assignee_agent_id: AGENT_SUB,
@@ -281,7 +281,7 @@ describe('TaskPage', () => {
 			},
 		})
 		await open(ROOT)
-		fireEvent.change(
+		await changeField(
 			await screen.findByRole('combobox', { name: 'Assigné à' }),
 			{ target: { value: '' } },
 		)
@@ -305,7 +305,7 @@ describe('TaskPage', () => {
 			},
 		})
 		await open(ROOT)
-		fireEvent.change(await screen.findByRole('combobox', { name: 'Statut' }), {
+		await changeField(await screen.findByRole('combobox', { name: 'Statut' }), {
 			target: { value: 'done' },
 		})
 		expect(
@@ -317,11 +317,13 @@ describe('TaskPage', () => {
 		mockApi(BASE)
 		await open(ROOT)
 		const select = await screen.findByRole('combobox', { name: 'Statut' })
-		expect(
-			within(select)
-				.getAllByRole('option')
-				.map((o) => o.textContent),
-		).toEqual(['En cours', 'À faire', 'Proposé', 'Terminé', 'Rejeté'])
+		expect(await optionLabels(select)).toEqual([
+			'En cours',
+			'À faire',
+			'Proposé',
+			'Terminé',
+			'Rejeté',
+		])
 	})
 
 	it('posts a comment through the API', async () => {
@@ -339,7 +341,7 @@ describe('TaskPage', () => {
 		})
 		await open(ROOT)
 		const field = await screen.findByRole('textbox', { name: 'Message' })
-		fireEvent.change(field, { target: { value: 'Bonjour' } })
+		await changeField(field, { target: { value: 'Bonjour' } })
 		fireEvent.click(screen.getByRole('button', { name: 'Envoyer' }))
 		await waitFor(() =>
 			expect(
@@ -385,7 +387,7 @@ describe('TaskPage', () => {
 		await open(ROOT)
 		const field = await screen.findByRole('textbox', { name: 'Message' })
 		expect((field as HTMLTextAreaElement).placeholder).toMatch(/^Répondre à/)
-		fireEvent.change(field, { target: { value: 'Ajoute les montants' } })
+		await changeField(field, { target: { value: 'Ajoute les montants' } })
 		fireEvent.click(screen.getByRole('button', { name: 'Envoyer' }))
 		const panel = await screen.findByRole('region', {
 			name: "Exécution de l'agent",
@@ -415,7 +417,7 @@ describe('TaskPage', () => {
 			},
 		})
 		await open(ROOT)
-		fireEvent.change(await screen.findByRole('textbox', { name: 'Message' }), {
+		await changeField(await screen.findByRole('textbox', { name: 'Message' }), {
 			target: { value: 'Et aussi' },
 		})
 		fireEvent.click(screen.getByRole('button', { name: 'Envoyer' }))
@@ -436,17 +438,16 @@ describe('TaskPage', () => {
 			},
 		})
 		await open(ROOT)
-		fireEvent.change(
+		await changeField(
 			await screen.findByRole('textbox', { name: 'Titre de la sous-tâche' }),
 			{ target: { value: 'Vérifier le SIREN' } },
 		)
-		await waitFor(() =>
+		await waitFor(async () =>
 			expect(
-				within(screen.getByRole('combobox', { name: 'Sous-agent' })).getByRole(
-					'option',
-					{ name: 'Registre' },
+				await optionLabels(
+					screen.getByRole('combobox', { name: 'Sous-agent' }),
 				),
-			).toBeTruthy(),
+			).toContain('Registre'),
 		)
 		fireEvent.click(screen.getByRole('button', { name: 'Déléguer' }))
 		await waitFor(() =>
@@ -479,7 +480,7 @@ describe('TaskPage', () => {
 		expect(
 			await screen.findByText('Écris le titre de la sous-tâche'),
 		).toBeTruthy()
-		fireEvent.change(title, { target: { value: 'Encore' } })
+		await changeField(title, { target: { value: 'Encore' } })
 		fireEvent.click(screen.getByRole('button', { name: 'Déléguer' }))
 		expect(
 			await screen.findByText('Limite atteinte : 3 sous-tâches en parallèle'),
@@ -505,7 +506,7 @@ describe('TaskPage', () => {
 			]),
 		})
 		await open(KID_OPEN)
-		fireEvent.change(
+		await changeField(
 			await screen.findByRole('textbox', { name: 'Titre de la sous-tâche' }),
 			{ target: { value: 'Trop profond' } },
 		)
@@ -769,7 +770,7 @@ describe('TaskPage live thread', () => {
 		expect(
 			screen.queryByRole('button', { name: 'Arrêter et envoyer' }),
 		).toBeNull()
-		fireEvent.change(field, { target: { value: 'Suite' } })
+		await changeField(field, { target: { value: 'Suite' } })
 		const both = screen.getByRole('button', { name: 'Arrêter et envoyer' })
 		expect(both.getAttribute('aria-keyshortcuts')).toBe(
 			'Control+Shift+Enter Meta+Shift+Enter',
@@ -799,7 +800,7 @@ describe('TaskPage live thread', () => {
 		)
 		await open(ROOT)
 		const field = await screen.findByRole('textbox', { name: 'Message' })
-		fireEvent.change(field, { target: { value: 'Change' } })
+		await changeField(field, { target: { value: 'Change' } })
 		fireEvent.click(
 			await screen.findByRole('button', { name: 'Arrêter et envoyer' }),
 		)
@@ -824,14 +825,14 @@ describe('TaskPage live thread', () => {
 		await open(ROOT)
 		const field = await screen.findByRole('textbox', { name: 'Message' })
 		await screen.findAllByRole('button', { name: 'Arrêter' })
-		fireEvent.change(field, { target: { value: 'un' } })
+		await changeField(field, { target: { value: 'un' } })
 		fireEvent.keyDown(field, { key: 'Enter', metaKey: true })
 		await waitFor(() =>
 			expect(
 				callsTo(fetchMock, 'POST', `/api/v1/cards/${ROOT}/comments`),
 			).toHaveLength(1),
 		)
-		fireEvent.change(field, { target: { value: 'deux' } })
+		await changeField(field, { target: { value: 'deux' } })
 		fireEvent.keyDown(field, { key: 'Enter', metaKey: true, shiftKey: true })
 		await waitFor(() =>
 			expect(
@@ -866,7 +867,7 @@ describe('TaskPage live thread', () => {
 		})
 		await open(ROOT)
 		const field = await screen.findByRole('textbox', { name: 'Message' })
-		fireEvent.change(field, { target: { value: 'Perdu' } })
+		await changeField(field, { target: { value: 'Perdu' } })
 		fireEvent.click(screen.getByRole('button', { name: 'Envoyer' }))
 		expect(await screen.findByText('Non envoyé')).toBeTruthy()
 		expect(screen.getByText('Perdu')).toBeTruthy()

@@ -10,6 +10,7 @@ import {
 	mockApi,
 	withQueryClient,
 } from '#/test-utils/api-mock'
+import { fieldValue, pickOption } from '#/test-utils/select'
 
 const AGENT_ID = 'a0000000-0000-4000-8000-000000000001'
 const CARD_ID = 'c0000000-0000-4000-8000-000000000001'
@@ -110,10 +111,7 @@ describe('MetricsPage', () => {
 	it('reloads with agent_id when an agent is chosen', async () => {
 		const fetchMock = await open('projets')
 		await screen.findAllByText('Sans projet')
-		await userEvent.selectOptions(
-			screen.getByLabelText('Filtrer par agent'),
-			AGENT_ID,
-		)
+		await pickOption(screen.getByLabelText('Filtrer par agent'), AGENT_ID)
 		await waitFor(() => {
 			const last = urls(fetchMock, '/api/v1/analytics/costs/projects').at(-1)
 			expect(last?.searchParams.get('agent_id')).toBe(AGENT_ID)
@@ -203,8 +201,8 @@ describe('MetricsPage', () => {
 		expect(last?.searchParams.get('to')).toBe('2026-11-04T00:00:00.000Z')
 		expect(last?.searchParams.get('agent_id')).toBe(AGENT_ID)
 		expect(last?.searchParams.get('card_id')).toBe(CARD_ID)
-		expect(
-			(screen.getByLabelText('Filtrer par agent') as HTMLSelectElement).value,
-		).toBe(AGENT_ID)
+		expect(fieldValue(screen.getByLabelText('Filtrer par agent'))).toBe(
+			AGENT_ID,
+		)
 	})
 })

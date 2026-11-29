@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { X } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { FormSelect } from '#/components/ui/form-select'
 import {
 	PRIORITY_LABEL,
 	type Task,
@@ -30,8 +31,8 @@ interface Props {
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
 	return (
-		<div className="px-3.5 pt-2.5 pb-1">
-			<h4 className="m-0 mb-1.5 font-mono text-[10px] font-medium tracking-[.09em] text-faint uppercase">
+		<div className="px-3 pt-2 pb-1">
+			<h4 className="m-0 mb-1 font-mono text-[10px] font-medium tracking-[.09em] text-faint uppercase">
 				{title}
 			</h4>
 			{children}
@@ -41,7 +42,7 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
 	return (
-		<div className="grid min-h-7 grid-cols-[100px_minmax(0,1fr)] items-center gap-2">
+		<div className="grid min-h-6 grid-cols-[76px_minmax(0,1fr)] items-center gap-1.5 text-[13px]">
 			<span className="text-muted-foreground">{label}</span>
 			<span className="min-w-0 [overflow-wrap:anywhere]">{children}</span>
 		</div>
@@ -76,9 +77,9 @@ export function PropertiesPanel({
 	return (
 		<aside
 			aria-label="Propriétés"
-			className="min-h-0 overflow-auto border-l bg-card"
+			className="min-h-0 overflow-auto border-l bg-card text-[13px]"
 		>
-			<header className="sticky top-0 flex h-[46px] items-center justify-between border-b bg-card pr-2.5 pl-3.5 font-semibold">
+			<header className="sticky top-0 flex h-9 items-center justify-between border-b bg-card pr-2 pl-3 text-[13px] font-semibold">
 				Propriétés
 				<button
 					type="button"
@@ -91,7 +92,7 @@ export function PropertiesPanel({
 			</header>
 			<Group title="Travail">
 				<Row label="Statut">
-					<select
+					<FormSelect
 						aria-label="Statut"
 						value={task.status}
 						disabled={busy}
@@ -103,12 +104,12 @@ export function PropertiesPanel({
 								{STATUS_LABEL[s]}
 							</option>
 						))}
-					</select>
+					</FormSelect>
 				</Row>
 				<Row label="Assigné à">
 					<span className="flex min-w-0 items-center gap-1.5">
 						{task.agentId ? <AgentAvatar hue={agent.hue} size={16} /> : null}
-						<select
+						<FormSelect
 							aria-label="Assigné à"
 							value={task.agentId ?? ''}
 							disabled={assigning}
@@ -128,7 +129,7 @@ export function PropertiesPanel({
 									{a.name}
 								</option>
 							))}
-						</select>
+						</FormSelect>
 						{task.agentId ? (
 							<Link
 								to="/agents/$agentId/{-$tab}"
@@ -181,7 +182,11 @@ export function PropertiesPanel({
 				</Row>
 			</Group>
 			<Group title="À propos">
-				<Row label="Origine">{card.created_by_subject}</Row>
+				<Row label="Origine">
+					<span className="block truncate" title={card.created_by_subject}>
+						{card.created_by_subject}
+					</span>
+				</Row>
 				<Row label="Créée">{formatDate(card.created_at)}</Row>
 				<Row label="Mise à jour">{task.age}</Row>
 			</Group>

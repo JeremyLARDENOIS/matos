@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderAtPath } from '#/components/layout/test-router'
@@ -7,6 +7,7 @@ import { skill } from '#/domain/skills/test-fixtures'
 import { clearAuth } from '#/store/auth.store'
 import { mockApi, withQueryClient } from '#/test-utils/api-mock'
 import { HARNESS_ROUTES, personalKey } from '#/test-utils/harnesses'
+import { optionLabels, pickOption } from '#/test-utils/select'
 import { TEAM, teamAgent } from '#/test-utils/team-agents'
 
 const EXTRA = ['/agents', '/agents/nouveau', '/agents/$agentId/{-$tab}']
@@ -104,14 +105,9 @@ describe('agent wizard', () => {
 		expect(screen.queryByLabelText('Clé API OpenAI')).toBeNull()
 		await user.click(next())
 
-		const models = within(screen.getByLabelText('Modèle')).getAllByRole(
-			'option',
-		)
-		expect(models.map((o) => o.textContent)).toEqual([
-			'gpt-6-sol',
-			'gpt-6-mini',
-		])
-		await user.selectOptions(screen.getByLabelText('Modèle'), 'gpt-6-mini')
+		const models = await optionLabels(screen.getByLabelText('Modèle'))
+		expect(models).toEqual(['gpt-6-sol', 'gpt-6-mini'])
+		await pickOption(screen.getByLabelText('Modèle'), 'gpt-6-mini')
 
 		expect(
 			(
@@ -122,10 +118,7 @@ describe('agent wizard', () => {
 		).toBe(false)
 		expect(screen.queryByText(/Sources à écouter/)).toBeNull()
 		await user.type(screen.getByLabelText('Titre'), 'Relais')
-		await user.selectOptions(
-			await screen.findByLabelText('Rapporte à'),
-			'a-chief',
-		)
+		await pickOption(await screen.findByLabelText('Rapporte à'), 'a-chief')
 		await user.click(screen.getByRole('checkbox', { name: 'Chatwoot' }))
 		await user.click(screen.getByRole('checkbox', { name: 'humanizer' }))
 		await user.click(next())

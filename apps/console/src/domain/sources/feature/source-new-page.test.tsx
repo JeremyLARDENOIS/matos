@@ -6,6 +6,7 @@ import { SourceNewPage } from '#/domain/sources/feature/source-new-page'
 import { source } from '#/domain/sources/test-fixtures'
 import { clearAuth } from '#/store/auth.store'
 import { mockApi, withQueryClient } from '#/test-utils/api-mock'
+import { pickOption } from '#/test-utils/select'
 import { DEV } from '#/test-utils/team-agents'
 
 const EXTRA = ['/sources/nouvelle', '/sources/$sourceId/{-$tab}']
@@ -48,7 +49,6 @@ async function open(routes: Routes = {}) {
 		'/sources/nouvelle',
 		EXTRA,
 	)
-	await screen.findByRole('option', { name: DEV.name })
 	return fetchMock
 }
 
@@ -101,8 +101,8 @@ describe('SourceNewPage', () => {
 		const user = userEvent.setup()
 		const fetchMock = await open()
 		await user.type(screen.getByLabelText('Nom'), 'Pièces Chatwoot')
-		await user.selectOptions(screen.getByLabelText('Agent par défaut'), DEV.id)
-		await user.selectOptions(screen.getByLabelText('Projet'), 'p1')
+		await pickOption(screen.getByLabelText('Agent par défaut'), DEV.id)
+		await pickOption(screen.getByLabelText('Projet'), 'p1')
 		await user.click(
 			screen.getByRole('switch', { name: "Lancer l'agent automatiquement" }),
 		)

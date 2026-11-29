@@ -39,6 +39,7 @@ export const card = (
 	title: `Carte ${id.slice(0, 4)}`,
 	description: '',
 	labels: [],
+	repositories: [],
 	acceptance_criteria: [],
 	priority: 'normal',
 	created_at: new Date().toISOString(),

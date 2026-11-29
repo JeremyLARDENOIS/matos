@@ -1,5 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
+import { FormSelect } from '#/components/ui/form-select'
 import type { AgentForm } from '#/domain/agent-team/agent-config'
 import { DIRECTION, EFFORTS, ROLES } from '#/domain/agent-team/constants'
 import { type Harness, harnessOfAgent } from '#/domain/agent-team/harness'
@@ -30,14 +31,14 @@ function Select({
 }) {
 	return (
 		<FieldRow label={label} hint={hint}>
-			<select
+			<FormSelect
 				aria-label={label}
 				className={CTL}
 				value={value}
 				onChange={(event) => onChange(event.target.value)}
 			>
 				<Options values={values} />
-			</select>
+			</FormSelect>
 		</FieldRow>
 	)
 }

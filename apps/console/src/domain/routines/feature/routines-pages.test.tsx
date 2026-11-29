@@ -1,5 +1,5 @@
 import { useRouterState } from '@tanstack/react-router'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderAtPath } from '#/components/layout/test-router'
@@ -9,6 +9,7 @@ import { RoutinesPage } from '#/domain/routines/feature/routines-page'
 import { routine, routineRun, trigger } from '#/domain/routines/test-fixtures'
 import { clearAuth } from '#/store/auth.store'
 import { mockApi, withQueryClient } from '#/test-utils/api-mock'
+import { changeField, pickOption } from '#/test-utils/select'
 import { DEV, TEAM } from '#/test-utils/team-agents'
 
 const EXTRA = [
@@ -370,7 +371,7 @@ describe('RoutineDetailPage', () => {
 			[`PATCH /api/v1/routines/${ID}/triggers/t1`]: ROUTINE,
 		})
 		await user.click(screen.getByRole('button', { name: 'Modifier' }))
-		fireEvent.change(screen.getByLabelText('Heure'), {
+		await changeField(screen.getByLabelText('Heure'), {
 			target: { value: '07:15' },
 		})
 		await user.click(screen.getByRole('checkbox', { name: 'Mer' }))
@@ -389,7 +390,7 @@ describe('RoutineDetailPage', () => {
 		const user = userEvent.setup()
 		const fetchMock = await open('declencheurs')
 		await user.click(screen.getByRole('button', { name: 'Modifier' }))
-		await user.selectOptions(screen.getByLabelText('Fréquence'), 'cron')
+		await pickOption(screen.getByLabelText('Fréquence'), 'cron')
 		await user.type(screen.getByLabelText('Expression cron'), '* *')
 		await user.click(
 			screen.getByRole('button', { name: 'Enregistrer le planning' }),
@@ -411,10 +412,7 @@ describe('RoutineDetailPage', () => {
 				},
 			},
 		})
-		await user.selectOptions(
-			screen.getByLabelText('Type de déclencheur'),
-			'webhook',
-		)
+		await pickOption(screen.getByLabelText('Type de déclencheur'), 'webhook')
 		await user.click(
 			screen.getByRole('button', { name: 'Ajouter un déclencheur' }),
 		)
@@ -448,7 +446,7 @@ describe('RoutineDetailPage', () => {
 		await user.click(
 			screen.getByRole('button', { name: 'Ajouter un déclencheur' }),
 		)
-		await user.selectOptions(
+		await pickOption(
 			within(screen.getByRole('form', { name: 'Planning' })).getByLabelText(
 				'Fréquence',
 			),
@@ -526,7 +524,7 @@ describe('RoutineDetailPage', () => {
 		await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
 		expect(screen.getByText('Donne un nom à la routine.')).toBeTruthy()
 		await user.type(name, 'Bilan')
-		await user.selectOptions(
+		await pickOption(
 			screen.getByLabelText('Si la tâche précédente est encore ouverte'),
 			'queue',
 		)
@@ -599,7 +597,6 @@ describe('RoutineNewPage', () => {
 			EXTRA,
 		)
 		await screen.findByRole('heading', { name: 'Nouvelle routine' })
-		await screen.findByRole('option', { name: DEV.name })
 		return fetchMock
 	}
 
@@ -620,7 +617,7 @@ describe('RoutineNewPage', () => {
 		await open()
 		await user.type(screen.getByLabelText('Nom'), 'Test')
 		await user.type(screen.getByLabelText('Consigne'), 'Faire')
-		await user.selectOptions(screen.getByLabelText('Agent'), DEV.id)
+		await pickOption(screen.getByLabelText('Agent'), DEV.id)
 		await user.click(screen.getByRole('checkbox', { name: 'Lun' }))
 		await user.click(screen.getByRole('button', { name: 'Créer la routine' }))
 		expect(screen.getByText('Choisis au moins un jour.')).toBeTruthy()
@@ -634,13 +631,10 @@ describe('RoutineNewPage', () => {
 			'bilan-ete',
 		)
 		await user.type(screen.getByLabelText('Consigne'), 'Faire le bilan')
-		await user.selectOptions(screen.getByLabelText('Agent'), DEV.id)
-		await user.selectOptions(screen.getByLabelText('Priorité'), 'high')
+		await pickOption(screen.getByLabelText('Agent'), DEV.id)
+		await pickOption(screen.getByLabelText('Priorité'), 'high')
 		await user.click(screen.getByRole('checkbox', { name: 'Mer' }))
-		await user.selectOptions(
-			screen.getByLabelText('Si un passage est manqué'),
-			'skip',
-		)
+		await pickOption(screen.getByLabelText('Si un passage est manqué'), 'skip')
 		await user.click(
 			screen.getByRole('switch', { name: 'Écritures sans approbation' }),
 		)
@@ -675,7 +669,7 @@ describe('RoutineNewPage', () => {
 		})
 		await user.type(screen.getByLabelText('Nom'), 'Bilan')
 		await user.type(screen.getByLabelText('Consigne'), 'Faire')
-		await user.selectOptions(screen.getByLabelText('Agent'), DEV.id)
+		await pickOption(screen.getByLabelText('Agent'), DEV.id)
 		await user.click(screen.getByRole('switch', { name: 'Planifier' }))
 		expect(screen.queryByLabelText('Fréquence')).toBeNull()
 		await user.click(screen.getByRole('button', { name: 'Créer la routine' }))

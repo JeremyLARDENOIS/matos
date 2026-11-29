@@ -10,6 +10,7 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from '#/components/ui/dialog'
+import { FormSelect } from '#/components/ui/form-select'
 import {
 	EMPTY_DRAFT,
 	type ProjectDraft,
@@ -137,7 +138,7 @@ function ProjectForm({
 			</div>
 			<label htmlFor="project-client" className={LABEL}>
 				Client (facultatif)
-				<select
+				<FormSelect
 					id="project-client"
 					value={draft.clientId}
 					onChange={(event) => set({ clientId: event.target.value })}
@@ -149,7 +150,7 @@ function ProjectForm({
 							{client.name}
 						</option>
 					))}
-				</select>
+				</FormSelect>
 			</label>
 			<DialogFooter>
 				<Button type="button" variant="outline" onClick={onClose}>

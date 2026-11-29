@@ -2,6 +2,7 @@ import { type FormEvent, useId, useMemo, useState } from 'react'
 import { InlineAlert } from '#/components/layout/inline-alert'
 import { SectionCard } from '#/components/layout/section-card'
 import { Button } from '#/components/ui/button'
+import { FormSelect } from '#/components/ui/form-select'
 import {
 	IF_MISSED_OPTIONS,
 	IF_OPEN_OPTIONS,
@@ -165,7 +166,7 @@ export function RoutineForm({
 					label={<label htmlFor={`${ids}-agent`}>Agent</label>}
 					hint="Chaque passage crée une tâche assignée à cet agent et lance son exécution."
 				>
-					<select
+					<FormSelect
 						id={`${ids}-agent`}
 						className={CTL}
 						value={draft.agentId}
@@ -180,13 +181,13 @@ export function RoutineForm({
 								{a.name}
 							</option>
 						))}
-					</select>
+					</FormSelect>
 				</Fr>
 				<Fr
 					label={<label htmlFor={`${ids}-project`}>Projet</label>}
 					hint="Les tâches créées sont rangées dans ce projet."
 				>
-					<select
+					<FormSelect
 						id={`${ids}-project`}
 						className={CTL}
 						value={draft.projectId}
@@ -201,7 +202,7 @@ export function RoutineForm({
 								{p.name}
 							</option>
 						))}
-					</select>
+					</FormSelect>
 				</Fr>
 				<SelectField
 					label="Priorité"

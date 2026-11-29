@@ -1,5 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import type { Schemas } from '#/api/api.client'
+import { FormSelect } from '#/components/ui/form-select'
 import type { AgentForm } from '#/domain/agent-team/agent-config'
 import { CTL, FieldRow } from '#/domain/agent-team/ui/field-row'
 import { HumanAvatar } from '#/domain/agent-team/ui/human-avatar'
@@ -120,7 +121,7 @@ export function ConnectorsTab({
 
 			<DetailSection title="Identité GitHub" flush>
 				<FieldRow label="Compte utilisé" hint="Au démarrage du run">
-					<select
+					<FormSelect
 						aria-label="Compte GitHub utilisé"
 						className={CTL}
 						value={form.gh}
@@ -130,7 +131,7 @@ export function ConnectorsTab({
 							Compte GitHub de la personne responsable
 						</option>
 						<option value="own">Compte dédié</option>
-					</select>
+					</FormSelect>
 				</FieldRow>
 			</DetailSection>
 		</>

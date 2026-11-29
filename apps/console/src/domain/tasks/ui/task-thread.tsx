@@ -181,7 +181,8 @@ function DeliveryState({
 
 /**
  * Un message du fil : avatar et nom, puis le texte. Un agent parle à plat,
- * une personne dans un encadré discret ; un long message se replie.
+ * une personne dans un encadré discret. Le message d'un agent s'affiche en
+ * entier ; celui d'une personne, s'il est long, se replie.
  */
 export function ThreadMessage({
 	speaker,
@@ -194,15 +195,26 @@ export function ThreadMessage({
 	onDiscard,
 }: MessageProps) {
 	const agent = speaker.kind === 'agent'
+	const mine = speaker.kind === 'human' && speaker.mine
+	const content = plain ? (
+		<p className="m-0 whitespace-pre-wrap">{body}</p>
+	) : (
+		<Markdown source={body} />
+	)
 	return (
 		<li
 			className={cn(
-				'group grid grid-cols-[28px_minmax(0,1fr)] gap-x-3',
+				'group grid gap-x-3',
+				mine
+					? 'grid-cols-[minmax(0,1fr)_28px]'
+					: 'grid-cols-[28px_minmax(0,1fr)]',
 				delivery === 'pending' && 'opacity-60',
 			)}
 		>
-			<SpeakerAvatar speaker={speaker} />
-			<div className="min-w-0">
+			<div className={cn(mine && 'order-last')}>
+				<SpeakerAvatar speaker={speaker} />
+			</div>
+			<div className={cn('min-w-0', mine && 'flex flex-col items-end')}>
 				<p className="m-0 flex h-7 items-center gap-2">
 					<b className="font-semibold">{speaker.name}</b>
 					<time
@@ -217,15 +229,10 @@ export function ThreadMessage({
 					className={cn(
 						'mt-1 text-[14.5px] leading-relaxed',
 						!agent && 'rounded-xl border bg-card px-4 py-3',
+						mine && 'w-fit max-w-[85%]',
 					)}
 				>
-					<Foldable>
-						{plain ? (
-							<p className="m-0 whitespace-pre-wrap">{body}</p>
-						) : (
-							<Markdown source={body} />
-						)}
-					</Foldable>
+					{agent ? content : <Foldable>{content}</Foldable>}
 					<PullRequestChips body={body} />
 				</div>
 				<DeliveryState

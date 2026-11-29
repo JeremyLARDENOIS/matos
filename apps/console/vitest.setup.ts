@@ -5,6 +5,13 @@ configure({ asyncUtilTimeout: 5000 })
 
 window.scrollTo = () => {}
 
+// jsdom n'implémente pas non plus ces trois méthodes, que le Select de Radix
+// appelle à l'ouverture et au choix d'une option.
+Element.prototype.hasPointerCapture ??= () => false
+Element.prototype.setPointerCapture ??= () => {}
+Element.prototype.releasePointerCapture ??= () => {}
+Element.prototype.scrollIntoView ??= () => {}
+
 // jsdom n'implémente pas non plus ResizeObserver, dont dépend le Tooltip de
 // Radix (via `@radix-ui/react-use-size`) — sans ce stub, un `SidebarMenuButton`
 // dont le tooltip s'ouvre (focus au clic, par ex.) plante le rendu et bascule
