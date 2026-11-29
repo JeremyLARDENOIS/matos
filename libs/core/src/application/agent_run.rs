@@ -115,7 +115,7 @@ pub(super) const UNNAMED_MEMBER: &str = "un membre";
 
 type Stored<T> = Result<Result<T, AgentRunRefusal>, CoreError>;
 
-async fn delegating_parents(
+pub(super) async fn delegating_parents(
     tx: &SharedTx<'_>,
     organization_id: OrganizationId,
     card: &Card,

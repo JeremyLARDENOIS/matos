@@ -8,6 +8,7 @@ mod card;
 mod client;
 mod conversation;
 mod crew;
+mod delegation;
 mod document;
 mod execute_pipeline;
 mod execute_stream;
@@ -57,6 +58,7 @@ pub use agent_run::{
 pub use agent_task_pipeline::{AgentTaskConfig, AgentTaskPipeline};
 pub use approval::DecidedApproval;
 pub use client::RunCardLinks;
+pub use delegation::DelegateSubtask;
 pub use document::PreparedDocumentReading;
 pub use execute_pipeline::{ExecuteConfig, ExecutePipeline, ExecutionContext, Executor};
 pub use execution::StartedExecution;

@@ -39,6 +39,13 @@ pub trait CardRepository: Send {
         id: CardId,
     ) -> impl Future<Output = Result<Vec<CardId>, CoreError>> + Send;
 
+    /// The subtasks of a card that are not done or rejected.
+    fn open_subtasks(
+        &mut self,
+        organization_id: OrganizationId,
+        parent: CardId,
+    ) -> impl Future<Output = Result<usize, CoreError>> + Send;
+
     fn list(
         &mut self,
         organization_id: OrganizationId,

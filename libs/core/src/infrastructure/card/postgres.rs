@@ -251,6 +251,28 @@ impl CardRepository for PgCardRepository<'_> {
         Ok(rows.into_iter().map(|row| CardId(row.id)).collect())
     }
 
+    async fn open_subtasks(
+        &mut self,
+        organization_id: OrganizationId,
+        parent: CardId,
+    ) -> Result<usize, CoreError> {
+        let mut tx = self.tx.lock().await;
+        let open = sqlx::query_scalar!(
+            r#"
+            SELECT count(*) AS "open!"
+            FROM cards
+            WHERE organization_id = $1 AND parent_id = $2
+              AND "column" NOT IN ('done', 'rejected')
+            "#,
+            organization_id.0,
+            parent.0,
+        )
+        .fetch_one(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(usize::try_from(open).unwrap_or(usize::MAX))
+    }
+
     async fn list(
         &mut self,
         organization_id: OrganizationId,

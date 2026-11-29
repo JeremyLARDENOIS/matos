@@ -5,8 +5,8 @@ pub mod domain;
 pub mod infrastructure;
 
 pub use application::{
-    AgentDelegation, AgentTaskConfig, AgentTaskPipeline, AgentTaskSource, ExecuteConfig,
-    ExecutePipeline, ExecutionContext, Executor, IdentitySweep, InterventionConfig,
+    AgentDelegation, AgentTaskConfig, AgentTaskPipeline, AgentTaskSource, DelegateSubtask,
+    ExecuteConfig, ExecutePipeline, ExecutionContext, Executor, IdentitySweep, InterventionConfig,
     InterventionPipeline, MatosUseCase, MeetingPipeline, PipelineConfig, RunCancellation,
     RunCardLinks, RunContext, RunDelegation, RunTimeline, StartedAgentRun, StartedExecution,
     StartedIntervention, SubmittedTranscript,

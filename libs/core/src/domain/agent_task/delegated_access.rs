@@ -49,7 +49,7 @@ pub fn delegated(repository: &RepositoryRef, task: &Card, parents: &[Delegator<'
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use chrono::Utc;
     use matos_common::{AgentId, CardId, OrganizationId};
     use serde_json::json;
@@ -65,7 +65,7 @@ mod tests {
         name.parse().unwrap()
     }
 
-    fn lead(grants: &[&str], can_delegate: bool) -> CrewAgent {
+    pub(crate) fn lead(grants: &[&str], can_delegate: bool) -> CrewAgent {
         let mut lead = agent(OrganizationId::new(), "lead");
         lead.id = AgentId::new();
         lead.repository_grants =
@@ -75,7 +75,7 @@ mod tests {
         lead
     }
 
-    fn card(repositories: &[&str], column: Column) -> Card {
+    pub(crate) fn card(repositories: &[&str], column: Column) -> Card {
         let now = Utc::now();
         let attributes = Attributes {
             repositories: repositories

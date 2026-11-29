@@ -36,12 +36,33 @@ pub struct CrewAgent {
 }
 
 impl CrewAgent {
+    pub const DEFAULT_DELEGATION_DEPTH: usize = 2;
+    pub const DEFAULT_DELEGATION_PARALLEL: usize = 3;
+
     pub fn can_delegate(&self) -> bool {
         self.config
             .as_map()
             .get("canDeleg")
             .and_then(Value::as_bool)
             .unwrap_or(false)
+    }
+
+    pub fn delegation_depth(&self) -> usize {
+        self.config_count("dDepth")
+            .unwrap_or(Self::DEFAULT_DELEGATION_DEPTH)
+    }
+
+    pub fn delegation_parallel(&self) -> usize {
+        self.config_count("dPar")
+            .unwrap_or(Self::DEFAULT_DELEGATION_PARALLEL)
+    }
+
+    fn config_count(&self, key: &str) -> Option<usize> {
+        match self.config.as_map().get(key)? {
+            Value::String(text) => text.trim().parse().ok(),
+            Value::Number(number) => number.as_u64().and_then(|n| usize::try_from(n).ok()),
+            _ => None,
+        }
     }
 }
 
