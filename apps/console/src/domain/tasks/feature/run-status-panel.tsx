@@ -10,6 +10,7 @@ import { useIsCancelling } from '#/domain/tasks/hooks/use-cancel-run'
 import { useRunStream } from '#/domain/tasks/hooks/use-run-stream'
 import { isActiveRun, RUN_STATUS_LABEL } from '#/domain/tasks/run-agent'
 import { AgentTurn, StopButton, TurnHeader } from '#/domain/tasks/ui/agent-turn'
+import { formatElapsed } from '#/domain/tasks/ui/agent-turn-model'
 import { useRealtimeState } from '#/hooks/use-realtime'
 import { cn } from '#/lib/utils'
 
@@ -108,6 +109,10 @@ export function RunDetails({
 		(run.status === 'failed' || run.status === 'cancelled') && run.failure
 			? run.failure
 			: null
+	const took =
+		run.started_at && run.finished_at
+			? formatElapsed(Date.parse(run.finished_at) - Date.parse(run.started_at))
+			: null
 	const toggle = () => {
 		setOpen(!open)
 		setOpened(true)
@@ -127,9 +132,13 @@ export function RunDetails({
 						open && 'rotate-90',
 					)}
 				/>
-				Détails du run
-				<span aria-hidden="true">·</span>
-				<span>{RUN_STATUS_LABEL[run.status]}</span>
+				{took ? `Travaillé pendant ${took}` : 'Détails du run'}
+				{run.status === 'succeeded' && took ? null : (
+					<>
+						<span aria-hidden="true">·</span>
+						<span>{RUN_STATUS_LABEL[run.status]}</span>
+					</>
+				)}
 			</button>
 			{reason && run.status === 'failed' ? (
 				<InlineAlert tone="danger">{reason}</InlineAlert>

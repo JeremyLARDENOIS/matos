@@ -17,6 +17,12 @@ export type TurnBlock =
 	  }
 	| { type: 'system'; key: number; text: string }
 
+export type ToolBlock = Extract<TurnBlock, { type: 'tool' }>
+
+export type TurnItem =
+	| Exclude<TurnBlock, { type: 'tool' }>
+	| { type: 'tools'; key: number; tools: ToolBlock[] }
+
 const SUMMARY_CHARS = 100
 const FOLD_LINES = 12
 const FOLD_CHARS = 1200
@@ -141,6 +147,49 @@ export function turnBlocks(events: ReadonlyArray<RunStreamEvent>): TurnBlock[] {
 		}
 	}
 	return blocks
+}
+
+/** Les appels d'outils qui se suivent forment un groupe, repliable d'un clic. */
+export function groupTools(blocks: ReadonlyArray<TurnBlock>): TurnItem[] {
+	const items: TurnItem[] = []
+	for (const block of blocks) {
+		if (block.type !== 'tool') {
+			items.push(block)
+			continue
+		}
+		const last = items[items.length - 1]
+		if (last?.type === 'tools') last.tools.push(block)
+		else items.push({ type: 'tools', key: block.key, tools: [block] })
+	}
+	return items
+}
+
+/** La commande d'un appel `Bash` et sa description, quand l'entrée les porte. */
+export function commandOf(
+	block: ToolBlock,
+): { command: string; description: string } | null {
+	if (block.tool !== 'Bash') return null
+	try {
+		const parsed: unknown = JSON.parse(block.input)
+		if (typeof parsed !== 'object' || parsed === null) return null
+		const fields = parsed as Record<string, unknown>
+		if (typeof fields.command !== 'string') return null
+		return {
+			command: fields.command,
+			description:
+				typeof fields.description === 'string' ? fields.description : '',
+		}
+	} catch {
+		return null
+	}
+}
+
+/** « Ran 4 commands » pour des commandes seules, « 4 actions » sinon. */
+export function groupLabel(tools: ReadonlyArray<ToolBlock>): string {
+	const commands = tools.every((tool) => tool.tool === 'Bash')
+	const n = tools.length
+	if (commands) return n === 1 ? '1 commande' : `${n} commandes`
+	return n === 1 ? '1 action' : `${n} actions`
 }
 
 export function isNearBottom(

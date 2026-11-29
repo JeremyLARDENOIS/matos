@@ -1,15 +1,34 @@
-import { Check, ChevronRight, Loader2, Square, X } from 'lucide-react'
+import {
+	Bot,
+	ChevronRight,
+	FilePen,
+	FileText,
+	Loader2,
+	Search,
+	Square,
+	Terminal,
+	Wrench,
+	X,
+} from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import { Markdown } from '#/components/markdown'
 import type { RunStreamEvent } from '#/domain/tasks/run-stream'
 import { AgentAvatar } from '#/domain/tasks/ui/agent-chip'
 import {
+	commandOf,
 	foldValue,
 	formatElapsed,
+	groupLabel,
+	groupTools,
+	type ToolBlock,
 	type ToolStatus,
-	type TurnBlock,
+	type TurnItem,
 	turnBlocks,
 } from '#/domain/tasks/ui/agent-turn-model'
+import {
+	type ShellTokenKind,
+	tokenizeShell,
+} from '#/domain/tasks/ui/shell-tokens'
 import { cn } from '#/lib/utils'
 
 const STATUS_LABEL: Record<ToolStatus, string> = {
@@ -76,7 +95,42 @@ export function TurnHeader({
 	)
 }
 
-function FoldedValue({ label, value }: { label: string; value: string }) {
+const TOKEN_CLASS: Record<ShellTokenKind, string> = {
+	command: 'font-semibold text-foreground',
+	flag: 'text-primary',
+	string: 'text-signal-success',
+	variable: 'text-primary',
+	operator: 'text-muted-foreground',
+	comment: 'italic text-muted-foreground/70',
+	text: '',
+}
+
+function ShellCommand({ source }: { source: string }) {
+	let offset = 0
+	return (
+		<>
+			{tokenizeShell(source).map((token) => {
+				const key = offset
+				offset += token.text.length
+				return (
+					<span key={key} className={TOKEN_CLASS[token.kind]}>
+						{token.text}
+					</span>
+				)
+			})}
+		</>
+	)
+}
+
+function FoldedValue({
+	label,
+	value,
+	shell = false,
+}: {
+	label: string
+	value: string
+	shell?: boolean
+}) {
 	const [all, setAll] = useState(false)
 	const { shown, folded } = foldValue(value)
 	if (value === '') return null
@@ -86,7 +140,13 @@ function FoldedValue({ label, value }: { label: string; value: string }) {
 				{label}
 			</span>
 			<pre className="m-0 max-h-none overflow-x-auto rounded-md border bg-secondary/50 p-2 font-mono text-[11.5px] leading-snug whitespace-pre-wrap break-words">
-				{all ? value : shown}
+				{shell ? (
+					<ShellCommand source={all ? value : shown} />
+				) : all ? (
+					value
+				) : (
+					shown
+				)}
 			</pre>
 			{folded ? (
 				<button
@@ -112,44 +172,69 @@ function StatusMark({ status }: { status: ToolStatus }) {
 					aria-hidden="true"
 					className="size-3.5 animate-spin text-muted-foreground motion-reduce:animate-none"
 				/>
-			) : status === 'ok' ? (
-				<Check aria-hidden="true" className="size-3.5 text-signal-success" />
-			) : (
+			) : status === 'failed' ? (
 				<X aria-hidden="true" className="size-3.5 text-signal-danger" />
-			)}
+			) : null}
 			<span className="sr-only">{STATUS_LABEL[status]}</span>
 		</span>
 	)
 }
 
-function ToolRow({ block }: { block: Extract<TurnBlock, { type: 'tool' }> }) {
+const TOOL_ICON: Record<string, typeof Wrench> = {
+	Bash: Terminal,
+	Read: FileText,
+	Write: FilePen,
+	Edit: FilePen,
+	MultiEdit: FilePen,
+	Grep: Search,
+	Glob: Search,
+	Agent: Bot,
+}
+
+function ToolRow({ block }: { block: ToolBlock }) {
 	const [open, setOpen] = useState(false)
+	const Icon = TOOL_ICON[block.tool] ?? Wrench
+	const command = commandOf(block)
 	return (
-		<li className="min-w-0 rounded-md border bg-card/60">
+		<li className="min-w-0">
 			<button
 				type="button"
 				aria-expanded={open}
 				onClick={() => setOpen(!open)}
-				className="flex w-full min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] hover:bg-secondary"
+				className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-[13px] text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
 			>
+				<Icon aria-hidden="true" className="size-3.5 shrink-0" />
+				{command ? (
+					<span className="sr-only">{block.tool}</span>
+				) : (
+					<span className="shrink-0 font-medium">{block.tool}</span>
+				)}
+				<span className="min-w-0 flex-1 truncate font-mono text-[12px]">
+					{command ? <ShellCommand source={block.summary} /> : block.summary}
+				</span>
+				<StatusMark status={block.status} />
 				<ChevronRight
 					aria-hidden="true"
 					className={cn(
-						'size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none',
+						'size-3.5 shrink-0 transition-transform motion-reduce:transition-none',
 						open && 'rotate-90',
 					)}
 				/>
-				<span className="shrink-0 font-mono text-[12.5px] font-medium">
-					{block.tool}
-				</span>
-				<span className="min-w-0 flex-1 truncate font-mono text-[12px] text-muted-foreground">
-					{block.summary}
-				</span>
-				<StatusMark status={block.status} />
 			</button>
 			{open ? (
-				<div className="grid gap-2 border-t px-2.5 py-2">
-					<FoldedValue label="Entrée" value={block.input} />
+				<div className="mt-1 mb-2 ml-6 grid gap-2">
+					{command ? (
+						<>
+							{command.description ? (
+								<span className="text-[12px] text-muted-foreground">
+									{command.description}
+								</span>
+							) : null}
+							<FoldedValue label="Commande" value={command.command} shell />
+						</>
+					) : (
+						<FoldedValue label="Entrée" value={block.input} />
+					)}
 					<FoldedValue label="Sortie" value={block.output ?? ''} />
 				</div>
 			) : null}
@@ -157,12 +242,42 @@ function ToolRow({ block }: { block: Extract<TurnBlock, { type: 'tool' }> }) {
 	)
 }
 
-function BlockView({ block }: { block: TurnBlock }) {
-	if (block.type === 'text') {
+function ToolGroup({ tools, active }: { tools: ToolBlock[]; active: boolean }) {
+	const [open, setOpen] = useState(active || tools.length <= 5)
+	return (
+		<li className="min-w-0">
+			<button
+				type="button"
+				aria-expanded={open}
+				onClick={() => setOpen(!open)}
+				className="flex w-full items-center gap-2 border-b py-1 text-left text-[12.5px] text-muted-foreground hover:text-foreground"
+			>
+				<span>{groupLabel(tools)}</span>
+				<ChevronRight
+					aria-hidden="true"
+					className={cn(
+						'size-3.5 shrink-0 transition-transform motion-reduce:transition-none',
+						open && 'rotate-90',
+					)}
+				/>
+			</button>
+			{open ? (
+				<ul className="m-0 mt-1 grid list-none gap-0.5 p-0">
+					{tools.map((tool) => (
+						<ToolRow key={tool.key} block={tool} />
+					))}
+				</ul>
+			) : null}
+		</li>
+	)
+}
+
+function BlockView({ item, active }: { item: TurnItem; active: boolean }) {
+	if (item.type === 'text') {
 		return (
 			<li className="min-w-0 text-[14.5px] leading-relaxed">
-				<Markdown source={block.text} />
-				{block.truncated ? (
+				<Markdown source={item.text} />
+				{item.truncated ? (
 					<p className="m-0 mt-1 text-[12px] text-muted-foreground">
 						texte tronqué
 					</p>
@@ -170,12 +285,12 @@ function BlockView({ block }: { block: TurnBlock }) {
 			</li>
 		)
 	}
-	if (block.type === 'system') {
+	if (item.type === 'system') {
 		return (
-			<li className="m-0 text-[12.5px] text-muted-foreground">{block.text}</li>
+			<li className="m-0 text-[12.5px] text-muted-foreground">{item.text}</li>
 		)
 	}
-	return <ToolRow block={block} />
+	return <ToolGroup tools={item.tools} active={active} />
 }
 
 function WorkingIndicator({ since }: { since?: string }) {
@@ -218,7 +333,7 @@ export function AgentTurn({
 	/** Le début du run : l'indicateur « Travaille depuis… » compte à partir de là. */
 	since?: string
 }) {
-	const blocks = turnBlocks(events)
+	const blocks = groupTools(turnBlocks(events))
 	return (
 		<section
 			aria-label="Exécution de l'agent"
@@ -237,7 +352,7 @@ export function AgentTurn({
 						{blocks.length > 0 ? (
 							<ul className="m-0 grid list-none gap-2 p-0">
 								{blocks.map((block) => (
-									<BlockView key={block.key} block={block} />
+									<BlockView key={block.key} item={block} active={active} />
 								))}
 							</ul>
 						) : null}

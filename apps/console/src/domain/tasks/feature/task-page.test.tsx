@@ -938,14 +938,16 @@ describe('TaskPage live thread', () => {
 			},
 		})
 		await open(ROOT)
-		const toggle = await screen.findByRole('button', { name: /Détails du run/ })
+		const toggle = await screen.findByRole('button', {
+			name: /Travaillé pendant/,
+		})
 		const items = screen
 			.getAllByRole('listitem')
 			.map((item) => item.textContent ?? '')
 		const finalAt = items.findIndex((t) =>
 			t.includes('Voici le résultat final'),
 		)
-		const detailsAt = items.findIndex((t) => t.includes('Détails du run'))
+		const detailsAt = items.findIndex((t) => t.includes('Travaillé pendant'))
 		const mercisAt = items.findIndex((t) => t.includes('Merci'))
 		expect(detailsAt).toBeGreaterThan(finalAt)
 		expect(detailsAt).toBeLessThan(mercisAt)

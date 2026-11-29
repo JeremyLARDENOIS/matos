@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { RunStreamEvent } from '#/domain/tasks/run-stream'
 import {
+	commandOf,
 	foldValue,
 	formatValue,
+	groupLabel,
+	groupTools,
 	isNearBottom,
 	placeRuns,
 	summarizeInput,
@@ -167,5 +170,50 @@ describe('summarizeInput headline', () => {
 		expect(summarizeInput('{"command":"ls -la","timeout":5}')).toBe('ls -la')
 		expect(summarizeInput('{"limit":5}')).toBe('{"limit":5}')
 		expect(summarizeInput('not json')).toBe('not json')
+	})
+})
+
+describe('groupTools', () => {
+	const call = (seq: number, tool: string, input: Record<string, unknown>) =>
+		event(seq, 'tool_use', { id: `t${seq}`, tool, input })
+
+	it('groups the calls that follow each other and splits on text', () => {
+		const items = groupTools(
+			turnBlocks([
+				call(1, 'Bash', { command: 'ls' }),
+				call(2, 'Read', { file_path: 'a' }),
+				event(3, 'assistant_text', { text: 'ok', truncated: false }),
+				call(4, 'Bash', { command: 'pwd' }),
+			]),
+		)
+		expect(items.map((item) => item.type)).toEqual(['tools', 'text', 'tools'])
+		expect(items[0]?.type === 'tools' && items[0].tools).toHaveLength(2)
+	})
+
+	it('labels commands and other actions apart', () => {
+		const blocks = (events: RunStreamEvent[]) =>
+			turnBlocks(events).flatMap((block) =>
+				block.type === 'tool' ? [block] : [],
+			)
+		const commands = blocks([
+			call(1, 'Bash', { command: 'ls' }),
+			call(2, 'Bash', { command: 'pwd' }),
+		])
+		expect(groupLabel(commands)).toBe('2 commandes')
+		expect(groupLabel(blocks([call(1, 'Read', { file_path: 'a' })]))).toBe(
+			'1 action',
+		)
+	})
+
+	it('reads the command and its description from a Bash input', () => {
+		const [block] = turnBlocks([
+			call(1, 'Bash', { command: 'git status', description: 'État' }),
+		])
+		expect(block?.type === 'tool' && commandOf(block)).toEqual({
+			command: 'git status',
+			description: 'État',
+		})
+		const [read] = turnBlocks([call(2, 'Read', { file_path: 'a' })])
+		expect(read?.type === 'tool' && commandOf(read)).toBeNull()
 	})
 })
