@@ -28,9 +28,8 @@ use matos_core::{
             service::{CreateAgent, UpdateAgent},
         },
         mcp::{
-            CodeExchange, Discovery, RefreshExchange, TokenSet,
-            ports::McpOAuth,
-            service::{CreateConnector, UpdateConnector},
+            CodeExchange, Discovery, RefreshExchange, TokenSet, ports::McpOAuth,
+            service::CreateConnector,
         },
         provider::ProviderKind,
         user_provider::service::PutUserProvider,
@@ -282,20 +281,6 @@ impl Fixture {
                 .unwrap();
         }
         id
-    }
-
-    async fn archive_connector(&self, id: McpConnectorId) {
-        self.usecase
-            .update_mcp_connector(
-                self.subject(),
-                id,
-                UpdateConnector {
-                    name: None,
-                    archived: Some(true),
-                },
-            )
-            .await
-            .unwrap();
     }
 
     async fn agent(&self, slug: &str, grants: &[&str]) -> CrewAgent {
@@ -569,24 +554,6 @@ async fn an_archived_agent_is_a_422() {
 }
 
 #[tokio::test]
-async fn an_agent_without_an_active_connector_is_a_422() {
-    let Some(fixture) = fixture().await else {
-        return;
-    };
-    let ungranted = fixture.agent("sans-outil", &[]).await;
-    let card = fixture.card(Some(&ungranted)).await;
-    let (status, code, _) = failure(fixture.run(card.id, body(&card)).await).await;
-    assert_eq!((status, code.as_str()), (422, "agent_without_connector"));
-
-    let archived = fixture.connector("ancien", true).await;
-    fixture.archive_connector(archived).await;
-    let agent = fixture.agent("darnold", &["ancien", "inconnu"]).await;
-    let card = fixture.card(Some(&agent)).await;
-    let (status, code, _) = failure(fixture.run(card.id, body(&card)).await).await;
-    assert_eq!((status, code.as_str()), (422, "agent_without_connector"));
-}
-
-#[tokio::test]
 async fn a_missing_connection_is_a_409_naming_the_connector() {
     let Some(fixture) = fixture().await else {
         return;
@@ -823,7 +790,7 @@ async fn a_refused_start_keeps_the_card_and_says_why() {
 }
 
 #[tokio::test]
-async fn an_agent_with_several_repositories_waits_for_one_to_be_chosen() {
+async fn an_agent_with_several_repositories_starts_without_one_when_none_is_named() {
     let Some(fixture) = fixture().await else {
         return;
     };
@@ -839,7 +806,7 @@ async fn an_agent_with_several_repositories_waits_for_one_to_be_chosen() {
         .await;
 
     assert_eq!(status, 201);
-    assert_eq!(created["agent_run"]["skipped"], "choose_repository");
+    assert_ne!(created["agent_run"]["skipped"], "choose_repository");
 }
 
 #[tokio::test]

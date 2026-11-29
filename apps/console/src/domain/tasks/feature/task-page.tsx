@@ -45,6 +45,7 @@ import {
 	useCancelRun,
 	useIsCancelling,
 } from '#/domain/tasks/hooks/use-cancel-run'
+import { useRunningCardIds } from '#/domain/tasks/hooks/use-running-cards'
 import {
 	discardFailedComment,
 	type PendingComment,
@@ -170,6 +171,7 @@ export function TaskPage({ pathId }: Props) {
 	const cards = useCards()
 	const move = useMoveCard()
 	const update = useUpdateCard()
+	const runningCards = useRunningCardIds()
 	const team = useTeamAgents().data?.items
 	const projects = useProjects(false).data?.items ?? []
 	const me = useMe().data
@@ -423,7 +425,9 @@ export function TaskPage({ pathId }: Props) {
 							<header className="grid gap-2">
 								<div className="flex items-start gap-3">
 									<StatusIcon
-										status={task.status}
+										status={
+											runningCards.has(task.id) ? 'progress' : task.status
+										}
 										className="mt-[7px] size-[18px]"
 									/>
 									<EditableTitle

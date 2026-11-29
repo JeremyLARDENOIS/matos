@@ -637,19 +637,6 @@ async fn a_repository_the_installation_does_not_reach_is_a_403() {
     assert_eq!(fixture.runs(card.id).await, 0);
 }
 
-#[tokio::test]
-async fn an_agent_with_repositories_but_no_connector_still_needs_one_for_the_mcp_path() {
-    let Some(fixture) = fixture().await else {
-        return;
-    };
-    let agent = fixture.agent("auditrice", &["acme/web"]).await;
-    let card = fixture.card(&agent).await;
-
-    let (status, code, _) = failure(fixture.run(&card, json!({})).await).await;
-
-    assert_eq!((status, code.as_str()), (422, "agent_without_connector"));
-}
-
 /// Stands in for the worker's sweep: an agent runs only once FerrisKey holds
 /// its client.
 async fn activate_identity(pool: &PgPool, secrets: &SecretCipher, agent: &CrewAgent) {

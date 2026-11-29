@@ -33,8 +33,7 @@ pub struct AgentRunOutcome {
     pub run_id: Option<RunId>,
     /// Why it did not: a refusal code of the agent-runs route (`no_provider`,
     /// `not_connected`…), `agent_busy` (a run is going; a reply posted now
-    /// starts the next one when it ends), `choose_repository` (the agent has
-    /// several repositories and none was named), `cancel_forbidden` or
+    /// starts the next one when it ends), `cancel_forbidden` or
     /// `cancel_failed` (a reply asked to stop the run and it could not), or
     /// `failed`.
     pub skipped: Option<String>,
@@ -245,7 +244,7 @@ fn card_repositories(
 }
 
 /// Where the agent works when nothing says otherwise: its connectors, or its
-/// only repository; with several, the one the person named.
+/// only repository; with several, the one the person named, or none.
 fn plan_of(
     agent: &CrewAgent,
     requested: Option<RepositoryRef>,
@@ -276,10 +275,7 @@ fn plan_of(
             extras,
         )
         .map(Plan::Repository),
-        _ => Err(AgentRunOutcome::skipped(
-            "choose_repository",
-            "L'agent a accès à plusieurs dépôts : choisis-en un pour le lancer.",
-        )),
+        _ => Ok(Plan::Connectors),
     }
 }
 

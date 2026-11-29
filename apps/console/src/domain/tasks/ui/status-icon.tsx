@@ -38,14 +38,14 @@ function Glyph({ status }: { status: TaskStatus }) {
 		case 'done':
 			return (
 				<>
-					<circle cx="8" cy="8" r="7" className="fill-current" />
+					<circle {...RING} />
 					<path
-						d="M5 8.2l2 2 4-4.4"
+						d="M5.2 8.2l2 2 3.6-4.2"
 						fill="none"
 						strokeWidth="1.6"
 						strokeLinecap="round"
 						strokeLinejoin="round"
-						className="stroke-white"
+						className="stroke-current"
 					/>
 				</>
 			)

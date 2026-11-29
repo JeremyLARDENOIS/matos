@@ -1,5 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { Plus } from 'lucide-react'
+import { useRunningCardIds } from '#/domain/tasks/hooks/use-running-cards'
 import type { Task } from '#/domain/tasks/model'
 import { taskPathId } from '#/domain/tasks/task-ids'
 import type { TaskGroup } from '#/domain/tasks/task-list'
@@ -22,13 +23,14 @@ interface Props {
 const TAG = 'font-mono text-[11px] font-medium whitespace-nowrap text-faint'
 
 function TaskRow({ task, agent }: { task: Task; agent: AgentView }) {
+	const running = useRunningCardIds().has(task.id)
 	return (
 		<Link
 			to="/tasks/$taskId"
 			params={{ taskId: taskPathId(task.id) }}
 			className="flex min-h-9 w-full min-w-0 items-center gap-2.5 border-t px-3 py-1.5 first:border-t-0 hover:bg-secondary"
 		>
-			<StatusIcon status={task.status} />
+			<StatusIcon status={running ? 'progress' : task.status} />
 			<span className={TAG}>{task.shortId}</span>
 			<span className="min-w-0 flex-1">
 				<b className="block truncate font-medium leading-[19px]">

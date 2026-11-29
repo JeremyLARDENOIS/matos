@@ -140,7 +140,7 @@ impl IntoResponse for RunAgentError {
         (status = 403, description = "The policy refused (an agent cannot start an agent run), or repository_not_allowed: the GitHub installation does not reach that repository", body = matos_handlers::errors::ApiErrorResponse),
         (status = 404, description = "No such card in the caller's organization", body = matos_handlers::errors::ApiErrorResponse),
         (status = 409, description = "not_connected (the message names the connector slug), agent_identity_not_active (the agent's FerrisKey client is not ready yet), no_provider (neither the caller nor the organization connected an LLM provider; with `repository`, one of the provider of the harness the agent's model runs on, Anthropic when no harness takes it), github_not_connected, executor_disabled, execution_already_active, or the card changed since it was read", body = matos_handlers::errors::ApiErrorResponse),
-        (status = 422, description = "card_without_agent, agent_archived, agent_paused, agent_without_connector (without `repository`), repository_not_granted (the agent may not work on that repository), too_many_repositories (more than 4 `extra_repositories`, a duplicate, or the primary repository among them), or an invalid repository, extra repository or base_branch", body = matos_handlers::errors::ApiErrorResponse),
+        (status = 422, description = "card_without_agent, agent_archived, agent_paused, repository_not_granted (the agent may not work on that repository), too_many_repositories (more than 4 `extra_repositories`, a duplicate, or the primary repository among them), or an invalid repository, extra repository or base_branch", body = matos_handlers::errors::ApiErrorResponse),
     ),
     security(("bearer_auth" = []))
 )]
@@ -297,11 +297,6 @@ mod tests {
                 AgentRunRefusal::AgentPaused,
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "agent_paused",
-            ),
-            (
-                AgentRunRefusal::NoConnector,
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "agent_without_connector",
             ),
             (
                 AgentRunRefusal::NotConnected("mestier".into()),

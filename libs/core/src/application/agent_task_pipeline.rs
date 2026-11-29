@@ -14,7 +14,7 @@ use super::{
     execute_pipeline::{CANCEL_POLL_EVERY, defang_mentions},
     execute_stream::truncate_chars,
     intervene_pipeline::{
-        card_link, carried_calls, fenced, format_cost, is_interruption, output_of, reason_of,
+        carried_calls, fenced, format_cost, is_interruption, output_of, reason_of,
     },
     pipeline::{claim_decision, new_step},
 };
@@ -518,11 +518,6 @@ impl<R: TaskRuntime, O: McpOAuth, G: McpGateway> AgentTaskPipeline<R, O, G> {
         if source.agent.archived {
             return Err(CoreError::Invalid("l'agent est archivé".into()));
         }
-        if source.connectors.is_empty() {
-            return Err(CoreError::Invalid(
-                "l'agent n'a plus aucun connecteur actif".into(),
-            ));
-        }
         let mut taken = Vec::new();
         let mut tools = Vec::new();
         for (index, connector) in source.connectors.iter().enumerate() {
@@ -689,10 +684,7 @@ impl<R: TaskRuntime, O: McpOAuth, G: McpGateway> AgentTaskPipeline<R, O, G> {
 
     async fn comment(&self, context: &AgentTaskContext, outcome: &Outcome<'_>) {
         let run = &context.run;
-        let body = comment_body(
-            outcome,
-            card_link(self.config.console_url.as_deref(), context.card_id),
-        );
+        let body = comment_body(outcome);
         let slug = outcome.agent_slug.unwrap_or("agent");
         let posted = self
             .usecase
@@ -812,7 +804,19 @@ fn approved_call_brief(approved: &ApprovedCall) -> String {
     brief
 }
 
-fn comment_body(outcome: &Outcome<'_>, card_link: Option<String>) -> String {
+/// The text verbatim: an error message is full of `_` and `*` that Markdown
+/// would otherwise read as emphasis.
+fn code_block(text: &str) -> String {
+    let longest = text
+        .split(|c| c != '`')
+        .map(str::len)
+        .max()
+        .unwrap_or_default();
+    let fence = "`".repeat((longest + 1).max(3));
+    format!("{fence}\n{text}\n{fence}")
+}
+
+fn comment_body(outcome: &Outcome<'_>) -> String {
     let mut body = match outcome.result {
         Ok(()) => {
             let text = defang_mentions(&truncate_chars(outcome.report.trim(), REPORT_MAX_CHARS));
@@ -823,8 +827,8 @@ fn comment_body(outcome: &Outcome<'_>, card_link: Option<String>) -> String {
             }
         }
         Err(reason) => format!(
-            "**Exécution échouée** : {}",
-            defang_mentions(&truncate_chars(reason, REASON_MAX_CHARS))
+            "**Exécution échouée**\n\n{}",
+            code_block(&defang_mentions(&truncate_chars(reason, REASON_MAX_CHARS)))
         ),
     };
     let mut facts = Vec::new();
@@ -833,9 +837,6 @@ fn comment_body(outcome: &Outcome<'_>, card_link: Option<String>) -> String {
             "Arrêt : {}",
             defang_mentions(&truncate_chars(stopped, REASON_MAX_CHARS))
         ));
-    }
-    if let Some(link) = card_link {
-        facts.push(format!("Journal détaillé : {link}"));
     }
     if outcome.cost_micros > 0 {
         facts.push(format!("Coût : {}", format_cost(outcome.cost_micros)));
@@ -1093,29 +1094,32 @@ mod tests {
     fn a_failed_comment_names_the_reason_and_a_success_carries_the_report() {
         let failure: Result<(), String> =
             Err("le connecteur « mestier » n'est pas utilisable".into());
-        let body = comment_body(
-            &Outcome {
-                result: &failure,
-                report: "",
-                stopped: None,
-                cost_micros: 0,
-                agent_slug: None,
-            },
-            None,
-        );
+        let body = comment_body(&Outcome {
+            result: &failure,
+            report: "",
+            stopped: None,
+            cost_micros: 0,
+            agent_slug: None,
+        });
         assert!(body.starts_with("**Exécution échouée**"));
         assert!(body.contains("mestier"));
+        let noisy: Result<(), String> = Err("remaining_item_count: None ``` x".into());
+        let body = comment_body(&Outcome {
+            result: &noisy,
+            report: "",
+            stopped: None,
+            cost_micros: 0,
+            agent_slug: None,
+        });
+        assert!(body.contains("````\nremaining_item_count: None ``` x\n````"));
         let success: Result<(), String> = Ok(());
-        let body = comment_body(
-            &Outcome {
-                result: &success,
-                report: "Trois factures en retard.",
-                stopped: Some("tool or token budget spent"),
-                cost_micros: 1_500,
-                agent_slug: None,
-            },
-            None,
-        );
+        let body = comment_body(&Outcome {
+            result: &success,
+            report: "Trois factures en retard.",
+            stopped: Some("tool or token budget spent"),
+            cost_micros: 1_500,
+            agent_slug: None,
+        });
         assert!(body.starts_with("Trois factures en retard."));
         assert!(body.contains("Arrêt : tool or token budget spent"));
         assert!(body.contains("Coût : $0.001500"));

@@ -126,8 +126,6 @@ pub enum AgentRunRefusal {
     AgentArchived,
     #[error("l'agent assigné est en pause : reprenez-le avant de le lancer")]
     AgentPaused,
-    #[error("l'agent n'a aucun connecteur actif")]
-    NoConnector,
     #[error("le connecteur {0} n'est pas connecté")]
     NotConnected(String),
     #[error("{}", crate::domain::user_provider::NO_PROVIDER_MESSAGE)]
@@ -150,7 +148,6 @@ impl AgentRunRefusal {
             Self::NoAssignee => "card_without_agent",
             Self::AgentArchived => "agent_archived",
             Self::AgentPaused => "agent_paused",
-            Self::NoConnector => "agent_without_connector",
             Self::NotConnected(_) => "not_connected",
             Self::NoProvider => "no_provider",
             Self::RepositoryNotGranted(_) => "repository_not_granted",
@@ -225,10 +222,6 @@ mod tests {
         assert_eq!(AgentRunRefusal::NoAssignee.code(), "card_without_agent");
         assert_eq!(AgentRunRefusal::AgentArchived.code(), "agent_archived");
         assert_eq!(AgentRunRefusal::AgentPaused.code(), "agent_paused");
-        assert_eq!(
-            AgentRunRefusal::NoConnector.code(),
-            "agent_without_connector"
-        );
         let refusal = AgentRunRefusal::NotConnected("mestier".into());
         assert_eq!(refusal.code(), "not_connected");
         assert!(refusal.to_string().contains("mestier"));

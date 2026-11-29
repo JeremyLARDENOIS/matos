@@ -287,9 +287,6 @@ impl MatosUseCase {
                     .find(|connector| connector.slug.as_str() == slug)
             })
             .collect();
-        if granted.is_empty() {
-            return Ok(Err(AgentRunRefusal::NoConnector));
-        }
         let connected = PgMcpConnectionRepository::new(&tx, self.secrets.as_deref())
             .expiries(organization_id, &subject.id)
             .await?;
