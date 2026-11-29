@@ -8,6 +8,7 @@ import {
 } from '@tanstack/react-query'
 import { tanstackApi } from '#/api'
 import type { Schemas } from '#/api/api.client'
+import { invalidateApprovals } from '#/domain/approvals/hooks/use-approvals'
 import { optimistic } from '#/lib/optimistic'
 
 export type PendingComment = Schemas.CommentResponse & {
@@ -209,6 +210,7 @@ export function useCommentCard() {
 		},
 		onSuccess: (posted, vars, context) => {
 			if (context) settle(client, vars.path.card_id, context.tempId, posted)
+			void invalidateApprovals(client)
 		},
 		onError: (_error, vars, context) => {
 			if (context) markFailed(client, vars.path.card_id, context.tempId)
@@ -264,8 +266,10 @@ export function useRetryComment() {
 			).onMutate(vars)
 			return { tempId: vars.tempId }
 		},
-		onSuccess: (posted, vars) =>
-			settle(client, vars.cardId, vars.tempId, posted),
+		onSuccess: (posted, vars) => {
+			settle(client, vars.cardId, vars.tempId, posted)
+			void invalidateApprovals(client)
+		},
 		onError: (_error, vars, context) => {
 			if (context) markFailed(client, vars.cardId, vars.tempId)
 		},

@@ -105,6 +105,17 @@ impl MatosUseCase {
     }
 
     #[transactional(approval, emitter, authz)]
+    pub async fn withdraw_pending_plans(
+        &self,
+        organization_id: OrganizationId,
+        card_id: CardId,
+    ) -> Result<u64, CoreError> {
+        ApprovalService::new(approval_repository, emitter, authz)
+            .withdraw_pending_plans(organization_id, card_id)
+            .await
+    }
+
+    #[transactional(approval, emitter, authz)]
     pub async fn request_approval(&self, approval: Approval) -> Result<Approval, CoreError> {
         ApprovalService::new(approval_repository, emitter, authz)
             .request(approval)

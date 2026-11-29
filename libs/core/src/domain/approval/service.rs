@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use matos_common::{ApprovalId, CoreError, OrganizationId, RunId};
+use matos_common::{ApprovalId, CardId, CoreError, OrganizationId, RunId};
 use matos_events::approval::{ApprovalDecided, ApprovalRequested, ApprovalResumed};
 
 use super::{
@@ -124,6 +124,18 @@ where
             run_id: approval.run_id.map(|id| id.0),
         })?;
         Ok(approval)
+    }
+
+    /// Withdraws the plans still waiting on the card: someone replied, so
+    /// the agent will propose a new one. The number withdrawn.
+    pub async fn withdraw_pending_plans(
+        mut self,
+        organization_id: OrganizationId,
+        card_id: CardId,
+    ) -> Result<u64, CoreError> {
+        self.approvals
+            .expire_pending_changes(organization_id, card_id)
+            .await
     }
 
     /// Hands an approved tool call to the run started to carry it out: the

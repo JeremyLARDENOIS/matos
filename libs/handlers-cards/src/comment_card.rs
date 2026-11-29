@@ -69,6 +69,10 @@ pub async fn handler(
         .usecase
         .comment_card(subject.clone(), card_id, request.body, None)
         .await?;
+    state
+        .usecase
+        .withdraw_pending_plans(subject.organization_id, card_id)
+        .await?;
     let agent_run = if request.interrupt {
         match cancel_active_runs(&state, &caller, card_id).await {
             Ok(()) => hand_off(&state, &github, &caller, card_id, Handoff::Replied).await,
