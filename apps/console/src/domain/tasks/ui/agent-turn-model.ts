@@ -14,6 +14,8 @@ export type TurnBlock =
 			input: string
 			output: string | null
 			status: ToolStatus
+			/** Ce que le sous-agent lancé par cet appel a fait. */
+			children: TurnBlock[]
 	  }
 	| { type: 'system'; key: number; text: string }
 
@@ -97,7 +99,32 @@ export function foldValue(
 	}
 }
 
+/**
+ * Les événements d'un sous-agent portent l'id de l'appel qui l'a lancé : ils
+ * se rangent sous cet appel, jamais à plat dans le fil de l'agent principal.
+ */
 export function turnBlocks(events: ReadonlyArray<RunStreamEvent>): TurnBlock[] {
+	const launched = new Set<string>()
+	for (const item of events) {
+		if (item.kind === 'tool_use') launched.add(asText(item.payload.id))
+	}
+	const nested = new Map<string, RunStreamEvent[]>()
+	const own: RunStreamEvent[] = []
+	for (const item of events) {
+		const parent = asText(item.payload.parent)
+		if (parent !== '' && launched.has(parent)) {
+			nested.set(parent, [...(nested.get(parent) ?? []), item])
+		} else {
+			own.push(item)
+		}
+	}
+	return blocksOf(own, nested)
+}
+
+function blocksOf(
+	events: ReadonlyArray<RunStreamEvent>,
+	nested: ReadonlyMap<string, RunStreamEvent[]>,
+): TurnBlock[] {
 	const ordered = [...events].sort((a, b) => a.seq - b.seq)
 	const results = new Map<string, RunStreamEvent>()
 	const called = new Set<string>()
@@ -133,6 +160,7 @@ export function turnBlocks(events: ReadonlyArray<RunStreamEvent>): TurnBlock[] {
 						? 'ok'
 						: 'failed'
 					: 'pending',
+				children: blocksOf(nested.get(asText(payload.id)) ?? [], nested),
 			})
 		} else if (item.kind === 'tool_result' && !called.has(asText(payload.id))) {
 			blocks.push({
@@ -143,6 +171,7 @@ export function turnBlocks(events: ReadonlyArray<RunStreamEvent>): TurnBlock[] {
 				input: '',
 				output: formatValue(payload.output),
 				status: payload.succeeded === true ? 'ok' : 'failed',
+				children: [],
 			})
 		}
 	}
@@ -182,6 +211,81 @@ export function commandOf(
 	} catch {
 		return null
 	}
+}
+
+export interface SubAgent {
+	name: string
+	task: string
+	/** La consigne donnée au sous-agent. */
+	prompt: string
+}
+
+const JSON_STRING = String.raw`"((?:[^"\\]|\\.)*)`
+
+/** Un champ texte d'un JSON coupé : la valeur peut ne pas être fermée. */
+function looseField(raw: string, field: string): string {
+	const match = new RegExp(`"${field}"\\s*:\\s*${JSON_STRING}`).exec(raw)
+	if (!match) return ''
+	let text = match[1] ?? ''
+	if (text.endsWith('\\') && !text.endsWith('\\\\')) text = text.slice(0, -1)
+	try {
+		const decoded: unknown = JSON.parse(`"${text}"`)
+		return typeof decoded === 'string' ? decoded : ''
+	} catch {
+		return text.replace(/\\n/g, '\n').replace(/\\"/g, '"')
+	}
+}
+
+/**
+ * Le nom, la tâche et la consigne d'un sous-agent, lus dans l'entrée de
+ * l'appel `Agent`. L'entrée est coupée quand elle est longue : on lit alors
+ * ses champs à la main plutôt que de l'afficher brute.
+ */
+export function subAgentOf(block: ToolBlock): SubAgent | null {
+	if (block.tool !== 'Agent') return null
+	let fields: Record<string, unknown> | null = null
+	try {
+		const parsed: unknown = JSON.parse(block.input)
+		if (typeof parsed === 'object' && parsed !== null) {
+			fields = parsed as Record<string, unknown>
+		}
+	} catch {
+		fields = null
+	}
+	const text = (field: string): string => {
+		const value = fields?.[field]
+		if (typeof value === 'string') return value
+		return fields ? '' : looseField(block.input, field)
+	}
+	const prompt = text('prompt')
+	return {
+		name: text('subagent_type') || 'Sous-agent',
+		task: text('description') || prompt.split('\n')[0] || '',
+		prompt,
+	}
+}
+
+const LAUNCH_NOTICE = 'Async agent launched'
+const HAND_BACK = '[Subagent hand-back]'
+const HAND_BACK_MARK = 'The report follows:'
+
+/**
+ * Le rapport d'un sous-agent. Le message de lancement en arrière-plan n'en est
+ * pas un ; le message de retour s'ouvre sur une mise en garde du harnais, dont
+ * le rapport est la suite, indentée de deux espaces.
+ */
+export function subAgentReport(output: string | null): string {
+	if (output === null || output.startsWith(LAUNCH_NOTICE)) return ''
+	if (!output.startsWith(HAND_BACK)) return output
+	const at = output.indexOf(HAND_BACK_MARK)
+	if (at < 0) return output
+	return output
+		.slice(at + HAND_BACK_MARK.length)
+		.replace(/^\s*\n/, '')
+		.split('\n')
+		.map((line) => (line.startsWith('  ') ? line.slice(2) : line))
+		.join('\n')
+		.trim()
 }
 
 /** « Ran 4 commands » pour des commandes seules, « 4 actions » sinon. */
