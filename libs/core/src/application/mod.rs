@@ -8,6 +8,7 @@ mod card;
 mod client;
 mod conversation;
 mod crew;
+mod delegate_tool;
 mod delegation;
 mod document;
 mod execute_pipeline;

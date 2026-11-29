@@ -221,11 +221,21 @@ async fn main() -> anyhow::Result<()> {
     );
     let mcp_http =
         McpHttp::new(network_policy(&args.integrations)).context("building the MCP client")?;
+    let code_host = GithubApps::new(
+        usecase.clone(),
+        GithubBases {
+            api_base: args.github.api_base.clone(),
+            web_base: args.github.web_base.clone(),
+        },
+    )
+    .map_err(|error| tracing::warn!(%error, "agents cannot start subtasks on a repository"))
+    .ok();
     let agent_task = AgentTaskPipeline::new(
         usecase.clone(),
         RigIntegrator::new(&args.llm)?,
         mcp_http.clone(),
         mcp_http,
+        code_host,
         AgentTaskConfig::new(default_models.clone(), args.console_url.clone()),
     );
     let routines = RoutineScheduler::new(usecase.clone());

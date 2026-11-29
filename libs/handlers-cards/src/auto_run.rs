@@ -153,6 +153,25 @@ async fn try_hand_off(
         .usecase
         .get_crew_agent(subject.clone(), agent_id)
         .await?;
+    if agent.can_delegate() {
+        return Ok(Some(
+            match start_with_connectors(
+                state,
+                caller,
+                card_id,
+                StartAgentRun {
+                    expected_version: card.version,
+                    allow_writes: false,
+                },
+            )
+            .await
+            .map_err(RunAgentError::from)
+            {
+                Ok(started) => AgentRunOutcome::started(started.run_id),
+                Err(error) => outcome_of(card_id, error),
+            },
+        ));
+    }
     let previous = match handoff {
         Handoff::Replied => detail
             .runs
@@ -214,18 +233,24 @@ async fn try_hand_off(
     };
     Ok(Some(match started {
         Ok(started) => AgentRunOutcome::started(started.run_id),
-        Err(RunAgentError::Refused(refusal)) => {
+        Err(error) => outcome_of(card_id, error),
+    }))
+}
+
+fn outcome_of(card_id: CardId, error: RunAgentError) -> AgentRunOutcome {
+    match error {
+        RunAgentError::Refused(refusal) => {
             AgentRunOutcome::skipped(refusal.code(), refusal.to_string())
         }
-        Err(RunAgentError::Api(ApiError::Conflict(_))) => AgentRunOutcome::skipped(
+        RunAgentError::Api(ApiError::Conflict(_)) => AgentRunOutcome::skipped(
             "agent_busy",
             "L'agent travaille déjà sur cette tâche : il lira ce message à la fin de son tour.",
         ),
-        Err(RunAgentError::Api(error)) => {
+        RunAgentError::Api(error) => {
             tracing::warn!(%card_id, ?error, "the agent was not started");
             AgentRunOutcome::skipped("failed", "L'agent n'a pas pu être lancé.")
         }
-    }))
+    }
 }
 
 /// The repositories picked on the task: the first is where the agent works,

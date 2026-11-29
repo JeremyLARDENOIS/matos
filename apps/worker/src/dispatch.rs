@@ -98,11 +98,12 @@ where
     }
 }
 
-impl<R, O, G> RunPipelines for AgentTaskPipeline<R, O, G>
+impl<R, O, G, H> RunPipelines for AgentTaskPipeline<R, O, G, H>
 where
     R: TaskRuntime + 'static,
     O: McpOAuth + 'static,
     G: McpGateway + 'static,
+    H: CodeHost + 'static,
 {
     fn usecase(&self) -> &MatosUseCase {
         AgentTaskPipeline::usecase(self)

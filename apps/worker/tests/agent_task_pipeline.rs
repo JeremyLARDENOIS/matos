@@ -21,7 +21,11 @@ use matos_core::{
         },
         client::links::Change,
         conversation::ToolRecord,
-        crew::service::UpdateAgent,
+        crew::service::{CreateAgent, UpdateAgent},
+        execution::{
+            DraftPullRequest, ExecutorStatus, GithubAppCredentials, PullRequestUrl,
+            RepositoryIssue, RepositoryListing, RepositoryRef, ports::CodeHost,
+        },
         integration::intervention::{
             IntegratorReport, IntegratorRequest, IntegratorTools, ToolAnswer,
         },
@@ -40,6 +44,7 @@ use matos_core::{
     domain::agent_identity::{AgentIdentity, ProvisionedClient, ports::AgentIdentityRepository},
     infrastructure::agent_identity::postgres::PgAgentIdentityRepository,
 };
+use matos_github::GithubApps;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -449,12 +454,13 @@ fn pipeline(
     script: &Script,
     oauth: &OAuth,
     gateway: &Gateway,
-) -> AgentTaskPipeline<Script, OAuth, Gateway> {
+) -> AgentTaskPipeline<Script, OAuth, Gateway, GithubApps> {
     AgentTaskPipeline::new(
         world.usecase.clone(),
         script.clone(),
         oauth.clone(),
         gateway.clone(),
+        None,
         AgentTaskConfig::new(ModelAssignments::defaults("chat", "embed"), None),
     )
 }
@@ -1731,6 +1737,7 @@ async fn cancelled_while_parked<R: TaskRuntime, G: McpGateway>(
         runtime,
         oauth.clone(),
         gateway,
+        None::<GithubApps>,
         AgentTaskConfig::new(ModelAssignments::defaults("chat", "embed"), None),
     );
     let stopper = async {
@@ -1798,4 +1805,338 @@ async fn a_run_cancelled_during_a_tool_call_ends_at_once_with_a_comment() {
     cancelled_while_parked(&world, &oauth, runtime, gateway.clone()).await;
 
     assert_eq!(gateway.inner.calls().len(), 1);
+}
+
+struct FakeHost;
+
+impl CodeHost for FakeHost {
+    async fn repositories(
+        &self,
+        _: OrganizationId,
+        _: i64,
+    ) -> Result<Vec<RepositoryRef>, CoreError> {
+        Ok(vec![
+            "acme/web".parse().unwrap(),
+            "acme/api".parse().unwrap(),
+        ])
+    }
+
+    async fn repository_listing(
+        &self,
+        _: OrganizationId,
+        _: i64,
+    ) -> Result<Vec<RepositoryListing>, CoreError> {
+        unreachable!()
+    }
+
+    async fn open_issues(
+        &self,
+        _: OrganizationId,
+        _: i64,
+        _: &RepositoryRef,
+    ) -> Result<Vec<RepositoryIssue>, CoreError> {
+        unreachable!()
+    }
+
+    async fn default_branch(
+        &self,
+        _: OrganizationId,
+        _: i64,
+        _: &RepositoryRef,
+    ) -> Result<String, CoreError> {
+        Ok("trunk".into())
+    }
+
+    async fn branch_head(
+        &self,
+        _: OrganizationId,
+        _: i64,
+        _: &RepositoryRef,
+        _: &str,
+    ) -> Result<Option<String>, CoreError> {
+        unreachable!()
+    }
+
+    async fn file_at(
+        &self,
+        _: OrganizationId,
+        _: i64,
+        _: &RepositoryRef,
+        _: &str,
+        _: &str,
+    ) -> Result<Option<String>, CoreError> {
+        unreachable!()
+    }
+
+    async fn open_draft_pr(
+        &self,
+        _: OrganizationId,
+        _: i64,
+        _: DraftPullRequest,
+    ) -> Result<PullRequestUrl, CoreError> {
+        unreachable!()
+    }
+}
+
+async fn delegating_world(oauth: &OAuth, grants: &[&str], repositories: &[&str]) -> Option<World> {
+    let world = world(Options::default(), oauth).await?;
+    let organization_id = world.organization_id;
+    let darnold = world.card.attributes.assignee_agent_id.unwrap();
+    world
+        .usecase
+        .update_crew_agent(
+            human(organization_id),
+            darnold,
+            UpdateAgent {
+                config: Some(json!({"canDeleg": true})),
+                repository_grants: Some(grants.iter().map(|g| (*g).to_owned()).collect()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let helper = world
+        .usecase
+        .create_crew_agent(
+            human(organization_id),
+            CreateAgent {
+                slug: "helper".into(),
+                name: "Helper".into(),
+                role: "Ingénieur".into(),
+                description: "Corrige".into(),
+                model: String::new(),
+                hue: 0,
+                reports_to: Some(darnold),
+                instructions: String::new(),
+                connector_grants: vec![],
+                repository_grants: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    activate_identity(
+        &world.pool,
+        &SecretCipher::new(&[9u8; 32]).unwrap(),
+        &helper,
+    )
+    .await;
+    let mut edit = EditCard::new(world.card.version);
+    edit.repositories = Change::Set(repositories.iter().map(|r| (*r).to_owned()).collect());
+    world
+        .usecase
+        .edit_card(human(organization_id), world.card.id, edit)
+        .await
+        .unwrap();
+    Some(world)
+}
+
+async fn subtasks(world: &World) -> Vec<(uuid::Uuid, String, Vec<String>)> {
+    sqlx::query_as(
+        "SELECT id, \"column\", repositories FROM cards WHERE parent_id = $1 ORDER BY created_at",
+    )
+    .bind(world.card.id.0)
+    .fetch_all(&world.pool)
+    .await
+    .unwrap()
+}
+
+async fn runs_of(world: &World, card: uuid::Uuid) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM runs WHERE card_id = $1")
+        .bind(card)
+        .fetch_one(&world.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn an_agent_that_may_delegate_gets_the_tool_and_one_that_may_not_does_not() {
+    let oauth = OAuth::new(3600, true);
+    let Some(plain) = world(Options::default(), &oauth).await else {
+        return;
+    };
+    let quiet = script(vec![], "Rien.");
+    pipeline(&plain, &quiet, &oauth, &Gateway::default())
+        .execute(plain.run_id, None)
+        .await
+        .unwrap();
+    assert!(
+        !quiet
+            .seen
+            .specs
+            .lock()
+            .unwrap()
+            .contains(&"delegate_task".to_owned())
+    );
+
+    let delegating = delegating_world(&oauth, &[], &[]).await.unwrap();
+    let quiet = script(vec![], "Rien.");
+    pipeline(&delegating, &quiet, &oauth, &Gateway::default())
+        .execute(delegating.run_id, None)
+        .await
+        .unwrap();
+    assert!(
+        quiet
+            .seen
+            .specs
+            .lock()
+            .unwrap()
+            .contains(&"delegate_task".to_owned())
+    );
+    assert!(quiet.seen.system.lock().unwrap().contains("helper"));
+}
+
+#[tokio::test]
+async fn delegating_without_repositories_creates_the_subtask_and_queues_its_run() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = delegating_world(&oauth, &[], &[]).await else {
+        return;
+    };
+    let run = script(
+        vec![(
+            "delegate_task",
+            json!({"agent": "helper", "title": "Relancer", "description": "Les factures d'avril"}),
+        )],
+        "Délégué.",
+    );
+
+    pipeline(&world, &run, &oauth, &Gateway::default())
+        .execute(world.run_id, None)
+        .await
+        .unwrap();
+
+    let answers = run.seen.answers.lock().unwrap().clone();
+    assert!(answers[0].succeeded, "{}", answers[0].text);
+    let subtasks = subtasks(&world).await;
+    assert_eq!(subtasks.len(), 1);
+    assert_eq!(subtasks[0].1, "todo");
+    assert!(subtasks[0].2.is_empty());
+    assert_eq!(runs_of(&world, subtasks[0].0).await, 1);
+}
+
+#[tokio::test]
+async fn delegating_with_a_repository_the_agent_holds_runs_the_subtask_on_it_alone() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) =
+        delegating_world(&oauth, &["acme/web", "acme/api"], &["acme/web", "acme/api"]).await
+    else {
+        return;
+    };
+    let organization_id = world.organization_id;
+    world
+        .usecase
+        .put_user_provider(PutUserProvider {
+            subject: human(organization_id),
+            kind: ProviderKind::Anthropic,
+            secret: Some(SecretToken::new("sk-ant-api03-abcdefgh1234")),
+            base_url: None,
+            default_model: "claude-sonnet-5-5".into(),
+            is_default: None,
+        })
+        .await
+        .unwrap();
+    world
+        .usecase
+        .save_github_app(
+            Subject {
+                is_admin: true,
+                ..human(organization_id)
+            },
+            GithubAppCredentials {
+                organization_id,
+                app_id: 1_000_000 + i64::from(Uuid::now_v7().as_u128() as u32 >> 8),
+                slug: "matos-test".into(),
+                client_id: "Iv1.test".into(),
+                client_secret: SecretToken::new("oauth-secret"),
+                private_key_pem: SecretToken::new("pem"),
+                webhook_secret: SecretToken::new("hook"),
+                html_url: "https://github.com/apps/matos-test".into(),
+                owner_login: "acme".into(),
+                owner_type: "Organization".into(),
+                created_by: USER.into(),
+                created_at: Utc::now(),
+            },
+        )
+        .await
+        .unwrap();
+    world
+        .usecase
+        .connect_github(
+            Subject {
+                is_admin: true,
+                ..human(organization_id)
+            },
+            1_000_000 + i64::from(Uuid::now_v7().as_u128() as u32 >> 8),
+            "acme".into(),
+        )
+        .await
+        .unwrap();
+    world
+        .usecase
+        .record_executor_status(&ExecutorStatus {
+            enabled: true,
+            reason: None,
+        })
+        .await
+        .unwrap();
+    let run = script(
+        vec![(
+            "delegate_task",
+            json!({"agent": "helper", "title": "Corriger", "description": "Le bug", "repositories": ["acme/web"]}),
+        )],
+        "Délégué.",
+    );
+    let pipeline = AgentTaskPipeline::new(
+        world.usecase.clone(),
+        run.clone(),
+        oauth.clone(),
+        Gateway::default(),
+        Some(FakeHost),
+        AgentTaskConfig::new(ModelAssignments::defaults("chat", "embed"), None),
+    );
+
+    pipeline.execute(world.run_id, None).await.unwrap();
+
+    let answers = run.seen.answers.lock().unwrap().clone();
+    assert!(answers[0].succeeded, "{}", answers[0].text);
+    let subtasks = subtasks(&world).await;
+    assert_eq!(subtasks[0].2, ["acme/web"]);
+    let (repository, base): (String, String) =
+        sqlx::query_as("SELECT repository, base_branch FROM runs WHERE card_id = $1")
+            .bind(subtasks[0].0)
+            .fetch_one(&world.pool)
+            .await
+            .unwrap();
+    assert_eq!((repository.as_str(), base.as_str()), ("acme/web", "trunk"));
+}
+
+#[tokio::test]
+async fn delegating_what_the_agent_does_not_hold_or_to_a_stranger_creates_nothing() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = delegating_world(&oauth, &["acme/web"], &["acme/web", "acme/api"]).await
+    else {
+        return;
+    };
+    let run = script(
+        vec![
+            (
+                "delegate_task",
+                json!({"agent": "helper", "title": "t", "description": "d", "repositories": ["acme/api"]}),
+            ),
+            (
+                "delegate_task",
+                json!({"agent": "stranger", "title": "t", "description": "d"}),
+            ),
+        ],
+        "Refusé.",
+    );
+
+    pipeline(&world, &run, &oauth, &Gateway::default())
+        .execute(world.run_id, None)
+        .await
+        .unwrap();
+
+    let answers = run.seen.answers.lock().unwrap().clone();
+    assert!(answers.iter().all(|answer| !answer.succeeded));
+    assert!(answers[0].text.contains("acme/api"), "{}", answers[0].text);
+    assert!(subtasks(&world).await.is_empty());
 }

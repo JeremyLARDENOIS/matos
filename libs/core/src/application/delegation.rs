@@ -32,6 +32,21 @@ pub struct DelegateSubtask {
 }
 
 impl MatosUseCase {
+    #[transactional(crew_agent)]
+    pub(super) async fn direct_reports(
+        &self,
+        organization_id: matos_common::OrganizationId,
+        agent: AgentId,
+    ) -> Result<Vec<crate::domain::crew::CrewAgent>, CoreError> {
+        let mut crew_agent_repository = crew_agent_repository;
+        Ok(crew_agent_repository
+            .list(organization_id, Some(false))
+            .await?
+            .into_iter()
+            .filter(|candidate| candidate.reports_to == Some(agent) && !candidate.paused)
+            .collect())
+    }
+
     /// Creates a subtask of `parent` for one of `delegator`'s direct reports,
     /// on behalf of the person `subject` who started the delegator's run. The
     /// repositories are the only access the subtask gets, and only those of

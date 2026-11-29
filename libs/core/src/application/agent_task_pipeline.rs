@@ -11,6 +11,7 @@ use tracing::Instrument;
 use super::{
     MatosUseCase,
     agent_run::{AgentTaskSource, TaskStage},
+    delegate_tool::{DELEGATE_TOOL, delegate_spec, team_prompt},
     execute_pipeline::{CANCEL_POLL_EVERY, defang_mentions},
     execute_stream::truncate_chars,
     intervene_pipeline::{
@@ -32,6 +33,7 @@ use crate::domain::{
     conversation::{ToolRecord, turn::ToolSpec},
     crew::CrewAgent,
     event::ports::EventEmitter,
+    execution::ports::CodeHost,
     integration::intervention::{IntegratorReport, IntegratorRequest, IntegratorTools, ToolAnswer},
     mcp::{
         McpConnector,
@@ -143,17 +145,19 @@ impl MatosUseCase {
     }
 }
 
-pub struct AgentTaskPipeline<R, O, G> {
+pub struct AgentTaskPipeline<R, O, G, H> {
     usecase: MatosUseCase,
     runtime: R,
     oauth: O,
     gateway: G,
+    host: Option<H>,
     config: AgentTaskConfig,
 }
 
 struct Prepared {
     source: AgentTaskSource,
     tools: Vec<ExposedTool>,
+    reports: Vec<CrewAgent>,
     target: ModelTarget,
 }
 
@@ -207,12 +211,13 @@ struct Outcome<'a> {
     agent_slug: Option<&'a str>,
 }
 
-impl<R: TaskRuntime, O: McpOAuth, G: McpGateway> AgentTaskPipeline<R, O, G> {
+impl<R: TaskRuntime, O: McpOAuth, G: McpGateway, H: CodeHost> AgentTaskPipeline<R, O, G, H> {
     pub fn new(
         usecase: MatosUseCase,
         runtime: R,
         oauth: O,
         gateway: G,
+        host: Option<H>,
         config: AgentTaskConfig,
     ) -> Self {
         Self {
@@ -220,6 +225,7 @@ impl<R: TaskRuntime, O: McpOAuth, G: McpGateway> AgentTaskPipeline<R, O, G> {
             runtime,
             oauth,
             gateway,
+            host,
             config,
         }
     }
@@ -371,6 +377,7 @@ impl<R: TaskRuntime, O: McpOAuth, G: McpGateway> AgentTaskPipeline<R, O, G> {
         let Prepared {
             source,
             tools: exposed,
+            reports,
             target,
         } = prepared;
         step.usage.model = target.model.model.clone();
@@ -386,12 +393,13 @@ impl<R: TaskRuntime, O: McpOAuth, G: McpGateway> AgentTaskPipeline<R, O, G> {
             deadline: self.config.deadline,
             traceparent: matos_telemetry::current_traceparent(),
         };
-        let system = build_system(&source);
+        let system = build_system(&source, &reports);
         let slug = source.agent.slug.as_str().to_owned();
         let tools = McpTools {
             usecase: &self.usecase,
             oauth: &self.oauth,
             gateway: &self.gateway,
+            host: self.host.as_ref(),
             run,
             source: &source,
             exposed,
@@ -545,6 +553,13 @@ impl<R: TaskRuntime, O: McpOAuth, G: McpGateway> AgentTaskPipeline<R, O, G> {
                 })?;
             tools.extend(expose(index, slug, &listed, &mut taken));
         }
+        let reports = if source.agent.can_delegate() {
+            self.usecase
+                .direct_reports(run.organization_id, source.agent.id)
+                .await?
+        } else {
+            Vec::new()
+        };
         let target = self
             .target(run, &source)
             .await
@@ -560,6 +575,7 @@ impl<R: TaskRuntime, O: McpOAuth, G: McpGateway> AgentTaskPipeline<R, O, G> {
         Ok(Prepared {
             source,
             tools,
+            reports,
             target,
         })
     }
@@ -721,7 +737,7 @@ pub(super) fn agent_identity(agent: &CrewAgent) -> String {
     }
 }
 
-fn build_system(source: &AgentTaskSource) -> String {
+fn build_system(source: &AgentTaskSource, reports: &[CrewAgent]) -> String {
     let identity = agent_identity(&source.agent);
     let writes = if source.task.allow_writes {
         "L'écriture est autorisée pour cette exécution : tu peux utiliser les outils qui modifient des données, avec précaution."
@@ -730,9 +746,16 @@ fn build_system(source: &AgentTaskSource) -> String {
     } else {
         "L'écriture n'est pas autorisée pour cette exécution : seuls les outils de lecture fonctionnent, les autres sont refusés."
     };
+    let delegation = if source.agent.can_delegate() {
+        format!("\n\n{}", team_prompt(reports))
+    } else {
+        String::new()
+    };
     match skills_prompt(&source.skills, PROMPT_SKILLS_MAX_CHARS) {
-        Some(skills) => format!("{identity}\n\n{skills}\n\n{GUARDRAILS}\n- {writes}"),
-        None => format!("{identity}\n\n{GUARDRAILS}\n- {writes}"),
+        Some(skills) => {
+            format!("{identity}\n\n{skills}\n\n{GUARDRAILS}\n- {writes}{delegation}")
+        }
+        None => format!("{identity}\n\n{GUARDRAILS}\n- {writes}{delegation}"),
     }
 }
 
@@ -859,10 +882,11 @@ struct Progress {
     records: Vec<ToolRecord>,
 }
 
-struct McpTools<'a, O, G> {
+struct McpTools<'a, O, G, H> {
     usecase: &'a MatosUseCase,
     oauth: &'a O,
     gateway: &'a G,
+    host: Option<&'a H>,
     run: &'a Run,
     source: &'a AgentTaskSource,
     exposed: Vec<ExposedTool>,
@@ -877,7 +901,7 @@ fn failed(text: impl Into<String>, summary: impl Into<String>) -> ToolAnswer {
     }
 }
 
-impl<O: McpOAuth, G: McpGateway> McpTools<'_, O, G> {
+impl<O: McpOAuth, G: McpGateway, H: CodeHost> McpTools<'_, O, G, H> {
     fn task(&self) -> &AgentTask {
         &self.source.task
     }
@@ -892,6 +916,12 @@ impl<O: McpOAuth, G: McpGateway> McpTools<'_, O, G> {
     }
 
     async fn answer(&self, name: &str, arguments: &Value) -> ToolAnswer {
+        if name == DELEGATE_TOOL && self.source.agent.can_delegate() {
+            return self
+                .usecase
+                .delegate_from_run(self.host, self.run, self.source, arguments)
+                .await;
+        }
         let Some(tool) = self.exposed.iter().find(|tool| tool.name == name) else {
             return failed(
                 format!("Unknown tool {name}: use only the tools you were given."),
@@ -1066,16 +1096,21 @@ impl<O: McpOAuth, G: McpGateway> McpTools<'_, O, G> {
     }
 }
 
-impl<O: McpOAuth, G: McpGateway> IntegratorTools for McpTools<'_, O, G> {
+impl<O: McpOAuth, G: McpGateway, H: CodeHost> IntegratorTools for McpTools<'_, O, G, H> {
     fn specs(&self) -> Vec<ToolSpec> {
-        self.exposed
+        let mut specs: Vec<ToolSpec> = self
+            .exposed
             .iter()
             .map(|tool| ToolSpec {
                 name: tool.name.clone(),
                 description: tool.description.clone(),
                 parameters: tool.schema.clone(),
             })
-            .collect()
+            .collect();
+        if self.source.agent.can_delegate() {
+            specs.push(delegate_spec());
+        }
+        specs
     }
 
     async fn call(&self, name: &str, arguments: &Value) -> ToolAnswer {
