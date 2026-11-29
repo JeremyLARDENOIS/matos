@@ -42,19 +42,24 @@ impl TryFrom<&str> for RunEventKind {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum RunEventDraft {
+    /// `parent` is the id of the call that started the sub-agent this event
+    /// comes from; `None` for the run's own agent.
     AssistantText {
         text: String,
         truncated: bool,
+        parent: Option<String>,
     },
     ToolUse {
         id: String,
         tool: String,
         input: String,
+        parent: Option<String>,
     },
     ToolResult {
         id: String,
         succeeded: bool,
         output: String,
+        parent: Option<String>,
     },
     System {
         text: String,
@@ -73,20 +78,42 @@ impl RunEventDraft {
 
     pub fn payload(&self) -> serde_json::Value {
         match self {
-            Self::AssistantText { text, truncated } => {
-                serde_json::json!({ "text": text, "truncated": truncated })
-            }
-            Self::ToolUse { id, tool, input } => {
-                serde_json::json!({ "id": id, "tool": tool, "input": input })
-            }
+            Self::AssistantText {
+                text,
+                truncated,
+                parent,
+            } => with_parent(
+                serde_json::json!({ "text": text, "truncated": truncated }),
+                parent,
+            ),
+            Self::ToolUse {
+                id,
+                tool,
+                input,
+                parent,
+            } => with_parent(
+                serde_json::json!({ "id": id, "tool": tool, "input": input }),
+                parent,
+            ),
             Self::ToolResult {
                 id,
                 succeeded,
                 output,
-            } => serde_json::json!({ "id": id, "succeeded": succeeded, "output": output }),
+                parent,
+            } => with_parent(
+                serde_json::json!({ "id": id, "succeeded": succeeded, "output": output }),
+                parent,
+            ),
             Self::System { text } => serde_json::json!({ "text": text }),
         }
     }
+}
+
+fn with_parent(mut payload: serde_json::Value, parent: &Option<String>) -> serde_json::Value {
+    if let Some(parent) = parent {
+        payload["parent"] = serde_json::Value::String(parent.clone());
+    }
+    payload
 }
 
 #[derive(Debug, Clone, PartialEq)]

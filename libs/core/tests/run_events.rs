@@ -84,6 +84,7 @@ fn text(seq: i64, text: &str) -> SequencedRunEvent {
         draft: RunEventDraft::AssistantText {
             text: text.into(),
             truncated: false,
+            parent: None,
         },
     }
 }
@@ -97,6 +98,7 @@ fn batch() -> Vec<SequencedRunEvent> {
                 id: "t1".into(),
                 tool: "Bash".into(),
                 input: "ls".into(),
+                parent: None,
             },
         },
         SequencedRunEvent {
@@ -105,6 +107,7 @@ fn batch() -> Vec<SequencedRunEvent> {
                 id: "t1".into(),
                 succeeded: true,
                 output: "ok".into(),
+                parent: None,
             },
         },
         SequencedRunEvent {

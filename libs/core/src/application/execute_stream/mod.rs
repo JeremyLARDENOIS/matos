@@ -24,6 +24,9 @@ use crate::domain::{
 };
 
 pub(super) const REDACTED: &str = "***";
+
+/// The tool Claude Code calls to start a sub-agent.
+const SUB_AGENT_TOOL: &str = "Agent";
 const INPUT_MAX_CHARS: usize = 200;
 const OUTPUT_MAX_CHARS: usize = 300;
 const SUMMARY_MAX_CHARS: usize = 4_000;
@@ -147,6 +150,8 @@ pub(super) struct StreamReader {
     emitted: i64,
     deltas: Vec<StreamDelta>,
     held: Option<StreamDelta>,
+    /// The call that started the sub-agent whose line is being read.
+    parent: Option<String>,
     dirty: bool,
 }
 
@@ -190,6 +195,7 @@ impl StreamReader {
             emitted: 0,
             deltas: Vec::new(),
             held: None,
+            parent: None,
             dirty: false,
         }
     }
@@ -262,6 +268,16 @@ impl StreamReader {
 
     fn tool_field(&self, text: &str) -> String {
         truncate_chars(&self.redactor.apply(text), TOOL_FIELD_MAX_CHARS)
+    }
+
+    /// A sub-agent's brief and its report are the point of the call: they keep
+    /// the room of a message, where other tool fields are cut short.
+    fn field_of(&self, tool: &str, text: &str) -> String {
+        if tool == SUB_AGENT_TOOL {
+            truncate_chars(&self.redactor.apply(text), TEXT_MAX_CHARS)
+        } else {
+            self.tool_field(text)
+        }
     }
 
     pub(super) fn take_dirty(&mut self) -> bool {
@@ -501,6 +517,7 @@ impl StreamReader {
                 self.dirty = true;
             }
             TaskLine::Agent(line) => {
+                self.parent = line["parent_tool_use_id"].as_str().map(str::to_owned);
                 for event in self.parser.events(line) {
                     self.apply(event);
                 }
@@ -519,10 +536,11 @@ impl StreamReader {
                 self.emit(RunEventDraft::AssistantText {
                     text: truncate_chars(&redacted, TEXT_MAX_CHARS),
                     truncated,
+                    parent: self.parent.clone(),
                 });
             }
             AgentEvent::TextDelta { text } => {
-                if self.emitted < EVENTS_MAX_PER_RUN && !text.is_empty() {
+                if self.parent.is_none() && self.emitted < EVENTS_MAX_PER_RUN && !text.is_empty() {
                     self.deltas.push(StreamDelta {
                         after: self.emitted,
                         text,
@@ -534,7 +552,8 @@ impl StreamReader {
                 self.emit(RunEventDraft::ToolUse {
                     id: id.clone(),
                     tool: tool.clone(),
-                    input: truncate_chars(&input, TOOL_FIELD_MAX_CHARS),
+                    input: self.field_of(&tool, &input),
+                    parent: self.parent.clone(),
                 });
                 self.order.push(id.clone());
                 self.pending.insert(
@@ -551,11 +570,15 @@ impl StreamReader {
                 output,
                 succeeded,
             } => {
-                let shown = self.tool_field(&output);
+                let shown = match self.pending.get(&id) {
+                    Some(call) => self.field_of(&call.tool, &output),
+                    None => self.tool_field(&output),
+                };
                 self.emit(RunEventDraft::ToolResult {
                     id: id.clone(),
                     succeeded,
                     output: shown,
+                    parent: self.parent.clone(),
                 });
                 let Some(call) = self.pending.remove(&id) else {
                     return;
@@ -975,10 +998,10 @@ mod tests {
         );
         let events = events_of(Harness::ClaudeCode, &sample, "");
         assert!(
-            matches!(&events[0].draft, RunEventDraft::AssistantText { text, truncated: true } if text.chars().count() == TEXT_MAX_CHARS)
+            matches!(&events[0].draft, RunEventDraft::AssistantText { text, truncated: true, .. } if text.chars().count() == TEXT_MAX_CHARS)
         );
         assert!(
-            matches!(&events[1].draft, RunEventDraft::AssistantText { text, truncated: false } if text.chars().count() == TEXT_MAX_CHARS)
+            matches!(&events[1].draft, RunEventDraft::AssistantText { text, truncated: false, .. } if text.chars().count() == TEXT_MAX_CHARS)
         );
         assert!(
             matches!(&events[2].draft, RunEventDraft::ToolUse { input, .. } if input.chars().count() == TOOL_FIELD_MAX_CHARS)
@@ -1611,5 +1634,52 @@ mod tests {
     #[test]
     fn an_empty_secret_redacts_nothing() {
         assert_eq!(Redactor::new("").apply("abc"), "abc");
+    }
+
+    #[test]
+    fn a_sub_agents_events_carry_the_call_that_started_it() {
+        let mut reader = StreamReader::new(Harness::ClaudeCode, Redactor::new(""));
+        let lines = [
+            json!({"type":"assistant","message":{"content":[
+                {"type":"tool_use","id":"agent-1","name":"Agent","input":{"description":"Audit"}}]}}),
+            json!({"type":"assistant","parent_tool_use_id":"agent-1","message":{"content":[
+                {"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}),
+            json!({"type":"user","parent_tool_use_id":"agent-1","message":{"content":[
+                {"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}),
+        ];
+        for line in lines {
+            reader.accept(&TaskLine::Agent(line));
+        }
+        let events = reader.take_events();
+        let parents: Vec<Option<String>> = events
+            .iter()
+            .map(|event| event.draft.payload()["parent"].as_str().map(str::to_owned))
+            .collect();
+        assert_eq!(
+            parents,
+            vec![None, Some("agent-1".into()), Some("agent-1".into())]
+        );
+    }
+
+    #[test]
+    fn a_sub_agents_brief_and_report_keep_the_room_of_a_message() {
+        let mut reader = StreamReader::new(Harness::ClaudeCode, Redactor::new(""));
+        let long = "r".repeat(TOOL_FIELD_MAX_CHARS * 3);
+        let lines = [
+            json!({"type":"assistant","message":{"content":[
+                {"type":"tool_use","id":"a1","name":"Agent","input":{"prompt":long}}]}}),
+            json!({"type":"user","message":{"content":[
+                {"type":"tool_result","tool_use_id":"a1","content":long}]}}),
+        ];
+        for line in lines {
+            reader.accept(&TaskLine::Agent(line));
+        }
+        let events = reader.take_events();
+        assert!(
+            matches!(&events[0].draft, RunEventDraft::ToolUse { input, .. } if input.chars().count() > TOOL_FIELD_MAX_CHARS)
+        );
+        assert!(
+            matches!(&events[1].draft, RunEventDraft::ToolResult { output, .. } if output.chars().count() == TOOL_FIELD_MAX_CHARS * 3)
+        );
     }
 }
