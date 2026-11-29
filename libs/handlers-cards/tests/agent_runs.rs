@@ -921,6 +921,28 @@ async fn stop_and_send_cancels_the_active_run_and_starts_a_new_one() {
 }
 
 #[tokio::test]
+async fn sending_a_queued_reply_now_cancels_the_run_and_starts_a_new_one() {
+    let Some(fixture) = fixture().await else {
+        return;
+    };
+    let (card, old) = fixture.working_card("interrupt-now").await;
+    let comments = format!("/api/v1/cards/{}/comments", card.id);
+    let (_, queued) = fixture.post(&comments, json!({"body": "Attends"})).await;
+    assert_eq!(queued["agent_run"]["skipped"], "agent_busy");
+
+    let (status, answer) = fixture
+        .post(&format!("/api/v1/cards/{}/interrupt", card.id), json!({}))
+        .await;
+
+    assert_eq!(status, 200);
+    let new = answer["agent_run"]["run_id"].as_str().unwrap();
+    assert_ne!(new, old.to_string());
+    assert_eq!(fixture.run_status(old).await, "cancelled");
+    assert_eq!(fixture.active_runs(card.id).await, 1);
+    assert_eq!(fixture.comments(card.id).await, 2);
+}
+
+#[tokio::test]
 async fn a_reply_without_interrupt_cancels_nothing() {
     let Some(fixture) = fixture().await else {
         return;

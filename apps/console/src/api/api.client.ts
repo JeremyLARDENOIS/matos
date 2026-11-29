@@ -532,6 +532,7 @@ export namespace Schemas {
   };
   export type IntegrationActionListResponse = { items: Array<IntegrationActionResponse> };
   export type IntegrationInstanceListResponse = { items: Array<IntegrationInstanceResponse> };
+  export type InterruptCardResponse = Partial<{ agent_run: null | AgentRunOutcome }>;
   export type InterveneCardRequest = {
     confirm_production_writes?: boolean | undefined;
     expected_version: number;
@@ -1347,6 +1348,20 @@ export namespace Endpoints {
     };
     responses: {
       200: Schemas.IntegrationActionListResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
+    };
+  };
+  export type post_InterruptCard = {
+    method: "POST";
+    path: "/api/v1/cards/{card_id}/interrupt";
+    requestFormat: "json";
+    parameters: {
+      path: { card_id: string };
+    };
+    responses: {
+      200: Schemas.InterruptCardResponse;
       401: Schemas.ApiErrorResponse;
       403: Schemas.ApiErrorResponse;
       404: Schemas.ApiErrorResponse;
@@ -2896,6 +2911,7 @@ export type EndpointByMethod = {
     "/api/v1/cards/{card_id}/agent-runs": Endpoints.post_RunCardAgent;
     "/api/v1/cards/{card_id}/comments": Endpoints.post_CommentCard;
     "/api/v1/cards/{card_id}/executions": Endpoints.post_ExecuteCard;
+    "/api/v1/cards/{card_id}/interrupt": Endpoints.post_InterruptCard;
     "/api/v1/cards/{card_id}/interventions": Endpoints.post_InterveneCard;
     "/api/v1/cards/{card_id}/move": Endpoints.post_MoveCard;
     "/api/v1/clients": Endpoints.post_CreateClient;

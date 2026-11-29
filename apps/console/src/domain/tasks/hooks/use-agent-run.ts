@@ -11,6 +11,14 @@ export function useRunCardAgent() {
 	)
 }
 
+/** Arrête le run en cours et relance l'agent sur le fil, réponses en file comprises. */
+export function useInterruptCard() {
+	return useMutation(
+		tanstackApi.mutation('post', '/api/v1/cards/{card_id}/interrupt')
+			.mutationOptions,
+	)
+}
+
 export function useRunPolling(runId: string | null, poll = true) {
 	const accessToken = useAccessToken()
 	return useQuery({

@@ -41,6 +41,7 @@ import {
 	handoffNotice,
 	takeHandoff,
 } from '#/domain/tasks/handoff'
+import { useInterruptCard } from '#/domain/tasks/hooks/use-agent-run'
 import {
 	useCancelRun,
 	useIsCancelling,
@@ -176,6 +177,7 @@ export function TaskPage({ pathId }: Props) {
 	const projects = useProjects(false).data?.items ?? []
 	const me = useMe().data
 	const comment = useCommentCard()
+	const interrupt = useInterruptCard()
 	const agentOf = useAgentOf()
 	const [message, notify] = useNotice()
 	const [draft, setDraft] = useState('')
@@ -314,6 +316,14 @@ export function TaskPage({ pathId }: Props) {
 			})
 			.then((posted) => adopt(posted.agent_run))
 			.catch(() => undefined)
+		follow.scrollToBottom()
+	}
+
+	const sendNow = () => {
+		interrupt
+			.mutateAsync({ path: { card_id: task.id } })
+			.then((answer) => adopt(answer.agent_run))
+			.catch(() => notify("L'envoi immédiat a échoué"))
 		follow.scrollToBottom()
 	}
 
@@ -528,6 +538,7 @@ export function TaskPage({ pathId }: Props) {
 												!isAgentComment(item.comment) &&
 												Date.parse(item.comment.created_at) > activeStart
 											}
+											onSendNow={sendNow}
 											onRetry={() =>
 												retry.mutate({
 													cardId: task.id,

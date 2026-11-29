@@ -139,6 +139,8 @@ interface MessageProps {
 	plain?: boolean
 	delivery?: 'pending' | 'failed'
 	queued?: boolean
+	/** Arrête le run en cours pour que l'agent lise tout de suite ce message en file. */
+	onSendNow?: () => void
 	onRetry?: () => void
 	onDiscard?: () => void
 }
@@ -148,9 +150,13 @@ export const QUEUED_LABEL = "En file : l'agent le lira à la fin de son tour"
 function DeliveryState({
 	delivery,
 	queued,
+	onSendNow,
 	onRetry,
 	onDiscard,
-}: Pick<MessageProps, 'delivery' | 'queued' | 'onRetry' | 'onDiscard'>) {
+}: Pick<
+	MessageProps,
+	'delivery' | 'queued' | 'onSendNow' | 'onRetry' | 'onDiscard'
+>) {
 	if (!delivery && !queued) return null
 	return (
 		<p className="m-0 mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-muted-foreground">
@@ -175,6 +181,15 @@ function DeliveryState({
 				</>
 			) : null}
 			{queued && delivery !== 'failed' ? <span>{QUEUED_LABEL}</span> : null}
+			{queued && delivery !== 'failed' && onSendNow ? (
+				<button
+					type="button"
+					onClick={onSendNow}
+					className="rounded-md px-1.5 py-0.5 font-medium text-foreground hover:bg-secondary"
+				>
+					Envoyer maintenant
+				</button>
+			) : null}
 		</p>
 	)
 }
@@ -191,6 +206,7 @@ export function ThreadMessage({
 	plain = false,
 	delivery,
 	queued = false,
+	onSendNow,
 	onRetry,
 	onDiscard,
 }: MessageProps) {
@@ -238,6 +254,7 @@ export function ThreadMessage({
 				<DeliveryState
 					delivery={delivery}
 					queued={queued}
+					onSendNow={onSendNow}
 					onRetry={onRetry}
 					onDiscard={onDiscard}
 				/>

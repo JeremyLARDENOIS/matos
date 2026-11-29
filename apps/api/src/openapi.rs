@@ -19,6 +19,7 @@ use matos_handlers_cards::{
     comment_card::CommentCardRequest,
     create_card::CreateCardRequest,
     execute_card::{ExecuteCardRequest, ExecuteCardResponse},
+    interrupt_card::InterruptCardResponse,
     intervene_card::{
         GrantAccessDto, InstanceGrantRequest, InterveneCardRequest, InterveneCardResponse,
     },
@@ -181,6 +182,7 @@ use utoipa::{
         cards::move_card::handler,
         cards::patch_card::handler,
         cards::comment_card::handler,
+        cards::interrupt_card::handler,
         cards::execute_card::handler,
         cards::intervene_card::handler,
         cards::run_agent::handler,
@@ -349,6 +351,7 @@ use utoipa::{
         CardDetailResponse,
         CommentResponse,
         CommentCardRequest,
+        InterruptCardResponse,
         ExecuteCardRequest,
         ExecuteCardResponse,
         LaunchWorksitesRequest,

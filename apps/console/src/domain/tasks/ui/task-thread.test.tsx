@@ -33,6 +33,18 @@ describe('ThreadMessage delivery', () => {
 		expect(onDiscard).toHaveBeenCalledOnce()
 	})
 
+	it('lets a queued message be sent now, and offers it only when queued', () => {
+		const onSendNow = vi.fn()
+		message({ queued: true, onSendNow })
+		fireEvent.click(screen.getByRole('button', { name: 'Envoyer maintenant' }))
+		expect(onSendNow).toHaveBeenCalledOnce()
+		cleanup()
+		message({ queued: false, onSendNow })
+		expect(
+			screen.queryByRole('button', { name: 'Envoyer maintenant' }),
+		).toBeNull()
+	})
+
 	it('marks a queued message', () => {
 		message({ queued: true })
 		expect(

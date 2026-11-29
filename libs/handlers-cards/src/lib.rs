@@ -3,6 +3,7 @@ pub mod comment_card;
 pub mod create_card;
 pub mod execute_card;
 pub mod get_card;
+pub mod interrupt_card;
 pub mod intervene_card;
 pub mod list_cards;
 pub mod move_card;
@@ -30,6 +31,7 @@ pub fn router(github: Arc<GithubApps>) -> Router<AppState> {
         .typed_patch(patch_card::handler)
         .typed_post(move_card::handler)
         .typed_post(comment_card::handler)
+        .typed_post(interrupt_card::handler)
         .typed_post(execute_card::handler)
         .typed_post(intervene_card::handler)
         .typed_post(run_agent::handler)
