@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE cards\n            SET title = $3, description = $4, \"column\" = $5, version = $6, updated_at = $7,\n                client_id = $8, project_id = $9,\n                acceptance_criteria = $10, priority = $11, due_date = $12, assignee_subject = $13,\n                labels = $14, estimate = $15, assignee_agent_id = $16, parent_id = $17,\n                repositories = $18\n            WHERE organization_id = $1 AND id = $2 AND version = $6 - 1\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Int4",
+        "Timestamptz",
+        "Uuid",
+        "Uuid",
+        "Jsonb",
+        "Text",
+        "Date",
+        "Text",
+        "TextArray",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b26a6ca42bc835afc0c8dd8ee1d52e5faf87e8d286afddf764228bf97e351719"
+}

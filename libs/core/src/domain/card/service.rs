@@ -37,6 +37,7 @@ pub struct CreateTask {
     pub project: Option<ProjectId>,
     pub assignee_agent: Option<AgentId>,
     pub parent: Option<CardId>,
+    pub repositories: Vec<String>,
 }
 
 #[derive(Debug, Clone)]

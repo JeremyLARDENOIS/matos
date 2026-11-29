@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use chrono::{Months, NaiveDate, Utc};
 use matos_common::{AgentId, CardId, ClientId, CoreError, ProjectId};
 
-use crate::domain::label::clean_label;
+use crate::domain::{execution::RepositoryRef, label::clean_label};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Criterion {
@@ -180,6 +180,42 @@ impl TryFrom<Vec<String>> for Labels {
     }
 }
 
+/// The repositories a task gives its agent access to, each `owner/name`, in
+/// the order they were picked: distinct, at most `MAX_COUNT`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Repositories(Vec<String>);
+
+impl Repositories {
+    pub const MAX_COUNT: usize = 5;
+
+    pub fn as_slice(&self) -> &[String] {
+        &self.0
+    }
+}
+
+impl TryFrom<Vec<String>> for Repositories {
+    type Error = CoreError;
+
+    fn try_from(values: Vec<String>) -> Result<Self, Self::Error> {
+        let mut seen = HashSet::new();
+        let mut repositories = Vec::with_capacity(values.len());
+        for value in values {
+            let repository = RepositoryRef::try_from(value.trim().to_owned())?;
+            let name = String::from(repository);
+            if seen.insert(name.to_lowercase()) {
+                repositories.push(name);
+            }
+        }
+        if repositories.len() > Self::MAX_COUNT {
+            return Err(CoreError::Invalid(format!(
+                "there are more than {} repositories",
+                Self::MAX_COUNT
+            )));
+        }
+        Ok(Self(repositories))
+    }
+}
+
 /// A calendar date as `YYYY-MM-DD`.
 pub fn parse_due_date(value: &str) -> Result<NaiveDate, CoreError> {
     NaiveDate::parse_from_str(value.trim(), "%Y-%m-%d")
@@ -220,6 +256,7 @@ pub struct Attributes {
     pub due_date: Option<NaiveDate>,
     pub assignee_subject: Option<String>,
     pub labels: Labels,
+    pub repositories: Repositories,
     pub estimate: Option<Estimate>,
     pub assignee_agent_id: Option<AgentId>,
     pub parent_id: Option<CardId>,

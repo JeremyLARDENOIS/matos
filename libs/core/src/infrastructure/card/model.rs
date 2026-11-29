@@ -9,7 +9,9 @@ use matos_common::{AgentId, ClientId, ProjectId};
 use crate::domain::{
     card::{
         Author, Card, CardComment, CardTitle, Column, Provenance,
-        attributes::{AcceptanceCriteria, Attributes, Criterion, Estimate, Labels, Priority},
+        attributes::{
+            AcceptanceCriteria, Attributes, Criterion, Estimate, Labels, Priority, Repositories,
+        },
     },
     client::{ClientRef, links::Links},
     project::ProjectRef,
@@ -41,6 +43,7 @@ pub(super) struct CardRow {
     pub due_date: Option<NaiveDate>,
     pub assignee_subject: Option<String>,
     pub labels: Vec<String>,
+    pub repositories: Vec<String>,
     pub estimate: Option<String>,
     pub assignee_agent_id: Option<Uuid>,
     pub parent_id: Option<Uuid>,
@@ -83,6 +86,8 @@ fn stored_attributes(row: &CardRow) -> Result<Attributes, CoreError> {
         due_date: row.due_date,
         assignee_subject: row.assignee_subject.clone(),
         labels: Labels::try_from(row.labels.clone()).map_err(|error| stored("labels", error))?,
+        repositories: Repositories::try_from(row.repositories.clone())
+            .map_err(|error| stored("repositories", error))?,
         estimate: row
             .estimate
             .as_deref()

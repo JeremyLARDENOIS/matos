@@ -7,7 +7,7 @@ use crate::{
         authorization::Subject,
         card::{
             Card, CardComment, Column,
-            attributes::{Attributes, CardFilter},
+            attributes::{Attributes, CardFilter, Repositories},
             detail::{CardDetail, CardDetailService},
             edit::{CardEditService, EditCard},
             link::{CardLinkService, LinkCard},
@@ -195,6 +195,7 @@ impl MatosUseCase {
                     priority: command.priority,
                     assignee_agent_id: command.assignee_agent,
                     parent_id: command.parent,
+                    repositories: Repositories::try_from(command.repositories)?,
                     ..Attributes::default()
                 },
                 ..CreateCard::default()

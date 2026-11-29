@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT c.id, c.organization_id, c.title, c.description, c.\"column\",\n                   c.provenance_transcript_id, c.provenance_start, c.provenance_end, c.provenance_quote,\n                   c.created_by_run, c.created_by_subject, c.created_by_actor, c.version, c.created_at, c.updated_at,\n                   COALESCE(t.repository, p.repository) AS \"repository_hint?\",\n                   c.client_id, cl.name AS \"client_name?\", c.project_id, p.name AS \"project_name?\",\n                   c.acceptance_criteria, c.priority, c.due_date, c.assignee_subject, c.labels, c.estimate,\n                   c.assignee_agent_id, c.parent_id\n            FROM cards c\n            LEFT JOIN transcripts t ON t.id = c.provenance_transcript_id\n            LEFT JOIN clients cl ON cl.id = c.client_id\n            LEFT JOIN projects p ON p.id = c.project_id\n            WHERE c.organization_id = $1 AND c.id = $2\n            ",
+  "query": "\n            SELECT c.id, c.organization_id, c.title, c.description, c.\"column\",\n                   c.provenance_transcript_id, c.provenance_start, c.provenance_end, c.provenance_quote,\n                   c.created_by_run, c.created_by_subject, c.created_by_actor, c.version, c.created_at, c.updated_at,\n                   COALESCE(t.repository, p.repository) AS \"repository_hint?\",\n                   c.client_id, cl.name AS \"client_name?\", c.project_id, p.name AS \"project_name?\",\n                   c.acceptance_criteria, c.priority, c.due_date, c.assignee_subject, c.labels, c.repositories, c.estimate,\n                   c.assignee_agent_id, c.parent_id\n            FROM cards c\n            LEFT JOIN transcripts t ON t.id = c.provenance_transcript_id\n            LEFT JOIN clients cl ON cl.id = c.client_id\n            LEFT JOIN projects p ON p.id = c.project_id\n            WHERE c.organization_id = $1 AND c.id = $2\n            FOR UPDATE OF c\n            ",
   "describe": {
     "columns": [
       {
@@ -130,16 +130,21 @@
       },
       {
         "ordinal": 25,
+        "name": "repositories",
+        "type_info": "TextArray"
+      },
+      {
+        "ordinal": 26,
         "name": "estimate",
         "type_info": "Text"
       },
       {
-        "ordinal": 26,
+        "ordinal": 27,
         "name": "assignee_agent_id",
         "type_info": "Uuid"
       },
       {
-        "ordinal": 27,
+        "ordinal": 28,
         "name": "parent_id",
         "type_info": "Uuid"
       }
@@ -176,10 +181,11 @@
       true,
       true,
       false,
+      false,
       true,
       true,
       true
     ]
   },
-  "hash": "fc5783416abdd5b1280459c3d9ecc963a6f41d8871eb1f7796013e53824c4ed0"
+  "hash": "ff2a3ac500f7113f91c57eb70c5ea859e43e1b0a63364b7502c294447de8502b"
 }

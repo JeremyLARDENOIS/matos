@@ -44,6 +44,9 @@ pub struct PatchCardRequest {
     #[schema(value_type = Option<Vec<String>>)]
     pub labels: Patch<Vec<String>>,
     #[serde(default)]
+    #[schema(value_type = Option<Vec<String>>)]
+    pub repositories: Patch<Vec<String>>,
+    #[serde(default)]
     #[schema(value_type = Option<EstimateDto>)]
     pub estimate: Patch<EstimateDto>,
     #[serde(default)]
@@ -113,6 +116,7 @@ pub async fn handler(
                 due_date: request.due_date.change(),
                 assignee_subject: request.assignee_subject.change(),
                 labels: request.labels.change(),
+                repositories: request.repositories.change(),
                 estimate: map_change(request.estimate.change()),
                 client: request.client_id.change(),
                 project: request.project_id.change(),

@@ -205,6 +205,7 @@ impl MatosUseCase {
                     project: source.project_id,
                     assignee_agent: source.default_agent_id,
                     parent: None,
+                    repositories: Vec::new(),
                 },
             )
             .await;

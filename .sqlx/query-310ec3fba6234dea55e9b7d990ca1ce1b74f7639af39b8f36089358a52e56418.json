@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT c.id, c.organization_id, c.title, c.description, c.\"column\",\n                   c.provenance_transcript_id, c.provenance_start, c.provenance_end, c.provenance_quote,\n                   c.created_by_run, c.created_by_subject, c.created_by_actor, c.version, c.created_at, c.updated_at,\n                   COALESCE(t.repository, p.repository) AS \"repository_hint?\",\n                   c.client_id, cl.name AS \"client_name?\", c.project_id, p.name AS \"project_name?\",\n                   c.acceptance_criteria, c.priority, c.due_date, c.assignee_subject, c.labels, c.estimate,\n                   c.assignee_agent_id, c.parent_id\n            FROM cards c\n            LEFT JOIN transcripts t ON t.id = c.provenance_transcript_id\n            LEFT JOIN clients cl ON cl.id = c.client_id\n            LEFT JOIN projects p ON p.id = c.project_id\n            WHERE c.organization_id = $1\n              AND ($2::uuid IS NULL OR c.client_id = $2)\n              AND ($3::uuid IS NULL OR c.project_id = $3)\n              AND ($4::text IS NULL OR c.priority = $4)\n              AND ($5::text IS NULL OR c.assignee_subject = $5)\n              AND ($6::text IS NULL\n                   OR EXISTS (SELECT 1 FROM unnest(c.labels) AS label WHERE lower(label) = lower($6)))\n              AND ($7::text IS NULL OR c.\"column\" = $7)\n              AND ($8::uuid IS NULL OR c.assignee_agent_id = $8)\n            ORDER BY c.updated_at DESC, c.id DESC\n            LIMIT 500\n            ",
+  "query": "\n            SELECT c.id, c.organization_id, c.title, c.description, c.\"column\",\n                   c.provenance_transcript_id, c.provenance_start, c.provenance_end, c.provenance_quote,\n                   c.created_by_run, c.created_by_subject, c.created_by_actor, c.version, c.created_at, c.updated_at,\n                   COALESCE(t.repository, p.repository) AS \"repository_hint?\",\n                   c.client_id, cl.name AS \"client_name?\", c.project_id, p.name AS \"project_name?\",\n                   c.acceptance_criteria, c.priority, c.due_date, c.assignee_subject, c.labels, c.repositories, c.estimate,\n                   c.assignee_agent_id, c.parent_id\n            FROM cards c\n            LEFT JOIN transcripts t ON t.id = c.provenance_transcript_id\n            LEFT JOIN clients cl ON cl.id = c.client_id\n            LEFT JOIN projects p ON p.id = c.project_id\n            WHERE c.organization_id = $1\n              AND ($2::uuid IS NULL OR c.client_id = $2)\n              AND ($3::uuid IS NULL OR c.project_id = $3)\n              AND ($4::text IS NULL OR c.priority = $4)\n              AND ($5::text IS NULL OR c.assignee_subject = $5)\n              AND ($6::text IS NULL\n                   OR EXISTS (SELECT 1 FROM unnest(c.labels) AS label WHERE lower(label) = lower($6)))\n              AND ($7::text IS NULL OR c.\"column\" = $7)\n              AND ($8::uuid IS NULL OR c.assignee_agent_id = $8)\n            ORDER BY c.updated_at DESC, c.id DESC\n            LIMIT 500\n            ",
   "describe": {
     "columns": [
       {
@@ -130,16 +130,21 @@
       },
       {
         "ordinal": 25,
+        "name": "repositories",
+        "type_info": "TextArray"
+      },
+      {
+        "ordinal": 26,
         "name": "estimate",
         "type_info": "Text"
       },
       {
-        "ordinal": 26,
+        "ordinal": 27,
         "name": "assignee_agent_id",
         "type_info": "Uuid"
       },
       {
-        "ordinal": 27,
+        "ordinal": 28,
         "name": "parent_id",
         "type_info": "Uuid"
       }
@@ -182,10 +187,11 @@
       true,
       true,
       false,
+      false,
       true,
       true,
       true
     ]
   },
-  "hash": "88a7572527da1da590ee2668124df36363c69a2bfc4897ddd22a4740f5076a3c"
+  "hash": "310ec3fba6234dea55e9b7d990ca1ce1b74f7639af39b8f36089358a52e56418"
 }

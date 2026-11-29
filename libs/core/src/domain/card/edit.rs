@@ -4,7 +4,7 @@ use matos_events::card::{CardAuthor, CardUpdated};
 
 use super::{
     Author, Card, CardTitle, DESCRIPTION_MAX_CHARS,
-    attributes::{AcceptanceCriteria, Criterion, Estimate, Labels, Priority},
+    attributes::{AcceptanceCriteria, Criterion, Estimate, Labels, Priority, Repositories},
     bounded_text,
     link::resolve_links,
     ports::CardRepository,
@@ -31,6 +31,7 @@ pub struct EditCard {
     pub due_date: Change<NaiveDate>,
     pub assignee_subject: Change<String>,
     pub labels: Change<Vec<String>>,
+    pub repositories: Change<Vec<String>>,
     pub estimate: Change<Estimate>,
     pub client: Change<ClientId>,
     pub project: Change<ProjectId>,
@@ -49,6 +50,7 @@ impl EditCard {
             due_date: Change::Keep,
             assignee_subject: Change::Keep,
             labels: Change::Keep,
+            repositories: Change::Keep,
             estimate: Change::Keep,
             client: Change::Keep,
             project: Change::Keep,
@@ -65,6 +67,7 @@ impl EditCard {
             && self.due_date == Change::Keep
             && self.assignee_subject == Change::Keep
             && self.labels == Change::Keep
+            && self.repositories == Change::Keep
             && self.estimate == Change::Keep
             && self.client == Change::Keep
             && self.project == Change::Keep
@@ -208,6 +211,13 @@ where
             Change::Keep => {}
             Change::Clear => attributes.labels = Labels::default(),
             Change::Set(labels) => attributes.labels = Labels::try_from(labels)?,
+        }
+        match command.repositories {
+            Change::Keep => {}
+            Change::Clear => attributes.repositories = Repositories::default(),
+            Change::Set(repositories) => {
+                attributes.repositories = Repositories::try_from(repositories)?;
+            }
         }
         match command.estimate {
             Change::Keep => {}

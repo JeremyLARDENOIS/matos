@@ -187,6 +187,12 @@ async fn try_hand_off(
         } => (repository, extra_repositories),
         _ => (None, Vec::new()),
     };
+    let chosen = card_repositories(card.attributes.repositories.as_slice());
+    let (requested, extras, previous) = match chosen {
+        Ok(Some((first, rest))) => (Some(first), rest, None),
+        Ok(None) => (requested, extras, previous),
+        Err(outcome) => return Ok(Some(outcome)),
+    };
     let plan = match previous {
         Some(Ok(plan)) => plan,
         Some(Err(outcome)) => return Ok(Some(outcome)),
@@ -221,6 +227,21 @@ async fn try_hand_off(
             AgentRunOutcome::skipped("failed", "L'agent n'a pas pu être lancé.")
         }
     }))
+}
+
+/// The repositories picked on the task: the first is where the agent works,
+/// the others it modifies as well. `None` when the task names none.
+#[allow(clippy::type_complexity)]
+fn card_repositories(
+    repositories: &[String],
+) -> Result<Option<(RepositoryRef, Vec<RepositoryRef>)>, AgentRunOutcome> {
+    let mut parsed = repositories
+        .iter()
+        .map(|name| name.parse::<RepositoryRef>())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| AgentRunOutcome::skipped("failed", "Un dépôt de la tâche est invalide."))?
+        .into_iter();
+    Ok(parsed.next().map(|first| (first, parsed.collect())))
 }
 
 /// Where the agent works when nothing says otherwise: its connectors, or its

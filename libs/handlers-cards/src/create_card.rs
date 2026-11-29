@@ -89,6 +89,12 @@ pub async fn handler(
                 project: request.project_id,
                 assignee_agent: request.assignee_agent_id,
                 parent: request.parent_id,
+                repositories: repository
+                    .iter()
+                    .chain(&extra_repositories)
+                    .cloned()
+                    .map(String::from)
+                    .collect(),
             },
         )
         .await?;

@@ -138,6 +138,9 @@ pub struct CardResponse {
     /// FerrisKey subject of the member the card is assigned to.
     pub assignee_subject: Option<String>,
     pub labels: Vec<String>,
+    /// `owner/name` of the repositories the task gives its agent access to,
+    /// in the order they were picked; the first one is where it works first.
+    pub repositories: Vec<String>,
     pub estimate: Option<EstimateDto>,
     /// The agent of the team registry the card is assigned to.
     pub assignee_agent_id: Option<AgentId>,
@@ -203,6 +206,7 @@ impl From<Card> for CardResponse {
             due_date: card.attributes.due_date,
             assignee_subject: card.attributes.assignee_subject,
             labels: card.attributes.labels.as_slice().to_vec(),
+            repositories: card.attributes.repositories.as_slice().to_vec(),
             estimate: card.attributes.estimate.map(Into::into),
             assignee_agent_id: card.attributes.assignee_agent_id,
             parent_id: card.attributes.parent_id,
