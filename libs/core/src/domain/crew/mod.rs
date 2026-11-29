@@ -35,6 +35,16 @@ pub struct CrewAgent {
     pub updated_at: DateTime<Utc>,
 }
 
+impl CrewAgent {
+    pub fn can_delegate(&self) -> bool {
+        self.config
+            .as_map()
+            .get("canDeleg")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentStatus {
     Idle,

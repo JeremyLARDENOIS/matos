@@ -1,3 +1,4 @@
+pub mod delegated_access;
 pub mod ports;
 pub mod tools;
 

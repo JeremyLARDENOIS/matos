@@ -16,7 +16,10 @@ use matos_core::{
         authorization::Subject,
         card::{Card, edit::EditCard, service::CreateCard},
         client::links::Change,
-        crew::{CrewAgent, service::CreateAgent},
+        crew::{
+            CrewAgent,
+            service::{CreateAgent, UpdateAgent},
+        },
         execution::{ExecutorStatus, GithubAppCredentials},
         provider::ProviderKind,
         user_provider::service::PutUserProvider,
@@ -655,4 +658,155 @@ async fn activate_identity(pool: &PgPool, secrets: &SecretCipher, agent: &CrewAg
     })
     .await
     .unwrap();
+}
+
+impl Fixture {
+    async fn delegating_agent(&self, slug: &str, repositories: &[&str], may: bool) -> CrewAgent {
+        let agent = self.agent(slug, repositories).await;
+        self.usecase
+            .update_crew_agent(
+                self.subject(false),
+                agent.id,
+                UpdateAgent {
+                    config: Some(json!({ "canDeleg": may })),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap()
+    }
+
+    async fn task(&self, agent: &CrewAgent, repositories: &[&str], parent: Option<&Card>) -> Card {
+        let card = self.card(agent).await;
+        let mut edit = EditCard::new(card.version);
+        edit.repositories = Change::Set(repositories.iter().map(|r| (*r).to_owned()).collect());
+        if let Some(parent) = parent {
+            edit.parent = Change::Set(parent.id);
+        }
+        self.usecase
+            .edit_card(self.subject(false), card.id, edit)
+            .await
+            .unwrap()
+    }
+
+    async fn finish(&self, card: &Card) {
+        sqlx::query(r#"UPDATE cards SET "column" = 'done' WHERE id = $1"#)
+            .bind(card.id.0)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_subtask_works_on_the_repository_its_delegating_parent_holds_and_lists() {
+    let Some(fixture) = fixture().await else {
+        return;
+    };
+    fixture.connect_github().await;
+    fixture.executor(true).await;
+    let lead = fixture.delegating_agent("lead", &["acme/web"], true).await;
+    let worker = fixture.agent("worker", &[]).await;
+    let parent = fixture.task(&lead, &["acme/web"], None).await;
+    let subtask = fixture.task(&worker, &["acme/web"], Some(&parent)).await;
+
+    let response = fixture
+        .run(&subtask, json!({"repository": "acme/web"}))
+        .await;
+
+    assert_eq!(response.status(), 202);
+}
+
+#[tokio::test]
+async fn a_subtask_gets_nothing_the_parent_task_does_not_list_or_the_parent_does_not_hold() {
+    let Some(fixture) = fixture().await else {
+        return;
+    };
+    fixture.connect_github().await;
+    fixture.executor(true).await;
+    let lead = fixture.delegating_agent("lead", &["acme/web"], true).await;
+    let worker = fixture.agent("worker", &[]).await;
+    let parent = fixture.task(&lead, &["acme/web"], None).await;
+    let subtask = fixture.task(&worker, &["acme/web"], Some(&parent)).await;
+
+    for repository in ["acme/api", "acme/other"] {
+        let (status, code, _) = failure(
+            fixture
+                .run(&subtask, json!({"repository": repository}))
+                .await,
+        )
+        .await;
+        assert_eq!((status, code.as_str()), (422, "repository_not_granted"));
+    }
+    assert_eq!(fixture.runs(subtask.id).await, 0);
+}
+
+#[tokio::test]
+async fn a_parent_that_may_not_delegate_hands_nothing_to_its_subtask() {
+    let Some(fixture) = fixture().await else {
+        return;
+    };
+    fixture.connect_github().await;
+    fixture.executor(true).await;
+    let lead = fixture.delegating_agent("lead", &["acme/web"], false).await;
+    let worker = fixture.agent("worker", &[]).await;
+    let parent = fixture.task(&lead, &["acme/web"], None).await;
+    let subtask = fixture.task(&worker, &["acme/web"], Some(&parent)).await;
+
+    let (status, code, _) = failure(
+        fixture
+            .run(&subtask, json!({"repository": "acme/web"}))
+            .await,
+    )
+    .await;
+
+    assert_eq!((status, code.as_str()), (422, "repository_not_granted"));
+}
+
+#[tokio::test]
+async fn the_access_ends_when_the_parent_task_does() {
+    let Some(fixture) = fixture().await else {
+        return;
+    };
+    fixture.connect_github().await;
+    fixture.executor(true).await;
+    let lead = fixture.delegating_agent("lead", &["acme/web"], true).await;
+    let worker = fixture.agent("worker", &[]).await;
+    let parent = fixture.task(&lead, &["acme/web"], None).await;
+    let subtask = fixture.task(&worker, &["acme/web"], Some(&parent)).await;
+    fixture.finish(&parent).await;
+
+    let (status, code, _) = failure(
+        fixture
+            .run(&subtask, json!({"repository": "acme/web"}))
+            .await,
+    )
+    .await;
+
+    assert_eq!((status, code.as_str()), (422, "repository_not_granted"));
+}
+
+#[tokio::test]
+async fn a_subtask_only_gets_the_repositories_its_delegating_agent_chose_for_it() {
+    let Some(fixture) = fixture().await else {
+        return;
+    };
+    fixture.connect_github().await;
+    fixture.executor(true).await;
+    let lead = fixture
+        .delegating_agent("lead", &["acme/web", "acme/api"], true)
+        .await;
+    let worker = fixture.agent("worker", &[]).await;
+    let parent = fixture.task(&lead, &["acme/web", "acme/api"], None).await;
+    let subtask = fixture.task(&worker, &["acme/web"], Some(&parent)).await;
+
+    let (status, code, _) = failure(
+        fixture
+            .run(&subtask, json!({"repository": "acme/api"}))
+            .await,
+    )
+    .await;
+
+    assert_eq!((status, code.as_str()), (422, "repository_not_granted"));
+    assert_eq!(fixture.runs(subtask.id).await, 0);
 }

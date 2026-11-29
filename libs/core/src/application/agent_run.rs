@@ -11,7 +11,9 @@ use crate::{
         agent_identity::{AgentClientId, IdentityStatus, ports::AgentIdentityRepository},
         agent_task::{
             AgentRunError, AgentRunRefusal, AgentTask, ExtraRepositories, RepositoryTarget,
-            StartAgentRun, actor_of, ports::AgentTaskRepository,
+            StartAgentRun, actor_of,
+            delegated_access::{Delegator, delegated},
+            ports::AgentTaskRepository,
         },
         approval::{
             Approval, ApprovalStatus, ApprovedCall, PlannedChange, SYSTEM_ACTOR, ToolGrant,
@@ -112,6 +114,29 @@ pub struct RunDelegation<'a, X> {
 pub(super) const UNNAMED_MEMBER: &str = "un membre";
 
 type Stored<T> = Result<Result<T, AgentRunRefusal>, CoreError>;
+
+async fn delegating_parents(
+    tx: &SharedTx<'_>,
+    organization_id: OrganizationId,
+    card: &Card,
+) -> Result<Vec<(Card, CrewAgent)>, CoreError> {
+    let mut cards = PgCardRepository::new(tx);
+    let mut crew = PgCrewRepository::new(tx);
+    let mut parents = Vec::new();
+    for id in cards.ancestors(organization_id, card.id).await? {
+        let Some(parent) = cards.find(organization_id, id).await? else {
+            break;
+        };
+        let Some(agent_id) = parent.attributes.assignee_agent_id else {
+            break;
+        };
+        let Some(agent) = crew.find(organization_id, agent_id).await? else {
+            break;
+        };
+        parents.push((parent, agent));
+    }
+    Ok(parents)
+}
 
 impl MatosUseCase {
     pub async fn start_agent_run(
@@ -515,10 +540,22 @@ impl MatosUseCase {
         if agent.paused {
             return Ok(Err(AgentRunRefusal::AgentPaused));
         }
+        let mut parents: Option<Vec<(Card, CrewAgent)>> = None;
         for repository in
             std::iter::once(&target.repository).chain(target.extra_repositories.as_slice())
         {
-            if !agent.repository_grants.allows(repository) {
+            if agent.repository_grants.allows(repository) {
+                continue;
+            }
+            if parents.is_none() {
+                parents = Some(delegating_parents(tx, organization_id, &card).await?);
+            }
+            let chain: Vec<Delegator<'_>> = parents
+                .iter()
+                .flatten()
+                .map(|(card, agent)| Delegator { card, agent })
+                .collect();
+            if !delegated(repository, &card, &chain) {
                 return Ok(Err(AgentRunRefusal::RepositoryNotGranted(
                     repository.to_string(),
                 )));
