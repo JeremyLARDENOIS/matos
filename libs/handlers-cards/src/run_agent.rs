@@ -13,6 +13,8 @@ use matos_core::{
             AgentRunError, AgentRunRefusal, ExtraRepositories, RepositoryTarget, StartAgentRun,
         },
         authorization::Subject,
+        card::edit::EditCard,
+        client::links::Change,
         execution::{RepositoryRef, ports::CodeHost},
     },
 };
@@ -151,12 +153,26 @@ pub async fn handler(
     Extension(CodeHostHandle(github)): Extension<CodeHostHandle>,
     Json(request): Json<RunAgentRequest>,
 ) -> Result<(StatusCode, Json<RunAgentResponse>), RunAgentError> {
-    let command = StartAgentRun {
+    let mut command = StartAgentRun {
         expected_version: request.expected_version,
         allow_writes: request.allow_writes,
     };
     let started = match request.repository {
         None => start_with_connectors(&state, &caller, card_id, command).await?,
+        Some(repository) if delegates(&state, &caller, card_id).await? => {
+            let mut repositories = vec![repository.parse::<RepositoryRef>()?.to_string()];
+            for extra in &request.extra_repositories {
+                repositories.push(extra.parse::<RepositoryRef>()?.to_string());
+            }
+            let mut edit = EditCard::new(command.expected_version);
+            edit.repositories = Change::Set(repositories);
+            command.expected_version = state
+                .usecase
+                .edit_card(caller.subject(), card_id, edit)
+                .await?
+                .version;
+            start_with_connectors(&state, &caller, card_id, command).await?
+        }
         Some(repository) => {
             let target = with_extra_repositories(
                 RepositoryTarget::new(repository.parse()?, request.base_branch)?,
@@ -171,6 +187,29 @@ pub async fn handler(
             run_id: started.run_id,
         }),
     ))
+}
+
+/// A delegating agent runs in the agent loop, the only place it can call
+/// `delegate_task`: the executor holds no token. The repositories it was given
+/// become those of the task, which its subtasks draw from.
+async fn delegates(
+    state: &AppState,
+    caller: &Caller,
+    card_id: CardId,
+) -> Result<bool, RunAgentError> {
+    let card = state
+        .usecase
+        .card_detail(caller.subject(), card_id)
+        .await?
+        .card;
+    let Some(agent_id) = card.attributes.assignee_agent_id else {
+        return Ok(false);
+    };
+    Ok(state
+        .usecase
+        .get_crew_agent(caller.subject(), agent_id)
+        .await?
+        .can_delegate())
 }
 
 /// Starts the agent with its connectors. When the API exchanges tokens, the

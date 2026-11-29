@@ -155,7 +155,7 @@ function AppLayout() {
 				<div
 					className={cn(
 						'flex',
-						fixedHeight ? 'h-dvh overflow-hidden' : 'min-h-dvh',
+						fixedHeight ? 'relative h-dvh overflow-hidden' : 'min-h-dvh',
 					)}
 				>
 					<AppRail

@@ -12,7 +12,7 @@ use super::{
     },
 };
 use crate::{
-    anthropic::{Api, http_failure},
+    anthropic::{Api, http_failure, log_refusal},
     usage::truncate_chars,
 };
 
@@ -204,6 +204,13 @@ impl Provider for AnthropicStream {
         let status = response.status();
         if !status.is_success() {
             let text = read_capped_text(&mut response, MAX_ERROR_BODY_BYTES).await;
+            log_refusal(
+                response.headers(),
+                status.as_u16(),
+                &self.model,
+                self.api.key().expose(),
+                &text,
+            );
             return Err(http_failure(status.as_u16(), &text));
         }
         let mut decoder = SseDecoder::default();

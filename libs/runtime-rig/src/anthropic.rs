@@ -84,6 +84,10 @@ impl Api {
         }
     }
 
+    pub(crate) fn key(&self) -> &SecretToken {
+        &self.key
+    }
+
     pub(crate) fn messages_request(&self) -> reqwest::RequestBuilder {
         let request = self.http.post(format!("{}/v1/messages", self.base_url));
         authenticate(request, self.key.expose()).header("anthropic-version", VERSION)
@@ -122,12 +126,20 @@ impl Api {
                 CoreError::Internal(format!("the language model call failed: {error}"))
             })?;
         let status = response.status();
+        let headers = response.headers().clone();
         let body = response.text().await.map_err(|error| {
             CoreError::Internal(format!(
                 "the language model response is unreadable: {error}"
             ))
         })?;
         if !status.is_success() {
+            log_refusal(
+                &headers,
+                status.as_u16(),
+                request.model,
+                self.key.expose(),
+                &body,
+            );
             return Err(http_failure(status.as_u16(), &body));
         }
         parse(request.model, &body)
@@ -217,6 +229,34 @@ fn refusal(value: &Value) -> CoreError {
         ));
     }
     CoreError::Invalid(message)
+}
+
+pub(crate) fn log_refusal(
+    headers: &reqwest::header::HeaderMap,
+    status: u16,
+    model: &str,
+    key: &str,
+    body: &str,
+) {
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("-")
+            .to_owned()
+    };
+    tracing::warn!(
+        status,
+        credential = ?AnthropicAuth::of(key),
+        model,
+        request_id = %header("request-id"),
+        retry_after = %header("retry-after"),
+        requests_remaining = %header("anthropic-ratelimit-requests-remaining"),
+        input_tokens_remaining = %header("anthropic-ratelimit-input-tokens-remaining"),
+        unified_status = %header("anthropic-ratelimit-unified-status"),
+        body = %truncate_chars(body, ERROR_MAX_CHARS),
+        "the provider refused the call"
+    );
 }
 
 pub(crate) fn http_failure(status: u16, body: &str) -> CoreError {
