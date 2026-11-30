@@ -1,6 +1,7 @@
 pub mod auto_run;
 pub mod comment_card;
 pub mod create_card;
+pub mod delete_card;
 pub mod execute_card;
 pub mod get_card;
 pub mod interrupt_card;
@@ -28,6 +29,7 @@ pub fn router(github: Arc<GithubApps>) -> Router<AppState> {
         .typed_get(list_cards::handler)
         .typed_post(create_card::handler)
         .typed_get(get_card::handler)
+        .typed_delete(delete_card::handler)
         .typed_patch(patch_card::handler)
         .typed_post(move_card::handler)
         .typed_post(comment_card::handler)

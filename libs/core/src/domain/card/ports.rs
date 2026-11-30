@@ -51,6 +51,12 @@ pub trait CardRepository: Send {
         organization_id: OrganizationId,
         filter: &CardFilter,
     ) -> impl Future<Output = Result<Vec<Card>, CoreError>> + Send;
+
+    fn purge(
+        &mut self,
+        organization_id: OrganizationId,
+        id: CardId,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
 }
 
 #[cfg_attr(any(test, feature = "mock"), mockall::automock)]

@@ -142,6 +142,85 @@ impl fmt::Debug for SecretsArgs {
     }
 }
 
+#[derive(Clone, Args)]
+pub struct AttachmentArgs {
+    #[arg(id = "s3_endpoint", long = "s3-endpoint", env = "S3_ENDPOINT")]
+    pub endpoint: Option<String>,
+
+    #[arg(id = "s3_bucket", long = "s3-bucket", env = "S3_BUCKET")]
+    pub bucket: Option<String>,
+
+    #[arg(id = "s3_access_key", long = "s3-access-key", env = "S3_ACCESS_KEY")]
+    pub access_key: Option<String>,
+
+    #[arg(id = "s3_secret_key", long = "s3-secret-key", env = "S3_SECRET_KEY")]
+    pub secret_key: Option<String>,
+
+    #[arg(
+        id = "s3_region",
+        long = "s3-region",
+        env = "S3_REGION",
+        default_value = "us-east-1"
+    )]
+    pub region: String,
+
+    #[arg(
+        id = "attachment_hard_max_bytes",
+        long = "attachment-hard-max-bytes",
+        env = "ATTACHMENT_HARD_MAX_BYTES",
+        default_value_t = 104_857_600
+    )]
+    pub hard_max_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct S3Settings {
+    pub endpoint: String,
+    pub bucket: String,
+    pub access_key: String,
+    pub secret_key: String,
+    pub region: String,
+}
+
+impl AttachmentArgs {
+    pub fn s3(&self) -> Result<Option<S3Settings>, String> {
+        match (
+            &self.endpoint,
+            &self.bucket,
+            &self.access_key,
+            &self.secret_key,
+        ) {
+            (None, None, None, None) => Ok(None),
+            (Some(endpoint), Some(bucket), Some(access_key), Some(secret_key)) => {
+                Ok(Some(S3Settings {
+                    endpoint: endpoint.clone(),
+                    bucket: bucket.clone(),
+                    access_key: access_key.clone(),
+                    secret_key: secret_key.clone(),
+                    region: self.region.clone(),
+                }))
+            }
+            _ => Err(
+                "S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY and S3_SECRET_KEY must be set together"
+                    .into(),
+            ),
+        }
+    }
+}
+
+impl fmt::Debug for AttachmentArgs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AttachmentArgs")
+            .field("endpoint", &self.endpoint)
+            .field("bucket", &self.bucket)
+            .field("access_key", &masked(&self.access_key))
+            .field("secret_key", &masked(&self.secret_key))
+            .field("region", &self.region)
+            .field("hard_max_bytes", &self.hard_max_bytes)
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone, Args)]
 pub struct LogArgs {
     #[arg(long = "log-filter", env = "LOG_FILTER", default_value = "info")]
@@ -485,5 +564,35 @@ mod tests {
     fn allowed_origins_split_on_commas() {
         let cli = Cli::parse_from(["bin", "--allowed-origins", "http://a,http://b"]);
         assert_eq!(cli.server.allowed_origins, vec!["http://a", "http://b"]);
+    }
+
+    #[derive(Parser)]
+    struct AttachmentCli {
+        #[command(flatten)]
+        attachments: AttachmentArgs,
+    }
+
+    #[test]
+    fn attachments_are_off_without_s3_and_refuse_a_partial_setup() {
+        let none = AttachmentCli::parse_from(["bin"]).attachments;
+        assert_eq!(none.s3(), Ok(None));
+        assert_eq!(none.region, "us-east-1");
+        assert_eq!(none.hard_max_bytes, 104_857_600);
+        let partial = AttachmentCli::parse_from(["bin", "--s3-bucket", "b"]).attachments;
+        assert!(partial.s3().is_err());
+        let full = AttachmentCli::parse_from([
+            "bin",
+            "--s3-endpoint",
+            "http://s3:9000",
+            "--s3-bucket",
+            "b",
+            "--s3-access-key",
+            "k",
+            "--s3-secret-key",
+            "s",
+        ])
+        .attachments;
+        assert_eq!(full.s3().unwrap().unwrap().bucket, "b");
+        assert!(!format!("{full:?}").contains("\"s\""));
     }
 }

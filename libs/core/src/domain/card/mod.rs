@@ -1,4 +1,5 @@
 pub mod attributes;
+pub mod delete;
 pub mod detail;
 pub mod edit;
 pub mod link;

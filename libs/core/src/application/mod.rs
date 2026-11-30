@@ -3,6 +3,7 @@ mod agent_run;
 mod agent_task_pipeline;
 mod approval;
 mod artifact;
+mod attachment;
 mod audit;
 mod card;
 mod client;
@@ -45,6 +46,7 @@ use crate::domain::agent::SecretToken;
 #[cfg(feature = "test-policies")]
 use crate::infrastructure::authorization::CedarPolicyEngine;
 use crate::infrastructure::{
+    attachment::{AttachmentSetup, AttachmentStorage},
     authorization::{
         AuditedAuthorizer, AuthzenAuthorizer, PdpCredentials, PgIssuers, PolicyEngine,
     },
@@ -86,6 +88,7 @@ pub struct MatosUseCase {
     /// the delegation one. `None` without `SECRETS_KEY`: no key can then be
     /// stored or read, and the rest of the API is unaffected.
     pub(crate) secrets: Option<Arc<SecretCipher>>,
+    pub(crate) attachments: Option<Arc<AttachmentSetup>>,
 }
 
 impl MatosUseCase {
@@ -95,6 +98,7 @@ impl MatosUseCase {
             authz,
             cipher: None,
             secrets: None,
+            attachments: None,
         }
     }
 
@@ -106,6 +110,18 @@ impl MatosUseCase {
     pub fn with_secrets_cipher(mut self, cipher: SecretCipher) -> Self {
         self.secrets = Some(Arc::new(cipher));
         self
+    }
+
+    pub fn with_attachments(mut self, storage: AttachmentStorage, hard_max_bytes: u64) -> Self {
+        self.attachments = Some(Arc::new(AttachmentSetup {
+            storage,
+            hard_max_bytes,
+        }));
+        self
+    }
+
+    pub fn attachments_enabled(&self) -> bool {
+        self.attachments.is_some()
     }
 
     pub(crate) fn cipher(&self) -> Result<&SecretCipher, CoreError> {

@@ -13,6 +13,9 @@ use matos_handlers_approvals::{
     },
 };
 use matos_handlers_artifacts as artifacts;
+use matos_handlers_attachments::{
+    self as attachments, AttachmentResponse, upload::UploadAttachmentRequest,
+};
 use matos_handlers_audit as audit;
 use matos_handlers_cards::{
     self as cards,
@@ -59,6 +62,7 @@ use matos_handlers_conversations::{
 };
 use matos_handlers_identity::{
     self as identity,
+    attachment_limit::{AttachmentLimitResponse, SetAttachmentLimitRequest},
     default_agent::{DefaultAgentResponse, SetDefaultAgentRequest},
     list_members::{MemberListResponse, MemberResponse},
     me::{MeOrganization, MeResponse},
@@ -169,6 +173,8 @@ use utoipa::{
         identity::list_members::handler,
         identity::default_agent::get_handler,
         identity::default_agent::put_handler,
+        identity::attachment_limit::get_handler,
+        identity::attachment_limit::put_handler,
         runs::submit_transcript::handler,
         runs::list_runs::handler,
         runs::list_active_runs::handler,
@@ -179,6 +185,7 @@ use utoipa::{
         cards::list_cards::handler,
         cards::create_card::handler,
         cards::get_card::handler,
+        cards::delete_card::handler,
         cards::move_card::handler,
         cards::patch_card::handler,
         cards::comment_card::handler,
@@ -223,6 +230,9 @@ use utoipa::{
         inbox::read_handler,
         artifacts::list_handler,
         artifacts::get_handler,
+        attachments::upload::handler,
+        attachments::content_handler,
+        attachments::delete_handler,
         sources::list_sources::handler,
         sources::create_source::handler,
         sources::get_source::handler,
@@ -304,6 +314,10 @@ use utoipa::{
         MeOrganization,
         DefaultAgentResponse,
         SetDefaultAgentRequest,
+        AttachmentLimitResponse,
+        SetAttachmentLimitRequest,
+        AttachmentResponse,
+        UploadAttachmentRequest,
         MemberListResponse,
         MemberResponse,
         SubmitTranscriptRequest,
@@ -508,6 +522,7 @@ use utoipa::{
         (name = approvals::TAG, description = "Decisions agents ask the team to take, such as a write a run was not allowed to make"),
         (name = audit::TAG, description = "Who did what, from the organization's event log, and the monthly budgets set against the agents' spend"),
         (name = inbox::TAG, description = "Each member's notifications, projected from the event log: approvals to give, agent runs they started, cards assigned or commented by an agent, failed sources and routines"),
+        (name = attachments::TAG, description = "Files attached to tasks and their comments"),
         (name = artifacts::TAG, description = "Deliverables the agents produced, such as the final report of an agent run"),
         (name = sources::TAG, description = "External inputs whose events become cards handled by an agent: each source has a secret webhook URL, and the API keeps only a hash of its token"),
         (name = routines::TAG, description = "Recurring work an agent does: on a planning or a webhook, each passage creates a card assigned to the agent and starts its run on behalf of the routine's creator"),
@@ -740,6 +755,37 @@ mod tests {
         assert!(schemas["InboxResponse"]["properties"]["unread"].is_object());
         assert!(schemas["ArtifactListResponse"]["properties"]["next_cursor"].is_object());
         assert!(schemas["RunResponse"]["properties"]["agent"].is_object());
+    }
+
+    #[test]
+    fn the_attachment_endpoints_are_documented() {
+        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
+        let paths = &spec["paths"];
+        assert!(paths["/api/v1/attachments"]["post"].is_object());
+        assert!(paths["/api/v1/attachments/{attachment_id}/content"]["get"].is_object());
+        assert!(paths["/api/v1/attachments/{attachment_id}"]["delete"].is_object());
+        assert!(paths["/api/v1/cards/{card_id}"]["delete"].is_object());
+        assert!(paths["/api/v1/organization/attachment-limit"]["get"].is_object());
+        assert!(paths["/api/v1/organization/attachment-limit"]["put"].is_object());
+        let schemas = &spec["components"]["schemas"];
+        for field in ["id", "name", "media_type", "size_bytes", "created_at"] {
+            assert!(
+                schemas["AttachmentResponse"]["properties"][field].is_object(),
+                "{field}"
+            );
+        }
+        for schema in ["CardResponse", "CommentResponse"] {
+            assert!(
+                schemas[schema]["properties"]["attachments"].is_object(),
+                "{schema}"
+            );
+        }
+        for schema in ["CreateCardRequest", "CommentCardRequest"] {
+            assert!(
+                schemas[schema]["properties"]["attachment_ids"].is_object(),
+                "{schema}"
+            );
+        }
     }
 
     #[test]

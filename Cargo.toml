@@ -17,6 +17,7 @@ members = [
     "libs/handlers-analytics",
     "libs/handlers-approvals",
     "libs/handlers-artifacts",
+    "libs/handlers-attachments",
     "libs/handlers-audit",
     "libs/handlers-cards",
     "libs/handlers-clients",
@@ -65,6 +66,7 @@ kube = { version = "4.2.0", default-features = false, features = ["client", "rus
 iggy = "0.11.0"
 k8s-openapi = { version = "0.28.0", features = ["v1_36"] }
 jsonwebtoken = { version = "10.3.0", features = ["aws_lc_rs"] }
+object_store = { version = "0.14.2", default-features = false, features = ["aws"] }
 opentelemetry = "0.31.0"
 opentelemetry-otlp = { version = "0.31.1", features = ["grpc-tonic"] }
 opentelemetry_sdk = "0.31.0"
@@ -116,6 +118,7 @@ matos-handlers = { path = "libs/handlers" }
 matos-handlers-analytics = { path = "libs/handlers-analytics" }
 matos-handlers-approvals = { path = "libs/handlers-approvals" }
 matos-handlers-artifacts = { path = "libs/handlers-artifacts" }
+matos-handlers-attachments = { path = "libs/handlers-attachments" }
 matos-handlers-audit = { path = "libs/handlers-audit" }
 matos-handlers-cards = { path = "libs/handlers-cards" }
 matos-handlers-clients = { path = "libs/handlers-clients" }

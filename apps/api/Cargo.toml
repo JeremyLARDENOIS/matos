@@ -32,6 +32,7 @@ matos-handlers-routines.workspace = true
 matos-handlers-sources.workspace = true
 matos-handlers-approvals.workspace = true
 matos-handlers-artifacts.workspace = true
+matos-handlers-attachments.workspace = true
 matos-handlers-audit.workspace = true
 matos-handlers-inbox.workspace = true
 matos-handlers-transcriptions.workspace = true

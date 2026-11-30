@@ -83,4 +83,37 @@ impl OrganizationRepository for PgOrganizationRepository<'_> {
         .map_err(map_sqlx_error)?;
         Ok(())
     }
+
+    async fn attachment_max_bytes(&mut self, id: OrganizationId) -> Result<u64, CoreError> {
+        let mut tx = self.tx.lock().await;
+        let found = sqlx::query_scalar!(
+            "SELECT attachment_max_bytes FROM organizations WHERE id = $1",
+            id.0,
+        )
+        .fetch_optional(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?
+        .ok_or(CoreError::NotFound)?;
+        u64::try_from(found)
+            .map_err(|_| CoreError::Internal("stored attachment limit is negative".into()))
+    }
+
+    async fn set_attachment_max_bytes(
+        &mut self,
+        id: OrganizationId,
+        max_bytes: u64,
+    ) -> Result<(), CoreError> {
+        let max_bytes = i64::try_from(max_bytes)
+            .map_err(|_| CoreError::Invalid("the attachment limit is too large".into()))?;
+        let mut tx = self.tx.lock().await;
+        sqlx::query!(
+            "UPDATE organizations SET attachment_max_bytes = $2 WHERE id = $1",
+            id.0,
+            max_bytes,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(())
+    }
 }

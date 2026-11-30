@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM run_steps WHERE run_id IN (SELECT id FROM runs WHERE card_id = $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4a3a7dee031665ff8a0da046adb47b4ba9137b157fd48e2c6567024314b34631"
+}

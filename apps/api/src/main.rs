@@ -6,15 +6,19 @@ use anyhow::Context;
 use clap::Parser;
 use matos_analytics::{AnalyticsArgs, DataFusionAnalytics, Dataset};
 use matos_args::{
-    AuthArgs, AuthzArgs, DatabaseArgs, DelegationArgs, GithubArgs, IntegrationsArgs, LogArgs,
-    ObservabilityArgs, SecretsArgs, ServerArgs,
+    AttachmentArgs, AuthArgs, AuthzArgs, DatabaseArgs, DelegationArgs, GithubArgs,
+    IntegrationsArgs, LogArgs, ObservabilityArgs, SecretsArgs, ServerArgs,
 };
 use matos_auth::{AcceptedClients, ExchangeArgs, FerrisKeyTokenExchange, FerrisKeyVerifier};
 use matos_bus_iggy::IggyArgs;
 use matos_core::{
     MatosUseCase,
     domain::conversation::CAPTAIN_AGENT,
-    infrastructure::{crypto::SecretCipher, postgres},
+    infrastructure::{
+        attachment::{AttachmentStorage, S3AttachmentStore, S3Config},
+        crypto::SecretCipher,
+        postgres,
+    },
 };
 use matos_github::{GithubApps, GithubBases};
 use matos_handlers::{AppState, Delegation};
@@ -47,6 +51,8 @@ struct Args {
     llm: LlmArgs,
     #[command(flatten)]
     secrets: SecretsArgs,
+    #[command(flatten)]
+    attachments: AttachmentArgs,
     #[command(flatten)]
     github: GithubArgs,
     #[command(flatten)]
@@ -87,6 +93,23 @@ async fn main() -> anyhow::Result<()> {
         None => tracing::warn!(
             "SECRETS_KEY is unset: provider API keys and MCP connections cannot be stored; runs use the worker's default endpoint"
         ),
+    }
+    match args.attachments.s3().map_err(anyhow::Error::msg)? {
+        Some(s3) => {
+            let store = S3AttachmentStore::new(&S3Config {
+                endpoint: s3.endpoint,
+                bucket: s3.bucket,
+                access_key: s3.access_key,
+                secret_key: s3.secret_key,
+                region: s3.region,
+            })
+            .context("building the attachment storage client")?;
+            usecase = usecase.with_attachments(
+                AttachmentStorage::S3(store),
+                args.attachments.hard_max_bytes,
+            );
+        }
+        None => tracing::warn!("S3_* is unset: attachments cannot be uploaded"),
     }
     let delegation = match (&args.delegation.key, &args.exchange.client_id) {
         (Some(key), Some(_)) => {
@@ -162,6 +185,9 @@ async fn main() -> anyhow::Result<()> {
             },
             sources: router::SourceAdapters {
                 public_api_url: args.public_api_url.clone(),
+            },
+            attachments: router::AttachmentAdapters {
+                hard_max_bytes: args.attachments.hard_max_bytes,
             },
         },
         github,

@@ -1,10 +1,14 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use matos_common::{AgentId, CardCommentId, CardId, RunId, TranscriptId};
-use matos_core::domain::card::{
-    Card, CardComment, Column,
-    attributes::{Criterion, Estimate, Priority},
-    detail::CardDetail,
+use matos_core::domain::{
+    attachment::Attachment,
+    card::{
+        Card, CardComment, Column,
+        attributes::{Criterion, Estimate, Priority},
+        detail::CardDetail,
+    },
 };
+use matos_handlers_attachments::AttachmentResponse;
 use matos_handlers_runs::response::{
     ClientRefResponse, ProjectRefResponse, RunResponse, link_refs,
 };
@@ -149,6 +153,18 @@ pub struct CardResponse {
     pub version: i32,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    pub attachments: Vec<AttachmentResponse>,
+}
+
+impl CardResponse {
+    pub fn with_attachments(mut self, attachments: &[Attachment]) -> Self {
+        self.attachments = attachments
+            .iter()
+            .filter(|attachment| attachment.comment_id.is_none())
+            .map(AttachmentResponse::from)
+            .collect();
+        self
+    }
 }
 
 impl From<Column> for ColumnDto {
@@ -213,6 +229,7 @@ impl From<Card> for CardResponse {
             version: card.version,
             created_at: card.created_at,
             updated_at: card.updated_at,
+            attachments: Vec::new(),
         }
     }
 }
@@ -225,6 +242,18 @@ pub struct CommentResponse {
     /// Client id of the agent that wrote the comment, when one did.
     pub author_actor: Option<String>,
     pub created_at: DateTime<Utc>,
+    pub attachments: Vec<AttachmentResponse>,
+}
+
+impl CommentResponse {
+    pub fn with_attachments(mut self, attachments: &[Attachment]) -> Self {
+        self.attachments = attachments
+            .iter()
+            .filter(|attachment| attachment.comment_id == Some(self.id))
+            .map(AttachmentResponse::from)
+            .collect();
+        self
+    }
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -244,15 +273,20 @@ impl From<CardComment> for CommentResponse {
             author_subject: comment.author.subject,
             author_actor: comment.author.actor,
             created_at: comment.created_at,
+            attachments: Vec::new(),
         }
     }
 }
 
-impl From<CardDetail> for CardDetailResponse {
-    fn from(detail: CardDetail) -> Self {
+impl CardDetailResponse {
+    pub fn new(detail: CardDetail, attachments: &[Attachment]) -> Self {
         Self {
-            card: detail.card.into(),
-            comments: detail.comments.into_iter().map(Into::into).collect(),
+            card: CardResponse::from(detail.card).with_attachments(attachments),
+            comments: detail
+                .comments
+                .into_iter()
+                .map(|comment| CommentResponse::from(comment).with_attachments(attachments))
+                .collect(),
             runs: detail.runs.into_iter().map(Into::into).collect(),
         }
     }

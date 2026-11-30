@@ -26,6 +26,97 @@ impl<'tx> PgCardRepository<'tx> {
 }
 
 impl CardRepository for PgCardRepository<'_> {
+    async fn purge(
+        &mut self,
+        organization_id: OrganizationId,
+        id: CardId,
+    ) -> Result<(), CoreError> {
+        let mut tx = self.tx.lock().await;
+        let active = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "count!" FROM runs
+               WHERE card_id = $1 AND status IN ('queued', 'running')"#,
+            id.0,
+        )
+        .fetch_one(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        if active > 0 {
+            return Err(CoreError::Conflict(
+                "a run is active on the card: stop it first".into(),
+            ));
+        }
+        sqlx::query!(
+            "UPDATE cards SET created_by_run = NULL
+             WHERE created_by_run IN (SELECT id FROM runs WHERE card_id = $1)",
+            id.0,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        sqlx::query!(
+            "UPDATE integration_actions SET card_id = NULL, run_id = NULL
+             WHERE card_id = $1 OR run_id IN (SELECT id FROM runs WHERE card_id = $1)",
+            id.0,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        sqlx::query!(
+            "DELETE FROM intervention_grants
+             WHERE run_id IN (SELECT run_id FROM interventions WHERE card_id = $1)",
+            id.0,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        sqlx::query!("DELETE FROM interventions WHERE card_id = $1", id.0)
+            .execute(&mut ***tx)
+            .await
+            .map_err(map_sqlx_error)?;
+        sqlx::query!(
+            "DELETE FROM agent_tasks
+             WHERE card_id = $1 OR run_id IN (SELECT id FROM runs WHERE card_id = $1)",
+            id.0,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        sqlx::query!(
+            "DELETE FROM run_steps WHERE run_id IN (SELECT id FROM runs WHERE card_id = $1)",
+            id.0,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        sqlx::query!(
+            "DELETE FROM run_delegations WHERE run_id IN (SELECT id FROM runs WHERE card_id = $1)",
+            id.0,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        sqlx::query!("DELETE FROM runs WHERE card_id = $1", id.0)
+            .execute(&mut ***tx)
+            .await
+            .map_err(map_sqlx_error)?;
+        sqlx::query!("DELETE FROM card_comments WHERE card_id = $1", id.0)
+            .execute(&mut ***tx)
+            .await
+            .map_err(map_sqlx_error)?;
+        let deleted = sqlx::query!(
+            "DELETE FROM cards WHERE organization_id = $1 AND id = $2",
+            organization_id.0,
+            id.0,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        if deleted.rows_affected() == 0 {
+            return Err(CoreError::NotFound);
+        }
+        Ok(())
+    }
+
     async fn insert(&mut self, card: &Card) -> Result<(), CoreError> {
         let provenance = card.provenance.as_ref();
         let start = provenance.map(|p| stored_offset(p.start)).transpose()?;

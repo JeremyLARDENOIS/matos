@@ -12,11 +12,13 @@ matos-common.workspace = true
 matos-core.workspace = true
 matos-github.workspace = true
 matos-handlers.workspace = true
+matos-handlers-attachments.workspace = true
 matos-handlers-runs.workspace = true
 chrono.workspace = true
 serde.workspace = true
 tracing.workspace = true
 utoipa.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 matos-core = { workspace = true, features = ["test-policies"] }

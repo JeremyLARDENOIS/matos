@@ -25,4 +25,15 @@ pub trait OrganizationRepository: Send {
         id: OrganizationId,
         agent: Option<AgentId>,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    fn attachment_max_bytes(
+        &mut self,
+        id: OrganizationId,
+    ) -> impl Future<Output = Result<u64, CoreError>> + Send;
+
+    fn set_attachment_max_bytes(
+        &mut self,
+        id: OrganizationId,
+        max_bytes: u64,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
 }

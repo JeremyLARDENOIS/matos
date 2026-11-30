@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM card_comments WHERE card_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c3b8050ecf6383ce2e5ffe61d9cd1d1d6e4a2b0d942bcfeb141dc9b70a40cfcc"
+}

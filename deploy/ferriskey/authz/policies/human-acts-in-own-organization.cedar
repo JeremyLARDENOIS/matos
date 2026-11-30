@@ -37,6 +37,10 @@ permit (
     Matos::Action::"audit.read",
     Matos::Action::"inbox.read",
     Matos::Action::"artifact.read",
+    Matos::Action::"attachment.create",
+    Matos::Action::"attachment.read",
+    Matos::Action::"attachment.delete",
+    Matos::Action::"card.delete",
     Matos::Action::"integration.call"
   ],
   resource

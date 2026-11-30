@@ -206,6 +206,7 @@ impl MatosUseCase {
                     assignee_agent: source.default_agent_id,
                     parent: None,
                     repositories: Vec::new(),
+                    attachment_ids: Vec::new(),
                 },
             )
             .await;

@@ -122,7 +122,11 @@ fn context_of(request: &AccessRequest) -> Value {
         | Action::AuditRead
         | Action::BudgetManage
         | Action::InboxRead
-        | Action::ArtifactRead => {}
+        | Action::ArtifactRead
+        | Action::AttachmentCreate
+        | Action::AttachmentRead
+        | Action::AttachmentDelete
+        | Action::CardDelete => {}
     }
     Value::Object(context)
 }
@@ -154,5 +158,6 @@ fn entity_type(kind: ResourceKind) -> &'static str {
         ResourceKind::Budget => "Budget",
         ResourceKind::Inbox => "Inbox",
         ResourceKind::Artifact => "Artifact",
+        ResourceKind::Attachment => "Attachment",
     }
 }

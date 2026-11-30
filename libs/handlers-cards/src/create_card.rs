@@ -1,12 +1,14 @@
 use axum::{Extension, Json, extract::State, http::StatusCode};
 use matos_common::{AgentId, CardId, ClientId, ProjectId};
 use matos_core::domain::{
+    attachment::AttachmentId,
     card::{attributes::Priority, service::CreateTask},
     execution::RepositoryRef,
 };
 use matos_handlers::{ApiError, AppState, Caller};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+use uuid::Uuid;
 
 use crate::{
     auto_run::{AgentRunOutcome, Handoff, hand_off},
@@ -36,6 +38,8 @@ pub struct CreateCardRequest {
     /// Ignored when the agent works with its connectors.
     #[serde(default)]
     pub extra_repositories: Vec<String>,
+    #[serde(default)]
+    pub attachment_ids: Vec<Uuid>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -95,8 +99,18 @@ pub async fn handler(
                     .cloned()
                     .map(String::from)
                     .collect(),
+                attachment_ids: request
+                    .attachment_ids
+                    .iter()
+                    .copied()
+                    .map(AttachmentId)
+                    .collect(),
             },
         )
+        .await?;
+    let attachments = state
+        .usecase
+        .card_attachments(caller.subject(), card.id)
         .await?;
     let agent_run = match card.attributes.assignee_agent_id {
         Some(_) => {
@@ -117,7 +131,7 @@ pub async fn handler(
     Ok((
         StatusCode::CREATED,
         Json(CreatedCardResponse {
-            card: card.into(),
+            card: CardResponse::from(card).with_attachments(&attachments),
             agent_run,
         }),
     ))

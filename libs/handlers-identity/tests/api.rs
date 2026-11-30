@@ -7,13 +7,19 @@ use matos_common::OrganizationId;
 use matos_core::{
     MatosUseCase, Organization, OrganizationSlug,
     domain::agent::SecretToken,
-    infrastructure::{crypto::SecretCipher, postgres},
+    infrastructure::{
+        attachment::{AttachmentStorage, MemoryAttachmentStore},
+        crypto::SecretCipher,
+        postgres,
+    },
 };
 use matos_handlers::{AppState, Caller};
 use serde_json::Value;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 use uuid::Uuid;
+
+const HARD_MAX: u64 = 50 * 1024 * 1024;
 
 struct Fixture {
     pool: PgPool,
@@ -51,7 +57,11 @@ async fn fixture() -> Option<Fixture> {
     };
     let usecase = MatosUseCase::with_test_policies(pool.clone())
         .with_cipher(SecretCipher::new(&[1u8; 32]).unwrap())
-        .with_secrets_cipher(SecretCipher::new(&[2u8; 32]).unwrap());
+        .with_secrets_cipher(SecretCipher::new(&[2u8; 32]).unwrap())
+        .with_attachments(
+            AttachmentStorage::Memory(MemoryAttachmentStore::default()),
+            HARD_MAX,
+        );
     let state = AppState {
         usecase,
         verifier: FerrisKeyVerifier::new(AcceptedClients::new(["matos-console"])),
@@ -72,6 +82,18 @@ impl Fixture {
         email: Option<&str>,
         agent: Option<&str>,
     ) -> String {
+        self.serve_with_roles(subject, display_name, email, agent, vec![])
+            .await
+    }
+
+    async fn serve_with_roles(
+        &self,
+        subject: &str,
+        display_name: Option<&str>,
+        email: Option<&str>,
+        agent: Option<&str>,
+        roles: Vec<String>,
+    ) -> String {
         let caller = Caller {
             identity: Identity {
                 subject: subject.into(),
@@ -85,7 +107,7 @@ impl Fixture {
                     client_id: Some(client_id.to_owned()),
                     act: None,
                 }),
-                roles: vec![],
+                roles,
             },
             organization: self.organization.clone(),
             token: SecretToken::new("user-token"),
@@ -200,4 +222,36 @@ async fn members_lists_the_organization_by_name_and_refuses_agents() {
         .serve("a", Some("Alice"), None, Some("matos-agent-writer"))
         .await;
     assert_eq!(get(&agent, "/api/v1/members").await.status(), 403);
+}
+
+#[tokio::test]
+async fn the_attachment_limit_defaults_to_10_mib_and_only_an_admin_changes_it() {
+    let Some(fixture) = fixture().await else {
+        return;
+    };
+    let member = fixture.serve("a", Some("Alice"), None, None).await;
+    let admin = fixture
+        .serve_with_roles("root", Some("Root"), None, None, vec!["matos-admin".into()])
+        .await;
+    let path = "/api/v1/organization/attachment-limit";
+    let put = |base: String, max: u64| async move {
+        reqwest::Client::new()
+            .put(format!("{base}{path}"))
+            .json(&serde_json::json!({ "max_bytes": max }))
+            .send()
+            .await
+            .unwrap()
+    };
+
+    let body: Value = get(&member, path).await.json().await.unwrap();
+    assert_eq!(body["max_bytes"], 10_485_760);
+
+    assert_eq!(put(member.clone(), 1024).await.status(), 403);
+    assert_eq!(put(admin.clone(), HARD_MAX + 1).await.status(), 422);
+    assert_eq!(put(admin.clone(), 0).await.status(), 422);
+    let updated = put(admin, 2048).await;
+    assert_eq!(updated.status(), 200);
+
+    let body: Value = get(&member, path).await.json().await.unwrap();
+    assert_eq!(body["max_bytes"], 2048);
 }

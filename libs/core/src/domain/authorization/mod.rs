@@ -78,6 +78,10 @@ pub enum Action {
     BudgetManage,
     InboxRead,
     ArtifactRead,
+    AttachmentCreate,
+    AttachmentRead,
+    AttachmentDelete,
+    CardDelete,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,6 +118,7 @@ pub enum ResourceKind {
     Budget,
     Inbox,
     Artifact,
+    Attachment,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,7 +127,7 @@ pub enum Decision {
     Deny { reason: String },
 }
 
-pub const READ_ACTIONS: [&str; 14] = [
+pub const READ_ACTIONS: [&str; 15] = [
     "run.read",
     "card.read",
     "provider.read",
@@ -137,6 +142,7 @@ pub const READ_ACTIONS: [&str; 14] = [
     "audit.read",
     "inbox.read",
     "artifact.read",
+    "attachment.read",
 ];
 
 impl Action {
@@ -191,6 +197,10 @@ impl Action {
             Self::BudgetManage => "budget.manage",
             Self::InboxRead => "inbox.read",
             Self::ArtifactRead => "artifact.read",
+            Self::AttachmentCreate => "attachment.create",
+            Self::AttachmentRead => "attachment.read",
+            Self::AttachmentDelete => "attachment.delete",
+            Self::CardDelete => "card.delete",
         }
     }
 }
@@ -223,6 +233,7 @@ impl ResourceKind {
             Self::Budget => "budget",
             Self::Inbox => "inbox",
             Self::Artifact => "artifact",
+            Self::Attachment => "attachment",
         }
     }
 }

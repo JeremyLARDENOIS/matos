@@ -4,6 +4,7 @@ use matos_macros::transactional;
 use super::MatosUseCase;
 use crate::{
     domain::{
+        attachment::{Attachment, AttachmentId, service::claim as claim_attachments},
         authorization::Subject,
         card::{
             Card, CardComment, Column,
@@ -76,6 +77,35 @@ impl MatosUseCase {
         )
         .comment(subject, id, body, run_id)
         .await
+    }
+
+    #[transactional(card, card_comment, transcript, attachment, emitter, authz)]
+    pub async fn comment_card_attached(
+        &self,
+        subject: Subject,
+        id: CardId,
+        body: String,
+        attachment_ids: Vec<AttachmentId>,
+    ) -> Result<(CardComment, Vec<Attachment>), CoreError> {
+        let mut attachment_repository = attachment_repository;
+        let comment = CardService::new(
+            card_repository,
+            card_comment_repository,
+            transcript_repository,
+            emitter,
+            authz,
+        )
+        .comment(subject.clone(), id, body, None)
+        .await?;
+        let attached = claim_attachments(
+            &mut attachment_repository,
+            &subject,
+            &attachment_ids,
+            id,
+            Some(comment.id),
+        )
+        .await?;
+        Ok((comment, attached))
     }
 
     #[transactional(card, card_comment, transcript, emitter, authz)]
@@ -157,6 +187,7 @@ impl MatosUseCase {
         client,
         project,
         crew_agent,
+        attachment,
         emitter,
         authz
     )]
@@ -200,6 +231,15 @@ impl MatosUseCase {
                 },
                 ..CreateCard::default()
             },
+        )
+        .await?;
+        let mut attachment_repository = attachment_repository;
+        claim_attachments(
+            &mut attachment_repository,
+            &subject,
+            &command.attachment_ids,
+            card.id,
+            None,
         )
         .await?;
         let card = if command.client.is_none() && command.project.is_none() {

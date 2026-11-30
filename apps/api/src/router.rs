@@ -45,12 +45,17 @@ pub struct SourceAdapters {
     pub public_api_url: Option<String>,
 }
 
+pub struct AttachmentAdapters {
+    pub hard_max_bytes: u64,
+}
+
 pub struct Adapters<T, D, R, X> {
     pub intake: IntakeAdapters<T, D>,
     pub captain: CaptainAdapters<R, X>,
     pub integrations: IntegrationAdapters,
     pub mcp: McpAdapters,
     pub sources: SourceAdapters,
+    pub attachments: AttachmentAdapters,
 }
 
 pub fn router<
@@ -88,6 +93,9 @@ pub fn router<
         .merge(matos_handlers_audit::router())
         .merge(matos_handlers_inbox::router())
         .merge(matos_handlers_artifacts::router())
+        .merge(matos_handlers_attachments::router(
+            adapters.attachments.hard_max_bytes,
+        ))
         .merge(matos_handlers_sources::router(
             adapters.sources.public_api_url.clone(),
         ))

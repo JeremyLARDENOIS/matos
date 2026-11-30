@@ -7,6 +7,7 @@ use crate::infrastructure::postgres::SharedTx;
 pub mod domain {
     pub struct Approval;
     pub struct Artifact;
+    pub struct Attachment;
     pub struct Audit;
     pub struct Budget;
     pub struct Card;

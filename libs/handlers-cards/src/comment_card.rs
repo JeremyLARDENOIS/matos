@@ -1,9 +1,11 @@
 use axum::{Extension, Json, extract::State, http::StatusCode};
 use axum_extra::routing::TypedPath;
 use matos_common::CardId;
+use matos_core::domain::attachment::AttachmentId;
 use matos_handlers::{ApiError, AppState, Caller};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+use uuid::Uuid;
 
 use crate::{
     auto_run::{AgentRunOutcome, Handoff, cancel_active_runs, hand_off},
@@ -26,6 +28,8 @@ pub struct CommentCardRequest {
     /// could not; the comment is posted either way.
     #[serde(default)]
     pub interrupt: bool,
+    #[serde(default)]
+    pub attachment_ids: Vec<Uuid>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -65,9 +69,15 @@ pub async fn handler(
             "agents comment through the MCP server".into(),
         )));
     }
-    let comment = state
+    let attachment_ids = request
+        .attachment_ids
+        .iter()
+        .copied()
+        .map(AttachmentId)
+        .collect();
+    let (comment, attachments) = state
         .usecase
-        .comment_card(subject.clone(), card_id, request.body, None)
+        .comment_card_attached(subject.clone(), card_id, request.body, attachment_ids)
         .await?;
     state
         .usecase
@@ -84,7 +94,7 @@ pub async fn handler(
     Ok((
         StatusCode::CREATED,
         Json(PostedCommentResponse {
-            comment: comment.into(),
+            comment: CommentResponse::from(comment).with_attachments(&attachments),
             agent_run,
         }),
     ))

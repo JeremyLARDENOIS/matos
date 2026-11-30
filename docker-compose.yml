@@ -94,7 +94,37 @@ services:
       - "${JAEGER_UI_PORT:-16686}:16686"
       - "${OTLP_GRPC_PORT:-4327}:4317"
 
+  rustfs:
+    image: rustfs/rustfs:1.0.7
+    environment:
+      RUSTFS_ACCESS_KEY: matos
+      RUSTFS_SECRET_KEY: matos-secret
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: ":9000"
+    ports:
+      - "${S3_PORT:-4140}:9000"
+    volumes:
+      - rustfsdata:/data
+
+  rustfs-bucket:
+    image: amazon/aws-cli:2.42.7
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        until aws s3api head-bucket --bucket matos-attachments 2>/dev/null
+        || aws s3api create-bucket --bucket matos-attachments 2>/dev/null;
+        do sleep 2; done
+    environment:
+      AWS_ACCESS_KEY_ID: matos
+      AWS_SECRET_ACCESS_KEY: matos-secret
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_ENDPOINT_URL: http://rustfs:9000
+    restart: "no"
+    depends_on:
+      - rustfs
+
 volumes:
   pgdata:
+  rustfsdata:
   iggydata:
   ollamadata:

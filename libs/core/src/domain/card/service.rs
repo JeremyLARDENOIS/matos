@@ -12,6 +12,7 @@ use super::{
     ports::{CardCommentRepository, CardRepository},
 };
 use crate::domain::{
+    attachment::AttachmentId,
     authorization::{AccessRequest, Action, ResourceKind, Subject, ports::Authorizer, require},
     conversation::CAPTAIN_AGENT,
     event::ports::EventEmitter,
@@ -38,6 +39,7 @@ pub struct CreateTask {
     pub assignee_agent: Option<AgentId>,
     pub parent: Option<CardId>,
     pub repositories: Vec<String>,
+    pub attachment_ids: Vec<AttachmentId>,
 }
 
 #[derive(Debug, Clone)]

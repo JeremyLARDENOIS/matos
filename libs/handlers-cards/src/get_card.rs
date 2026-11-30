@@ -31,5 +31,9 @@ pub async fn handler(
     Extension(caller): Extension<Caller>,
 ) -> Result<Json<CardDetailResponse>, ApiError> {
     let detail = state.usecase.card_detail(caller.subject(), card_id).await?;
-    Ok(Json(detail.into()))
+    let attachments = state
+        .usecase
+        .card_attachments(caller.subject(), card_id)
+        .await?;
+    Ok(Json(CardDetailResponse::new(detail, &attachments)))
 }

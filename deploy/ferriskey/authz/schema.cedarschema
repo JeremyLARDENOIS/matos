@@ -49,45 +49,45 @@ namespace Matos {
     initiated: Bool,
   };
 
-  entity Transcript, Transcription, Document, Run, Card, Provider, UserProvider, ModelAssignments, GithubInstallation, GithubApp, Client, Project, Member, Conversation, IntegrationInstance, Agent, McpConnector, Skill, Approval, Source, Routine, Audit, Budget, Inbox, Artifact = {
+  entity Transcript, Transcription, Document, Run, Card, Provider, UserProvider, ModelAssignments, GithubInstallation, GithubApp, Client, Project, Member, Conversation, IntegrationInstance, Agent, McpConnector, Skill, Approval, Source, Routine, Audit, Budget, Inbox, Artifact, Attachment = {
     organization: String,
   };
 
   action "matos.any";
 
-  action "transcript.create", "transcription.create", "document.read", "run.read", "card.create", "card.read", "card.comment", "provider.read", "provider.manage", "user_provider.manage", "models.assign", "card.execute", "github.manage", "client.read", "client.manage", "member.read", "github.read", "conversation.read", "conversation.write", "integration.read", "integration.manage", "card.intervene", "integration.revert", "agent.read", "agent.manage", "mcp_connector.manage", "mcp_connector.connect", "agent.run", "skill.read", "skill.manage", "approval.read", "approval.decide", "source.read", "source.manage", "routine.read", "routine.manage", "audit.read", "budget.manage", "inbox.read", "artifact.read" in ["matos.any"] appliesTo {
+  action "transcript.create", "transcription.create", "document.read", "run.read", "card.create", "card.read", "card.comment", "provider.read", "provider.manage", "user_provider.manage", "models.assign", "card.execute", "github.manage", "client.read", "client.manage", "member.read", "github.read", "conversation.read", "conversation.write", "integration.read", "integration.manage", "card.intervene", "integration.revert", "agent.read", "agent.manage", "mcp_connector.manage", "mcp_connector.connect", "agent.run", "skill.read", "skill.manage", "approval.read", "approval.decide", "source.read", "source.manage", "routine.read", "routine.manage", "audit.read", "budget.manage", "inbox.read", "artifact.read", "attachment.create", "attachment.read", "attachment.delete", "card.delete" in ["matos.any"] appliesTo {
     principal: [FerrisKey::User],
-    resource: [Transcript, Transcription, Document, Run, Card, Provider, UserProvider, ModelAssignments, GithubInstallation, GithubApp, Client, Project, Member, Conversation, IntegrationInstance, Agent, McpConnector, Skill, Approval, Source, Routine, Audit, Budget, Inbox, Artifact],
+    resource: [Transcript, Transcription, Document, Run, Card, Provider, UserProvider, ModelAssignments, GithubInstallation, GithubApp, Client, Project, Member, Conversation, IntegrationInstance, Agent, McpConnector, Skill, Approval, Source, Routine, Audit, Budget, Inbox, Artifact, Attachment],
     context: BaseContext,
   };
 
   action "card.update" in ["matos.any"] appliesTo {
     principal: [FerrisKey::User],
-    resource: [Transcript, Transcription, Document, Run, Card, Provider, UserProvider, ModelAssignments, GithubInstallation, GithubApp, Client, Project, Member, Conversation, IntegrationInstance, Agent, McpConnector, Skill, Approval, Source, Routine, Audit, Budget, Inbox, Artifact],
+    resource: [Transcript, Transcription, Document, Run, Card, Provider, UserProvider, ModelAssignments, GithubInstallation, GithubApp, Client, Project, Member, Conversation, IntegrationInstance, Agent, McpConnector, Skill, Approval, Source, Routine, Audit, Budget, Inbox, Artifact, Attachment],
     context: CardUpdateContext,
   };
 
   action "card.move" in ["matos.any"] appliesTo {
     principal: [FerrisKey::User],
-    resource: [Transcript, Transcription, Document, Run, Card, Provider, UserProvider, ModelAssignments, GithubInstallation, GithubApp, Client, Project, Member, Conversation, IntegrationInstance, Agent, McpConnector, Skill, Approval, Source, Routine, Audit, Budget, Inbox, Artifact],
+    resource: [Transcript, Transcription, Document, Run, Card, Provider, UserProvider, ModelAssignments, GithubInstallation, GithubApp, Client, Project, Member, Conversation, IntegrationInstance, Agent, McpConnector, Skill, Approval, Source, Routine, Audit, Budget, Inbox, Artifact, Attachment],
     context: CardMoveContext,
   };
 
   action "integration.call" in ["matos.any"] appliesTo {
     principal: [FerrisKey::User],
-    resource: [Transcript, Transcription, Document, Run, Card, Provider, UserProvider, ModelAssignments, GithubInstallation, GithubApp, Client, Project, Member, Conversation, IntegrationInstance, Agent, McpConnector, Skill, Approval, Source, Routine, Audit, Budget, Inbox, Artifact],
+    resource: [Transcript, Transcription, Document, Run, Card, Provider, UserProvider, ModelAssignments, GithubInstallation, GithubApp, Client, Project, Member, Conversation, IntegrationInstance, Agent, McpConnector, Skill, Approval, Source, Routine, Audit, Budget, Inbox, Artifact, Attachment],
     context: IntegrationCallContext,
   };
 
   action "mcp.call" in ["matos.any"] appliesTo {
     principal: [FerrisKey::User],
-    resource: [Transcript, Transcription, Document, Run, Card, Provider, UserProvider, ModelAssignments, GithubInstallation, GithubApp, Client, Project, Member, Conversation, IntegrationInstance, Agent, McpConnector, Skill, Approval, Source, Routine, Audit, Budget, Inbox, Artifact],
+    resource: [Transcript, Transcription, Document, Run, Card, Provider, UserProvider, ModelAssignments, GithubInstallation, GithubApp, Client, Project, Member, Conversation, IntegrationInstance, Agent, McpConnector, Skill, Approval, Source, Routine, Audit, Budget, Inbox, Artifact, Attachment],
     context: McpCallContext,
   };
 
   action "run.cancel" in ["matos.any"] appliesTo {
     principal: [FerrisKey::User],
-    resource: [Transcript, Transcription, Document, Run, Card, Provider, UserProvider, ModelAssignments, GithubInstallation, GithubApp, Client, Project, Member, Conversation, IntegrationInstance, Agent, McpConnector, Skill, Approval, Source, Routine, Audit, Budget, Inbox, Artifact],
+    resource: [Transcript, Transcription, Document, Run, Card, Provider, UserProvider, ModelAssignments, GithubInstallation, GithubApp, Client, Project, Member, Conversation, IntegrationInstance, Agent, McpConnector, Skill, Approval, Source, Routine, Audit, Budget, Inbox, Artifact, Attachment],
     context: RunCancelContext,
   };
 }

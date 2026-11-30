@@ -1,3 +1,4 @@
+mod attachments;
 mod dispatch;
 mod identities;
 mod inbox;
@@ -10,8 +11,8 @@ use std::{sync::Arc, time::Duration};
 use anyhow::Context;
 use clap::Parser;
 use matos_args::{
-    AuthzArgs, DatabaseArgs, DelegationArgs, ExecutorArgs, GithubArgs, IntegrationsArgs, LogArgs,
-    ObservabilityArgs, SecretsArgs,
+    AttachmentArgs, AuthzArgs, DatabaseArgs, DelegationArgs, ExecutorArgs, GithubArgs,
+    IntegrationsArgs, LogArgs, ObservabilityArgs, SecretsArgs,
 };
 use matos_auth::{ExchangeArgs, ProvisionerArgs};
 use matos_bus_iggy::{IggyArgs, IggyEventBus};
@@ -26,6 +27,7 @@ use matos_core::{
         similarity::{DEFAULT_DEDUP_GRAY_FLOOR, DEFAULT_DEDUP_THRESHOLD},
     },
     infrastructure::{
+        attachment::{AttachmentStorage, S3AttachmentStore, S3Config},
         crypto::SecretCipher,
         event::{OutboxRelay, OutboxRelayConfig},
         postgres,
@@ -41,8 +43,9 @@ use matos_vector_lancedb::LanceVectorStore;
 use tokio::sync::watch;
 
 use crate::{
-    dispatch::Dispatcher, identities::IdentitySweeper, inbox::InboxProjector, indexer::CardIndexer,
-    orchestrator::Orchestrator, scheduler::RoutineScheduler,
+    attachments::AttachmentSweeper, dispatch::Dispatcher, identities::IdentitySweeper,
+    inbox::InboxProjector, indexer::CardIndexer, orchestrator::Orchestrator,
+    scheduler::RoutineScheduler,
 };
 
 #[derive(Debug, Parser)]
@@ -86,6 +89,8 @@ struct Args {
     delegation: DelegationArgs,
     #[command(flatten)]
     secrets: SecretsArgs,
+    #[command(flatten)]
+    attachments: AttachmentArgs,
     /// Price of the model, in micro-units per million input tokens (0 for a local model).
     #[arg(
         long = "llm-price-input",
@@ -153,6 +158,23 @@ async fn main() -> anyhow::Result<()> {
         None => tracing::warn!(
             "SECRETS_KEY is unset: the organizations' provider keys cannot be read, every run uses the default endpoint"
         ),
+    }
+    match args.attachments.s3().map_err(anyhow::Error::msg)? {
+        Some(s3) => {
+            let store = S3AttachmentStore::new(&S3Config {
+                endpoint: s3.endpoint,
+                bucket: s3.bucket,
+                access_key: s3.access_key,
+                secret_key: s3.secret_key,
+                region: s3.region,
+            })
+            .context("building the attachment storage client")?;
+            usecase = usecase.with_attachments(
+                AttachmentStorage::S3(store),
+                args.attachments.hard_max_bytes,
+            );
+        }
+        None => tracing::warn!("S3_* is unset: free attachments are not swept"),
     }
     let bus = IggyEventBus::connect(&args.iggy)
         .await
@@ -249,6 +271,9 @@ async fn main() -> anyhow::Result<()> {
         }
     };
     let inbox = InboxProjector::new(usecase.clone());
+    let attachment_sweep = usecase
+        .attachments_enabled()
+        .then(|| AttachmentSweeper::new(usecase.clone()));
     let execution = ExecutePipeline::new(
         usecase,
         executor,
@@ -283,7 +308,7 @@ async fn main() -> anyhow::Result<()> {
     let relay = OutboxRelay::new(pool, bus, OutboxRelayConfig::default());
     let mut relay_stop = stopped.clone();
     let identities_stopped = stopped.clone();
-    let (relayed, orchestrated, (), (), (), (), ()) = tokio::join!(
+    let (relayed, orchestrated, (), (), (), (), (), ()) = tokio::join!(
         relay.run(async move {
             let _ = relay_stop.wait_for(|stop| *stop).await;
         }),
@@ -295,7 +320,12 @@ async fn main() -> anyhow::Result<()> {
                 identities.run(identities_stopped).await;
             }
         },
-        inbox.run(stopped),
+        inbox.run(stopped.clone()),
+        async move {
+            if let Some(sweeper) = attachment_sweep {
+                sweeper.run(stopped).await;
+            }
+        },
         async move {
             matos_telemetry::shutdown_signal().await;
             tracing::info!("worker stopping");

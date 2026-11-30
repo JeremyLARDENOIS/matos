@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE cards SET created_by_run = NULL\n             WHERE created_by_run IN (SELECT id FROM runs WHERE card_id = $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "67278416ad0496029adeffc2e19284780b0946e144b5dbd34d202a59a993da0d"
+}
