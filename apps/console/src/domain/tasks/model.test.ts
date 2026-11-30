@@ -19,6 +19,7 @@ const card = (
 	labels: [],
 	repositories: [],
 	acceptance_criteria: [],
+	attachments: [],
 	priority: 'normal',
 	created_at: '2026-11-18T10:00:00Z',
 	updated_at: '2026-11-18T10:00:00Z',

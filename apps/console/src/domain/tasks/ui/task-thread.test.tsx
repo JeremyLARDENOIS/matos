@@ -59,3 +59,43 @@ describe('ThreadMessage delivery', () => {
 		expect(screen.queryByRole('button', { name: 'Réessayer' })).toBeNull()
 	})
 })
+
+describe('ThreadMessage attachments', () => {
+	it('lists the attachments under the text', () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => new Response(new Blob(['x']), { status: 200 })),
+		)
+		message({
+			attachments: [
+				{
+					id: 'att-1',
+					name: 'rapport.pdf',
+					media_type: 'application/pdf',
+					size_bytes: 3,
+					created_at: at,
+				},
+			],
+		})
+		expect(
+			screen.getByRole('button', { name: 'Ouvrir rapport.pdf' }),
+		).toBeTruthy()
+		vi.unstubAllGlobals()
+	})
+
+	it('hides them while the message is not delivered', () => {
+		message({
+			delivery: 'pending',
+			attachments: [
+				{
+					id: 'att-1',
+					name: 'rapport.pdf',
+					media_type: 'application/pdf',
+					size_bytes: 3,
+					created_at: at,
+				},
+			],
+		})
+		expect(screen.queryByRole('list', { name: 'Pièces jointes' })).toBeNull()
+	})
+})

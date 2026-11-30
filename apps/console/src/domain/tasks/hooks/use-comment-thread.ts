@@ -101,6 +101,7 @@ function settle(
 		author_subject: posted.author_subject,
 		body: posted.body,
 		created_at: posted.created_at,
+		attachments: posted.attachments,
 	}
 	retire(tempId)
 	patchComments(client, cardId, (comments) => {
@@ -162,6 +163,19 @@ function currentSubject(client: QueryClient): string {
 	return me?.subject ?? ''
 }
 
+function placeholders(
+	ids: ReadonlyArray<string>,
+): Schemas.AttachmentResponse[] {
+	const now = new Date().toISOString()
+	return ids.map((id) => ({
+		id,
+		name: '',
+		media_type: '',
+		size_bytes: 0,
+		created_at: now,
+	}))
+}
+
 function tempIdentifier(): string {
 	return `pending-${crypto.randomUUID()}`
 }
@@ -198,6 +212,7 @@ export function useCommentCard() {
 				id: tempId,
 				author_subject: currentSubject(client),
 				body: vars.body.body,
+				attachments: placeholders(vars.body.attachment_ids ?? []),
 				created_at: new Date().toISOString(),
 				pending: true,
 				...(vars.body.interrupt ? { interrupt: true } : {}),
@@ -242,6 +257,9 @@ export function useRetryComment() {
 				body: {
 					body: entry.body,
 					...(entry.interrupt ? { interrupt: true } : {}),
+					...((entry.attachments?.length ?? 0) > 0
+						? { attachment_ids: (entry.attachments ?? []).map((a) => a.id) }
+						: {}),
 				},
 			})
 		},

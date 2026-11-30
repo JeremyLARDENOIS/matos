@@ -40,6 +40,7 @@ const PATHS = [
 	'/settings/models',
 	'/settings/integrations',
 	'/settings/integrations/github',
+	'/settings/organization',
 ] as const
 
 /** Monte `ui` dans un routeur mémoire positionné sur `path`. */

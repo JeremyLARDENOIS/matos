@@ -33,6 +33,7 @@ const server = (
 	id,
 	author_subject: 'sub-1',
 	body,
+	attachments: [],
 	created_at: createdAt,
 })
 
@@ -85,6 +86,26 @@ afterEach(() => {
 })
 
 describe('useCommentCard', () => {
+	it('keeps the attachment ids on the pending comment', async () => {
+		const { client, wrapper, fetchMock } = setup({
+			[COMMENTS]: server('real-1', 'salut', '2030-01-01T00:00:00Z'),
+		})
+		const release = gate(fetchMock)
+		const { result } = renderHook(() => useCommentCard(), { wrapper })
+		act(() =>
+			result.current.mutate({
+				path: { card_id: ID },
+				body: { body: 'salut', attachment_ids: ['att-1'] },
+			}),
+		)
+		await waitFor(() => expect(commentsOf(client)).toHaveLength(1))
+		expect(commentsOf(client)[0]?.attachments.map((a) => a.id)).toEqual([
+			'att-1',
+		])
+		release()
+		await waitFor(() => expect(result.current.isSuccess).toBe(true))
+	})
+
 	it('shows a pending comment at once, then the server comment replaces it', async () => {
 		const posted = server('real-1', 'salut', '2030-01-01T00:00:00Z')
 		const { client, wrapper, fetchMock } = setup({ [COMMENTS]: posted })
@@ -148,6 +169,7 @@ describe('mergeLocalComments', () => {
 		id: 'pending-1',
 		author_subject: 'sub-1',
 		body: 'hello',
+		attachments: [],
 		created_at: '2030-01-01T00:00:00.000Z',
 		...extra,
 	})
@@ -179,6 +201,7 @@ describe('useRetryComment', () => {
 		id: 'pending-9',
 		author_subject: 'sub-1',
 		body: 'perdu',
+		attachments: [],
 		created_at: '2030-01-01T00:00:00.000Z',
 		failed: true,
 		interrupt: true,
@@ -208,6 +231,33 @@ describe('useRetryComment', () => {
 		expect(jsonBody(fetchMock, 'POST', `${PATH}/comments`)).toEqual({
 			body: 'perdu',
 			interrupt: true,
+		})
+	})
+
+	it('resends the attachments of the failed comment', async () => {
+		const withFile: PendingComment = {
+			...failed,
+			attachments: [
+				{
+					id: 'att-1',
+					name: '',
+					media_type: '',
+					size_bytes: 0,
+					created_at: '2030-01-01T00:00:00.000Z',
+				},
+			],
+		}
+		const { wrapper, fetchMock } = setup(
+			{ [COMMENTS]: server('real-9', 'perdu', '2030-01-01T00:00:05Z') },
+			[withFile],
+		)
+		const { result } = renderHook(() => useRetryComment(), { wrapper })
+		act(() => result.current.mutate({ cardId: ID, tempId: 'pending-9' }))
+		await waitFor(() => expect(result.current.isSuccess).toBe(true))
+		expect(jsonBody(fetchMock, 'POST', `${PATH}/comments`)).toEqual({
+			body: 'perdu',
+			interrupt: true,
+			attachment_ids: ['att-1'],
 		})
 	})
 
@@ -241,6 +291,7 @@ describe('discardFailedComment', () => {
 				id: 'pending-1',
 				author_subject: 'sub-1',
 				body: 'a',
+				attachments: [],
 				created_at: '2030-01-01T00:00:00Z',
 				failed: true,
 			},
@@ -248,6 +299,7 @@ describe('discardFailedComment', () => {
 				id: 'pending-2',
 				author_subject: 'sub-1',
 				body: 'b',
+				attachments: [],
 				created_at: '2030-01-01T00:00:00Z',
 				pending: true,
 			},

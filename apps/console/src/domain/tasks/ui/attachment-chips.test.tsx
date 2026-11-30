@@ -1,0 +1,155 @@
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { api } from '#/api'
+import {
+	DraftChips,
+	MessageAttachments,
+} from '#/domain/tasks/ui/attachment-chips'
+import { clearAuth, setAuth } from '#/store/auth.store'
+
+const att = (id: string, name: string, media_type: string) => ({
+	id,
+	name,
+	media_type,
+	size_bytes: 10,
+	created_at: '2026-11-01T00:00:00Z',
+})
+
+const content = (type: string) =>
+	vi.fn(
+		async () =>
+			new Response(new Blob(['bytes'], { type }), {
+				status: 200,
+				headers: { 'Content-Type': type },
+			}),
+	)
+
+beforeEach(() => {
+	api.setBaseUrl('http://api.test')
+	setAuth({ accessToken: 'tok', isAuthenticated: true })
+	URL.createObjectURL = vi.fn(() => 'blob:content')
+	URL.revokeObjectURL = vi.fn()
+})
+
+afterEach(() => {
+	cleanup()
+	vi.unstubAllGlobals()
+	clearAuth()
+})
+
+describe('DraftChips', () => {
+	it('shows a thumbnail with a remove button, and a PDF chip with its name', () => {
+		const onRemove = vi.fn()
+		render(
+			<DraftChips
+				onRemove={onRemove}
+				drafts={[
+					{
+						key: 'a',
+						name: 'photo.png',
+						mediaType: 'image/png',
+						preview: 'blob:p',
+						status: 'ready',
+					},
+					{
+						key: 'b',
+						name: 'rapport.pdf',
+						mediaType: 'application/pdf',
+						preview: null,
+						status: 'uploading',
+					},
+				]}
+			/>,
+		)
+		expect(screen.getByRole('img', { name: 'photo.png' })).toBeTruthy()
+		expect(screen.getByText('rapport.pdf')).toBeTruthy()
+		expect(screen.getByText('Envoi de rapport.pdf…')).toBeTruthy()
+		fireEvent.click(screen.getByRole('button', { name: 'Retirer photo.png' }))
+		expect(onRemove).toHaveBeenCalledWith('a')
+	})
+
+	it('says why a file was refused', () => {
+		render(
+			<DraftChips
+				onRemove={() => {}}
+				drafts={[
+					{
+						key: 'a',
+						name: 'gros.pdf',
+						mediaType: 'application/pdf',
+						preview: null,
+						status: 'failed',
+						message: 'Fichier trop volumineux : 10 Mio au maximum.',
+					},
+				]}
+			/>,
+		)
+		expect(
+			screen
+				.getByText('gros.pdf : Fichier trop volumineux : 10 Mio au maximum.')
+				.getAttribute('role'),
+		).toBe('alert')
+	})
+})
+
+describe('MessageAttachments', () => {
+	it('fetches an image with the bearer and opens it larger on click', async () => {
+		const fetchMock = content('image/png')
+		vi.stubGlobal('fetch', fetchMock)
+		render(
+			<MessageAttachments
+				attachments={[att('att-1', 'photo.png', 'image/png')]}
+			/>,
+		)
+		const thumb = await screen.findByRole('img', { name: 'photo.png' })
+		expect(thumb.getAttribute('src')).toBe('blob:content')
+		const [url, init] = fetchMock.mock.calls[0] as unknown as [URL, RequestInit]
+		expect(String(url)).toContain('/api/v1/attachments/att-1/content')
+		expect(String(url)).not.toContain('tok')
+		expect((init.headers as Headers).get('Authorization')).toBe('Bearer tok')
+		fireEvent.click(screen.getByRole('button', { name: 'Agrandir photo.png' }))
+		expect(
+			await screen.findByRole('dialog', { name: 'photo.png' }),
+		).toBeTruthy()
+	})
+
+	it('opens a PDF in a new tab only when clicked', async () => {
+		const fetchMock = content('application/pdf')
+		vi.stubGlobal('fetch', fetchMock)
+		const tab = { location: { href: '' }, close: vi.fn() }
+		const open = vi.fn(() => tab)
+		vi.stubGlobal('open', open)
+		render(
+			<MessageAttachments
+				attachments={[att('att-2', 'rapport.pdf', 'application/pdf')]}
+			/>,
+		)
+		expect(fetchMock).not.toHaveBeenCalled()
+		fireEvent.click(screen.getByRole('button', { name: 'Ouvrir rapport.pdf' }))
+		await waitFor(() => expect(tab.location.href).toBe('blob:content'))
+		expect(open).toHaveBeenCalledWith('', '_blank')
+	})
+
+	it('revokes the blob URL when unmounted', async () => {
+		vi.stubGlobal('fetch', content('image/png'))
+		const { unmount } = render(
+			<MessageAttachments
+				attachments={[att('att-1', 'photo.png', 'image/png')]}
+			/>,
+		)
+		await screen.findByRole('img', { name: 'photo.png' })
+		unmount()
+		expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:content')
+	})
+
+	it('renders nothing without attachments', () => {
+		const { container } = render(<MessageAttachments attachments={[]} />)
+		expect(container.firstChild).toBeNull()
+	})
+})

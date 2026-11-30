@@ -100,6 +100,18 @@ export function useCreateCard() {
 	})
 }
 
+export function useDeleteCard() {
+	const client = useQueryClient()
+	return useMutation({
+		...tanstackApi.mutation('delete', '/api/v1/cards/{card_id}')
+			.mutationOptions,
+		onSuccess: () =>
+			client.invalidateQueries({
+				predicate: (query) => keyId(query.queryKey) === LIST_ID,
+			}),
+	})
+}
+
 export function useUpdateCard() {
 	const client = useQueryClient()
 	const base = tanstackApi.mutation(

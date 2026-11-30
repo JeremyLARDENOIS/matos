@@ -1,11 +1,13 @@
 import { type QueryClient, useQueryClient } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import {
 	ArrowDown,
 	ArrowUp,
 	ClipboardList,
+	Ellipsis,
 	Layers,
 	RotateCcw,
+	Trash2,
 } from 'lucide-react'
 import {
 	type ReactNode,
@@ -19,12 +21,20 @@ import { InlineAlert } from '#/components/layout/inline-alert'
 import { useNotice } from '#/components/layout/notice'
 import { Page } from '#/components/layout/page'
 import { Button } from '#/components/ui/button'
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+} from '#/components/ui/dropdown-menu'
 import { Skeleton } from '#/components/ui/skeleton'
 import { hueOf } from '#/domain/agent-team/agent-identity'
 import { useTeamAgents } from '#/domain/agent-team/hooks/use-team-agents'
 import { TaskPlanPanel } from '#/domain/approvals/feature/task-plan-panel'
 import { useMe } from '#/domain/identity/hooks/use-me'
 import { useProjects } from '#/domain/projects/hooks/use-projects'
+import { ConfirmDialog } from '#/domain/routines/ui/confirm-dialog'
+import { deleteTaskMessage } from '#/domain/tasks/attachments'
 import {
 	RunDetails,
 	RunStatusPanel,
@@ -41,10 +51,12 @@ import {
 	useRefreshCard,
 	useRunCardAgent,
 } from '#/domain/tasks/hooks/use-agent-run'
+import { useAttachmentDrafts } from '#/domain/tasks/hooks/use-attachment-drafts'
 import {
 	useCancelRun,
 	useIsCancelling,
 } from '#/domain/tasks/hooks/use-cancel-run'
+import { cardDetailFilters } from '#/domain/tasks/hooks/use-comment-thread'
 import { useRunningCardIds } from '#/domain/tasks/hooks/use-running-cards'
 import {
 	discardFailedComment,
@@ -52,6 +64,7 @@ import {
 	useCard,
 	useCards,
 	useCommentCard,
+	useDeleteCard,
 	useRetryComment,
 	useUpdateCard,
 } from '#/domain/tasks/hooks/use-tasks'
@@ -70,6 +83,8 @@ import { AgentMenu } from '#/domain/tasks/ui/agent-menu'
 import { StopButton } from '#/domain/tasks/ui/agent-turn'
 import { isAgentComment, placeRuns } from '#/domain/tasks/ui/agent-turn-model'
 import { AttachMenu } from '#/domain/tasks/ui/attach-menu'
+import { DraftChips } from '#/domain/tasks/ui/attachment-chips'
+import { fileGestures } from '#/domain/tasks/ui/composer-files'
 import { EditableTitle } from '#/domain/tasks/ui/editable-title'
 import {
 	RepositoryAvatar,
@@ -163,6 +178,10 @@ export function TaskPage({ pathId }: Props) {
 	const projects = useProjects(false).data?.items ?? []
 	const me = useMe().data
 	const comment = useCommentCard()
+	const files = useAttachmentDrafts()
+	const deleteCard = useDeleteCard()
+	const navigate = useNavigate()
+	const [confirmDelete, setConfirmDelete] = useState(false)
 	const interrupt = useInterruptCard()
 	const relaunch = useRunCardAgent()
 	const refresh = useRefreshCard()
@@ -299,12 +318,18 @@ export function TaskPage({ pathId }: Props) {
 
 	const send = (interrupt: boolean) => {
 		const body = draft.trim()
-		if (!body) return
+		if (!body || files.pending) return
+		const ids = files.ids
 		setDraft('')
+		files.reset()
 		comment
 			.mutateAsync({
 				path: { card_id: task.id },
-				body: interrupt ? { body, interrupt: true } : { body },
+				body: {
+					body,
+					...(interrupt ? { interrupt: true } : {}),
+					...(ids.length > 0 ? { attachment_ids: ids } : {}),
+				},
 			})
 			.then((posted) => adopt(posted.agent_run))
 			.catch(() => undefined)
@@ -382,6 +407,18 @@ export function TaskPage({ pathId }: Props) {
 			},
 		)
 
+	const removeTask = () =>
+		deleteCard.mutate(
+			{ path: { card_id: task.id } },
+			{
+				onSuccess: () => {
+					void navigate({ to: '/tasks', search: { vue: 'liste', q: '' } })
+					client.removeQueries(cardDetailFilters(task.id))
+				},
+				onError: (error) => notify(deleteTaskMessage(error)),
+			},
+		)
+
 	const changeTitle = (title: string) =>
 		update.mutate(
 			{
@@ -440,6 +477,23 @@ export function TaskPage({ pathId }: Props) {
 									<span className="mt-1.5 shrink-0 font-mono text-[13px] text-muted-foreground">
 										{task.shortId}
 									</span>
+									<DropdownMenu>
+										<DropdownMenuTrigger
+											aria-label="Actions de la tâche"
+											className="mt-1 grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+										>
+											<Ellipsis aria-hidden="true" className="size-4" />
+										</DropdownMenuTrigger>
+										<DropdownMenuContent align="end" className="w-48">
+											<DropdownMenuItem
+												variant="destructive"
+												onSelect={() => setConfirmDelete(true)}
+											>
+												<Trash2 aria-hidden="true" />
+												Supprimer la tâche
+											</DropdownMenuItem>
+										</DropdownMenuContent>
+									</DropdownMenu>
 								</div>
 								<TaskMeta
 									task={task}
@@ -491,6 +545,7 @@ export function TaskPage({ pathId }: Props) {
 										)}
 										body={task.note}
 										at={task.card.created_at}
+										attachments={task.card.attachments}
 										plain
 									/>
 								) : null}
@@ -507,6 +562,7 @@ export function TaskPage({ pathId }: Props) {
 											speaker={speakerOf(item.comment, team, me, agentOf)}
 											body={item.comment.body}
 											at={item.comment.created_at}
+											attachments={item.comment.attachments}
 											activity={
 												item.runs.length > 0
 													? item.runs.map((run) => (
@@ -591,8 +647,14 @@ export function TaskPage({ pathId }: Props) {
 								event.preventDefault()
 								send(false)
 							}}
+							{...fileGestures(files.add)}
 							className="rounded-2xl border bg-card px-4 pt-3 pb-2.5 shadow-sm focus-within:border-[color-mix(in_srgb,var(--primary)_55%,var(--border))]"
 						>
+							<DraftChips
+								drafts={files.drafts}
+								notice={files.notice}
+								onRemove={files.remove}
+							/>
 							<textarea
 								aria-label="Message"
 								placeholder={
@@ -631,6 +693,7 @@ export function TaskPage({ pathId }: Props) {
 									repos={repositories}
 									onRepos={changeRepositories}
 									maxRepos={1 + MAX_EXTRA_REPOSITORIES}
+									onFiles={files.add}
 								/>
 								{task.card.project ? (
 									<span className="inline-flex h-6 items-center rounded-full bg-secondary px-2 text-xs text-secondary-foreground">
@@ -670,6 +733,7 @@ export function TaskPage({ pathId }: Props) {
 									<button
 										type="submit"
 										aria-label="Envoyer"
+										disabled={files.pending}
 										aria-keyshortcuts="Control+Enter Meta+Enter"
 										title="Envoyer (⌘ Entrée)"
 										className="grid size-8 cursor-pointer place-items-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
@@ -682,6 +746,14 @@ export function TaskPage({ pathId }: Props) {
 					</div>
 				</section>
 			</div>
+			<ConfirmDialog
+				open={confirmDelete}
+				title="Supprimer la tâche ?"
+				description="La tâche, ses commentaires et ses pièces jointes seront supprimés définitivement."
+				confirmLabel="Supprimer la tâche"
+				onOpenChange={setConfirmDelete}
+				onConfirm={removeTask}
+			/>
 			<Toast message={message} />
 		</>
 	)

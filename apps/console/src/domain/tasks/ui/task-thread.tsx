@@ -1,9 +1,11 @@
 import { Check, ChevronDown, Copy, GitPullRequestDraft } from 'lucide-react'
 import { type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react'
+import type { Schemas } from '#/api/api.client'
 import { Markdown } from '#/components/markdown'
 import { relativeAge } from '#/domain/dashboard/format'
 import { pullRequestLinks } from '#/domain/tasks/pull-request'
 import { AgentAvatar } from '#/domain/tasks/ui/agent-chip'
+import { MessageAttachments } from '#/domain/tasks/ui/attachment-chips'
 import { useCopyToClipboard } from '#/hooks/use-copy-to-clipboard'
 import { cn } from '#/lib/utils'
 
@@ -137,6 +139,7 @@ interface MessageProps {
 	at: string
 	/** Le texte brut de la description, sans Markdown. */
 	plain?: boolean
+	attachments?: ReadonlyArray<Schemas.AttachmentResponse>
 	delivery?: 'pending' | 'failed'
 	queued?: boolean
 	/** Les actions de l'agent, sous son nom et avant son message. */
@@ -206,6 +209,7 @@ export function ThreadMessage({
 	body,
 	at,
 	plain = false,
+	attachments,
 	delivery,
 	queued = false,
 	activity,
@@ -216,7 +220,7 @@ export function ThreadMessage({
 	const agent = speaker.kind === 'agent'
 	const mine = speaker.kind === 'human' && speaker.mine
 	const content = plain ? (
-		<p className="m-0 whitespace-pre-wrap">{body}</p>
+		<p className="m-0 text-[13px] leading-[1.55] whitespace-pre-wrap">{body}</p>
 	) : (
 		<Markdown source={body} />
 	)
@@ -250,6 +254,9 @@ export function ThreadMessage({
 					) : null}
 				</p>
 				{activity}
+				{delivery ? null : (
+					<MessageAttachments attachments={attachments} end={mine} />
+				)}
 				<div
 					className={cn(
 						'mt-1 text-[14.5px] leading-relaxed',

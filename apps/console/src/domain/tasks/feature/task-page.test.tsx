@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderAtPath } from '#/components/layout/test-router'
 import { TaskPage } from '#/domain/tasks/feature/task-page'
 import { cancellingStore } from '#/domain/tasks/hooks/use-cancel-run'
@@ -71,6 +71,11 @@ const BASE = {
 		card(KID_OPEN, { title: 'Fille ouverte', parent_id: ROOT }),
 	]),
 }
+
+beforeEach(() => {
+	URL.createObjectURL = vi.fn(() => 'blob:preview')
+	URL.revokeObjectURL = vi.fn()
+})
 
 afterEach(() => {
 	realtimeStore.setState(() => ({ state: 'offline' }))
@@ -749,5 +754,161 @@ describe('TaskPage live thread', () => {
 			callsTo(fetchMock, 'GET', `/api/v1/runs/${LIVE_RUN}/events`),
 		).toHaveLength(1)
 		expect(screen.getAllByText('Voici le résultat final')).toHaveLength(1)
+	})
+
+	describe('attachments', () => {
+		const STORED = {
+			id: 'att-1',
+			name: 'photo.png',
+			media_type: 'image/png',
+			size_bytes: 3,
+			created_at: '2026-11-01T00:00:00Z',
+		}
+
+		it('shows the attachments of the description and of a comment', async () => {
+			const pdf = {
+				...STORED,
+				id: 'att-2',
+				name: 'rapport.pdf',
+				media_type: 'application/pdf',
+			}
+			mockApi({
+				...BASE,
+				[`GET /api/v1/cards/${ROOT}`]: {
+					card: { ...root, attachments: [pdf] },
+					comments: [
+						{
+							id: 'cm1',
+							author_subject: 'user-1',
+							body: 'Voir la capture',
+							attachments: [{ ...STORED, name: 'capture.png' }],
+							created_at: new Date().toISOString(),
+						},
+					],
+					runs: [],
+				},
+				'GET /api/v1/attachments/att-1/content': { status: 200, body: 'x' },
+			})
+			await open(ROOT)
+			expect(
+				await screen.findByRole('button', { name: 'Ouvrir rapport.pdf' }),
+			).toBeTruthy()
+			expect(
+				await screen.findByRole('button', { name: 'Agrandir capture.png' }),
+			).toBeTruthy()
+		})
+
+		it('sends the uploaded files with the reply', async () => {
+			const fetchMock = mockApi({
+				...BASE,
+				'POST /api/v1/attachments': { status: 201, body: STORED },
+				[`POST /api/v1/cards/${ROOT}/comments`]: {
+					status: 201,
+					body: {
+						id: 'cm2',
+						author_subject: 'user-1',
+						body: 'Voici',
+						attachments: [STORED],
+						created_at: new Date().toISOString(),
+					},
+				},
+			})
+			await open(ROOT)
+			const field = await screen.findByRole('textbox', { name: 'Message' })
+			fireEvent.change(screen.getByLabelText('Choisir des fichiers'), {
+				target: {
+					files: [new File(['x'], 'photo.png', { type: 'image/png' })],
+				},
+			})
+			await screen.findByRole('img', { name: 'photo.png' })
+			await changeField(field, { target: { value: 'Voici' } })
+			const send = screen.getByRole('button', { name: 'Envoyer' })
+			await waitFor(() => expect(send.hasAttribute('disabled')).toBe(false))
+			fireEvent.click(send)
+			await waitFor(() =>
+				expect(
+					jsonBody(fetchMock, 'POST', `/api/v1/cards/${ROOT}/comments`),
+				).toEqual({ body: 'Voici', attachment_ids: ['att-1'] }),
+			)
+			await waitFor(() =>
+				expect(
+					screen.queryByRole('button', { name: 'Retirer photo.png' }),
+				).toBeNull(),
+			)
+		})
+	})
+
+	describe('delete', () => {
+		const openMenu = async () => {
+			const user = userEvent.setup()
+			await user.click(
+				await screen.findByRole('button', { name: 'Actions de la tâche' }),
+			)
+			await user.click(
+				await screen.findByRole('menuitem', { name: 'Supprimer la tâche' }),
+			)
+		}
+
+		it('asks for a confirmation that mentions the attachments, then deletes and goes back to the list', async () => {
+			const fetchMock = mockApi({
+				...BASE,
+				[`DELETE /api/v1/cards/${ROOT}`]: { status: 204, body: undefined },
+			})
+			const { router } = await open(ROOT)
+			await openMenu()
+			const dialog = await screen.findByRole('alertdialog')
+			expect(within(dialog).getByText(/pièces jointes/)).toBeTruthy()
+			expect(
+				fetchMock.mock.calls.some(([, init]) => init?.method === 'DELETE'),
+			).toBe(false)
+			fireEvent.click(
+				within(dialog).getByRole('button', { name: 'Supprimer la tâche' }),
+			)
+			await waitFor(() => expect(router.state.location.pathname).toBe('/tasks'))
+			expect(
+				fetchMock.mock.calls.some(
+					([url, init]) =>
+						String(url).endsWith(`/api/v1/cards/${ROOT}`) &&
+						init?.method === 'DELETE',
+				),
+			).toBe(true)
+		})
+
+		it('tells to stop the run first when the server answers 409', async () => {
+			mockApi({
+				...BASE,
+				[`DELETE /api/v1/cards/${ROOT}`]: {
+					status: 409,
+					body: { code: 'run_active', message: 'x', status: 409 },
+				},
+			})
+			const { router } = await open(ROOT)
+			await openMenu()
+			fireEvent.click(
+				within(await screen.findByRole('alertdialog')).getByRole('button', {
+					name: 'Supprimer la tâche',
+				}),
+			)
+			expect(
+				await screen.findByText(
+					'Un run est en cours : arrête-le avant de supprimer la tâche.',
+				),
+			).toBeTruthy()
+			expect(router.state.location.pathname).toBe(`/tasks/${ROOT}`)
+		})
+
+		it('cancels without deleting', async () => {
+			const fetchMock = mockApi(BASE)
+			await open(ROOT)
+			await openMenu()
+			fireEvent.click(
+				within(await screen.findByRole('alertdialog')).getByRole('button', {
+					name: 'Annuler',
+				}),
+			)
+			expect(
+				fetchMock.mock.calls.some(([, init]) => init?.method === 'DELETE'),
+			).toBe(false)
+		})
 	})
 })

@@ -80,6 +80,9 @@ export function breadcrumbs(
 	if (pathname.startsWith('/settings/integrations/github')) {
 		return [{ label: 'GitHub' }]
 	}
+	if (pathname.startsWith('/settings/organization')) {
+		return [{ label: 'Réglages' }]
+	}
 	const label = SECTION_LABELS[section] ?? decode(section)
 	if (!id) return [{ label }]
 	if (id === LIST_VIEWS[section]) return [{ label }]

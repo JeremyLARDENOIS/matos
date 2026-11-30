@@ -26,6 +26,7 @@ import { Route as AppAgentsIndexRouteImport } from './routes/_app.agents.index'
 import { Route as AppTasksNouvelleRouteImport } from './routes/_app.tasks.nouvelle'
 import { Route as AppTasksTaskIdRouteImport } from './routes/_app.tasks.$taskId'
 import { Route as AppSourcesNouvelleRouteImport } from './routes/_app.sources.nouvelle'
+import { Route as AppSettingsOrganizationRouteImport } from './routes/_app.settings.organization'
 import { Route as AppRoutinesNouvelleRouteImport } from './routes/_app.routines.nouvelle'
 import { Route as AppMetricsChar123TabChar125RouteImport } from './routes/_app.metrics.{-$tab}'
 import { Route as AppInboxChar123TabChar125RouteImport } from './routes/_app.inbox.{-$tab}'
@@ -124,6 +125,11 @@ const AppTasksTaskIdRoute = AppTasksTaskIdRouteImport.update({
 const AppSourcesNouvelleRoute = AppSourcesNouvelleRouteImport.update({
   id: '/sources/nouvelle',
   path: '/sources/nouvelle',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSettingsOrganizationRoute = AppSettingsOrganizationRouteImport.update({
+  id: '/settings/organization',
+  path: '/settings/organization',
   getParentRoute: () => AppRoute,
 } as any)
 const AppRoutinesNouvelleRoute = AppRoutinesNouvelleRouteImport.update({
@@ -230,6 +236,7 @@ export interface FileRoutesByFullPath {
   '/inbox/{-$tab}': typeof AppInboxChar123TabChar125Route
   '/metrics/{-$tab}': typeof AppMetricsChar123TabChar125Route
   '/routines/nouvelle': typeof AppRoutinesNouvelleRoute
+  '/settings/organization': typeof AppSettingsOrganizationRoute
   '/sources/nouvelle': typeof AppSourcesNouvelleRoute
   '/tasks/$taskId': typeof AppTasksTaskIdRoute
   '/tasks/nouvelle': typeof AppTasksNouvelleRoute
@@ -263,6 +270,7 @@ export interface FileRoutesByTo {
   '/inbox/{-$tab}': typeof AppInboxChar123TabChar125Route
   '/metrics/{-$tab}': typeof AppMetricsChar123TabChar125Route
   '/routines/nouvelle': typeof AppRoutinesNouvelleRoute
+  '/settings/organization': typeof AppSettingsOrganizationRoute
   '/sources/nouvelle': typeof AppSourcesNouvelleRoute
   '/tasks/$taskId': typeof AppTasksTaskIdRoute
   '/tasks/nouvelle': typeof AppTasksNouvelleRoute
@@ -298,6 +306,7 @@ export interface FileRoutesById {
   '/_app/inbox/{-$tab}': typeof AppInboxChar123TabChar125Route
   '/_app/metrics/{-$tab}': typeof AppMetricsChar123TabChar125Route
   '/_app/routines/nouvelle': typeof AppRoutinesNouvelleRoute
+  '/_app/settings/organization': typeof AppSettingsOrganizationRoute
   '/_app/sources/nouvelle': typeof AppSourcesNouvelleRoute
   '/_app/tasks/$taskId': typeof AppTasksTaskIdRoute
   '/_app/tasks/nouvelle': typeof AppTasksNouvelleRoute
@@ -333,6 +342,7 @@ export interface FileRouteTypes {
     | '/inbox/{-$tab}'
     | '/metrics/{-$tab}'
     | '/routines/nouvelle'
+    | '/settings/organization'
     | '/sources/nouvelle'
     | '/tasks/$taskId'
     | '/tasks/nouvelle'
@@ -366,6 +376,7 @@ export interface FileRouteTypes {
     | '/inbox/{-$tab}'
     | '/metrics/{-$tab}'
     | '/routines/nouvelle'
+    | '/settings/organization'
     | '/sources/nouvelle'
     | '/tasks/$taskId'
     | '/tasks/nouvelle'
@@ -400,6 +411,7 @@ export interface FileRouteTypes {
     | '/_app/inbox/{-$tab}'
     | '/_app/metrics/{-$tab}'
     | '/_app/routines/nouvelle'
+    | '/_app/settings/organization'
     | '/_app/sources/nouvelle'
     | '/_app/tasks/$taskId'
     | '/_app/tasks/nouvelle'
@@ -544,6 +556,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSourcesNouvelleRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/settings/organization': {
+      id: '/_app/settings/organization'
+      path: '/settings/organization'
+      fullPath: '/settings/organization'
+      preLoaderRoute: typeof AppSettingsOrganizationRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/routines/nouvelle': {
       id: '/_app/routines/nouvelle'
       path: '/routines/nouvelle'
@@ -667,6 +686,7 @@ interface AppRouteChildren {
   AppInboxChar123TabChar125Route: typeof AppInboxChar123TabChar125Route
   AppMetricsChar123TabChar125Route: typeof AppMetricsChar123TabChar125Route
   AppRoutinesNouvelleRoute: typeof AppRoutinesNouvelleRoute
+  AppSettingsOrganizationRoute: typeof AppSettingsOrganizationRoute
   AppSourcesNouvelleRoute: typeof AppSourcesNouvelleRoute
   AppTasksTaskIdRoute: typeof AppTasksTaskIdRoute
   AppTasksNouvelleRoute: typeof AppTasksNouvelleRoute
@@ -699,6 +719,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppInboxChar123TabChar125Route: AppInboxChar123TabChar125Route,
   AppMetricsChar123TabChar125Route: AppMetricsChar123TabChar125Route,
   AppRoutinesNouvelleRoute: AppRoutinesNouvelleRoute,
+  AppSettingsOrganizationRoute: AppSettingsOrganizationRoute,
   AppSourcesNouvelleRoute: AppSourcesNouvelleRoute,
   AppTasksTaskIdRoute: AppTasksTaskIdRoute,
   AppTasksNouvelleRoute: AppTasksNouvelleRoute,

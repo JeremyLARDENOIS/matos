@@ -13,6 +13,7 @@ import {
 	Plug,
 	Radio,
 	Repeat,
+	Settings,
 	Shield,
 	Sparkles,
 	Users,
@@ -32,6 +33,7 @@ export interface NavItem {
 		| '/sources'
 		| '/connectors/{-$tab}'
 		| '/settings/integrations/github'
+		| '/settings/organization'
 		| '/approvals'
 		| '/audit/{-$tab}'
 		| '/metrics/{-$tab}'
@@ -76,6 +78,7 @@ export const NAV_SECTIONS: ReadonlyArray<NavSection> = [
 			{ to: '/approvals', label: 'Approbations', icon: Shield },
 			{ to: '/audit/{-$tab}', label: 'Audit', icon: History },
 			{ to: '/metrics/{-$tab}', label: 'Métriques', icon: ChartColumn },
+			{ to: '/settings/organization', label: 'Réglages', icon: Settings },
 		],
 	},
 	{

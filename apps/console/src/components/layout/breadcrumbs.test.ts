@@ -16,6 +16,12 @@ describe('breadcrumbs', () => {
 		expect(breadcrumbs('/')).toEqual([{ label: 'Tableau de bord' }])
 	})
 
+	it('names the organization settings page', () => {
+		expect(breadcrumbs('/settings/organization')).toEqual([
+			{ label: 'Réglages' },
+		])
+	})
+
 	it('shows a section page alone, tabs included', () => {
 		expect(breadcrumbs('/tasks')).toEqual([{ label: 'Tâches' }])
 		expect(breadcrumbs('/audit/runs')).toEqual([{ label: 'Audit' }])

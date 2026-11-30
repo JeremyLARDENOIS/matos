@@ -5,12 +5,15 @@ import { useDefaultAgent } from '#/domain/agent-team/hooks/use-default-agent'
 import { useTeamAgents } from '#/domain/agent-team/hooks/use-team-agents'
 import { useProjects } from '#/domain/projects/hooks/use-projects'
 import { rememberHandoff } from '#/domain/tasks/handoff'
+import { useAttachmentDrafts } from '#/domain/tasks/hooks/use-attachment-drafts'
 import { useCreateCard } from '#/domain/tasks/hooks/use-tasks'
 import { MAX_EXTRA_REPOSITORIES } from '#/domain/tasks/run-agent'
 import { taskPathId } from '#/domain/tasks/task-ids'
 import { AgentAvatar } from '#/domain/tasks/ui/agent-chip'
 import { AgentMenu } from '#/domain/tasks/ui/agent-menu'
 import { AttachMenu } from '#/domain/tasks/ui/attach-menu'
+import { DraftChips } from '#/domain/tasks/ui/attachment-chips'
+import { fileGestures } from '#/domain/tasks/ui/composer-files'
 import {
 	RepositoryAvatar,
 	RepositoryBadge,
@@ -68,6 +71,7 @@ export function NewTaskPage({ agentId }: Props) {
 	const projects = useProjects(false).data?.items ?? []
 	const defaultAgent = useDefaultAgent().data?.agent_id ?? undefined
 	const create = useCreateCard()
+	const files = useAttachmentDrafts()
 	const navigate = useNavigate()
 	const [text, setText] = useState('')
 	const [picked, setPicked] = useState<string | null>(null)
@@ -84,7 +88,7 @@ export function NewTaskPage({ agentId }: Props) {
 	const grants =
 		agent && agent.connector_grants.length === 0 ? agent.repository_grants : []
 	const project = projects.find((p) => p.project.id === projectId)?.project
-	const ready = text.trim() !== '' && agent !== undefined
+	const ready = text.trim() !== '' && agent !== undefined && !files.pending
 
 	const send = () => {
 		const request = text.trim()
@@ -101,10 +105,12 @@ export function NewTaskPage({ agentId }: Props) {
 					parent_id: null,
 					repository: repository || null,
 					...(extras.length > 0 ? { extra_repositories: extras } : {}),
+					...(files.ids.length > 0 ? { attachment_ids: files.ids } : {}),
 				},
 			},
 			{
 				onSuccess: (card) => {
+					files.reset()
 					rememberHandoff(card.id, card.agent_run)
 					void navigate({
 						to: '/tasks/$taskId',
@@ -134,8 +140,14 @@ export function NewTaskPage({ agentId }: Props) {
 							event.preventDefault()
 							send()
 						}}
+						{...fileGestures(files.add)}
 						className="rounded-2xl border bg-card px-4 pt-3 pb-2.5 shadow-sm focus-within:border-[color-mix(in_srgb,var(--primary)_55%,var(--border))]"
 					>
+						<DraftChips
+							drafts={files.drafts}
+							notice={files.notice}
+							onRemove={files.remove}
+						/>
 						<textarea
 							aria-label="Demande"
 							// biome-ignore lint/a11y/noAutofocus: la demande est la seule chose à écrire sur cette page
@@ -175,6 +187,7 @@ export function NewTaskPage({ agentId }: Props) {
 									setRepos(next.slice(0, 1 + MAX_EXTRA_REPOSITORIES))
 								}
 								maxRepos={1 + MAX_EXTRA_REPOSITORIES}
+								onFiles={files.add}
 							/>
 							{project ? (
 								<Chip label={project.name} onRemove={() => setProjectId('')} />

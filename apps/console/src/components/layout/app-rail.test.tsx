@@ -117,6 +117,7 @@ describe('AppRail', () => {
 			'Approbations',
 			'Audit',
 			'Métriques',
+			'Réglages',
 			'Fournisseurs LLM',
 		]) {
 			expect(screen.getByRole('link', { name: label })).toBeTruthy()
@@ -193,6 +194,7 @@ describe('AppRail', () => {
 			'Approbations',
 			'Audit',
 			'Métriques',
+			'Réglages',
 			'Fournisseurs LLM',
 		]) {
 			fireEvent.keyDown(nav, { key: 'ArrowDown' })

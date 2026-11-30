@@ -130,6 +130,14 @@ export namespace Schemas {
     next_cursor?: (null | ArtifactId) | undefined;
   };
   export type ArtifactResponse = ArtifactSummaryResponse & Partial<{ content: string | null }>;
+  export type AttachmentLimitResponse = { max_bytes: number };
+  export type AttachmentResponse = {
+    created_at: string;
+    id: string;
+    media_type: string;
+    name: string;
+    size_bytes: number;
+  };
   export type AuditActorResponse = { id?: (string | null) | undefined; kind: ActorKindDto; name: string };
   export type SeverityDto = "critical" | "warning" | "info" | "success" | "created";
   export type AuditEventResponse = {
@@ -179,6 +187,7 @@ export namespace Schemas {
     acceptance_criteria: Array<CriterionDto>;
     assignee_agent_id?: (null | AgentId) | undefined;
     assignee_subject?: (string | null) | undefined;
+    attachments: Array<AttachmentResponse>;
     client?: (null | ClientRefResponse) | undefined;
     column: ColumnDto;
     created_at: string;
@@ -201,6 +210,7 @@ export namespace Schemas {
     version: number;
   };
   export type CommentResponse = {
+    attachments: Array<AttachmentResponse>;
     author_actor?: (string | null) | undefined;
     author_subject: string;
     body: string;
@@ -274,7 +284,11 @@ export namespace Schemas {
   };
   export type ClientListItemResponse = { client: ClientResponse; open_cards: number; project_count: number };
   export type ClientListResponse = { items: Array<ClientListItemResponse> };
-  export type CommentCardRequest = { body: string; interrupt?: boolean | undefined };
+  export type CommentCardRequest = {
+    attachment_ids?: Array<string> | undefined;
+    body: string;
+    interrupt?: boolean | undefined;
+  };
   export type ConnectGithubRequest = { code: string; installation_id: number; state: string };
   export type ConnectGithubUserRequest = { code: string; state: string };
   export type ConversationId = string;
@@ -318,6 +332,7 @@ export namespace Schemas {
   export type CostsResponse = { rows: Array<CostRowResponse>; total: CostTotals };
   export type CreateCardRequest = {
     assignee_agent_id?: (null | AgentId) | undefined;
+    attachment_ids?: Array<string> | undefined;
     client_id?: (null | ClientId) | undefined;
     description?: (string | null) | undefined;
     extra_repositories?: Array<string> | undefined;
@@ -805,6 +820,7 @@ export namespace Schemas {
   };
   export type SaveBudgetsRequest = Partial<{ agents: Array<AgentLimitRequest>; organization: null | LimitRequest }>;
   export type SendMessageRequest = Partial<{ message: string | null }>;
+  export type SetAttachmentLimitRequest = { max_bytes: number };
   export type SetDefaultAgentRequest = Partial<{ agent_id: null | AgentId }>;
   export type SetGithubPersonalTokenActiveRequest = { active: boolean };
   export type SkillId = string;
@@ -969,6 +985,7 @@ export namespace Schemas {
     slug: string | null;
   }>;
   export type UpdateTriggerRequest = Partial<{ enabled: boolean | null; schedule: null | ScheduleDto }>;
+  export type UploadAttachmentRequest = { file: string };
   export type UserSpendResponse = {
     cost_micros: number;
     input_tokens: number;
@@ -1181,6 +1198,52 @@ export namespace Endpoints {
       404: Schemas.ApiErrorResponse;
     };
   };
+  export type post_UploadAttachment = {
+    method: "POST";
+    path: "/api/v1/attachments";
+    requestFormat: "form-data";
+    parameters: {
+      body: Schemas.UploadAttachmentRequest;
+    };
+    responses: {
+      201: Schemas.AttachmentResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      413: Schemas.ApiErrorResponse;
+      415: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
+      503: Schemas.ApiErrorResponse;
+    };
+  };
+  export type delete_DeleteAttachment = {
+    method: "DELETE";
+    path: "/api/v1/attachments/{attachment_id}";
+    requestFormat: "json";
+    parameters: {
+      path: { attachment_id: string };
+    };
+    responses: {
+      204: unknown;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
+      409: Schemas.ApiErrorResponse;
+    };
+  };
+  export type get_GetAttachmentContent = {
+    method: "GET";
+    path: "/api/v1/attachments/{attachment_id}/content";
+    requestFormat: "json";
+    parameters: {
+      path: { attachment_id: string };
+    };
+    responses: {
+      200: unknown;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
+    };
+  };
   export type get_ListAuditEvents = {
     method: "GET";
     path: "/api/v1/audit/events";
@@ -1267,6 +1330,22 @@ export namespace Endpoints {
       path: { card_id: string };
     };
     responses: { 200: Schemas.CardDetailResponse; 401: Schemas.ApiErrorResponse; 404: Schemas.ApiErrorResponse };
+  };
+  export type delete_DeleteCard = {
+    method: "DELETE";
+    path: "/api/v1/cards/{card_id}";
+    requestFormat: "json";
+    parameters: {
+      path: { card_id: string };
+    };
+    responses: {
+      204: unknown;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
+      409: Schemas.ApiErrorResponse;
+      500: Schemas.ApiErrorResponse;
+    };
   };
   export type patch_PatchCard = {
     method: "PATCH";
@@ -2078,6 +2157,27 @@ export namespace Endpoints {
     parameters: never;
     responses: { 200: Schemas.ModelCatalogResponse; 401: Schemas.ApiErrorResponse; 403: Schemas.ApiErrorResponse };
   };
+  export type get_GetAttachmentLimit = {
+    method: "GET";
+    path: "/api/v1/organization/attachment-limit";
+    requestFormat: "json";
+    parameters: never;
+    responses: { 200: Schemas.AttachmentLimitResponse; 401: Schemas.ApiErrorResponse };
+  };
+  export type put_SetAttachmentLimit = {
+    method: "PUT";
+    path: "/api/v1/organization/attachment-limit";
+    requestFormat: "json";
+    parameters: {
+      body: Schemas.SetAttachmentLimitRequest;
+    };
+    responses: {
+      200: Schemas.AttachmentLimitResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
+    };
+  };
   export type get_GetDefaultAgent = {
     method: "GET";
     path: "/api/v1/organization/default-agent";
@@ -2854,6 +2954,7 @@ export type EndpointByMethod = {
     "/api/v1/approvals/{approval_id}": Endpoints.get_GetApproval;
     "/api/v1/artifacts": Endpoints.get_ListArtifacts;
     "/api/v1/artifacts/{artifact_id}": Endpoints.get_GetArtifact;
+    "/api/v1/attachments/{attachment_id}/content": Endpoints.get_GetAttachmentContent;
     "/api/v1/audit/events": Endpoints.get_ListAuditEvents;
     "/api/v1/budgets": Endpoints.get_ListBudgets;
     "/api/v1/cards": Endpoints.get_ListCards;
@@ -2879,6 +2980,7 @@ export type EndpointByMethod = {
     "/api/v1/members": Endpoints.get_ListMembers;
     "/api/v1/model-assignments": Endpoints.get_GetModelAssignments;
     "/api/v1/models": Endpoints.get_ListModels;
+    "/api/v1/organization/attachment-limit": Endpoints.get_GetAttachmentLimit;
     "/api/v1/organization/default-agent": Endpoints.get_GetDefaultAgent;
     "/api/v1/projects": Endpoints.get_ListProjects;
     "/api/v1/projects/{project_id}": Endpoints.get_GetProject;
@@ -2907,6 +3009,7 @@ export type EndpointByMethod = {
   };
   post: {
     "/api/v1/approvals/{approval_id}/decide": Endpoints.post_DecideApproval;
+    "/api/v1/attachments": Endpoints.post_UploadAttachment;
     "/api/v1/cards": Endpoints.post_CreateCard;
     "/api/v1/cards/{card_id}/agent-runs": Endpoints.post_RunCardAgent;
     "/api/v1/cards/{card_id}/comments": Endpoints.post_CommentCard;
@@ -2953,11 +3056,25 @@ export type EndpointByMethod = {
     "/hooks/routines/{token}": Endpoints.post_TriggerRoutine;
     "/hooks/sources/{token}": Endpoints.post_ReceiveSourceEvent;
   };
+  delete: {
+    "/api/v1/attachments/{attachment_id}": Endpoints.delete_DeleteAttachment;
+    "/api/v1/cards/{card_id}": Endpoints.delete_DeleteCard;
+    "/api/v1/integration-instances/{id}": Endpoints.delete_ArchiveIntegrationInstance;
+    "/api/v1/integrations/github": Endpoints.delete_DisconnectGithub;
+    "/api/v1/integrations/github/app": Endpoints.delete_DeleteGithubApp;
+    "/api/v1/mcp-connectors/{connector_id}/connection": Endpoints.delete_DisconnectMcpConnector;
+    "/api/v1/me/github": Endpoints.delete_DisconnectMyGithub;
+    "/api/v1/me/github/token": Endpoints.delete_DeleteMyGithubToken;
+    "/api/v1/me/providers/{kind}": Endpoints.delete_DeleteMyProvider;
+    "/api/v1/providers/{kind}": Endpoints.delete_DeleteProvider;
+    "/api/v1/routines/{routine_id}/triggers/{trigger_id}": Endpoints.delete_RemoveRoutineTrigger;
+  };
   put: {
     "/api/v1/budgets": Endpoints.put_SaveBudgets;
     "/api/v1/me/github/token": Endpoints.put_PutMyGithubToken;
     "/api/v1/me/providers/{kind}": Endpoints.put_PutMyProvider;
     "/api/v1/model-assignments": Endpoints.put_PutModelAssignments;
+    "/api/v1/organization/attachment-limit": Endpoints.put_SetAttachmentLimit;
     "/api/v1/organization/default-agent": Endpoints.put_SetDefaultAgent;
     "/api/v1/providers/{kind}": Endpoints.put_PutProvider;
   };
@@ -2975,17 +3092,6 @@ export type EndpointByMethod = {
     "/api/v1/sources/{source_id}": Endpoints.patch_UpdateSource;
     "/api/v1/team/agents/{agent_id}": Endpoints.patch_UpdateTeamAgent;
   };
-  delete: {
-    "/api/v1/integration-instances/{id}": Endpoints.delete_ArchiveIntegrationInstance;
-    "/api/v1/integrations/github": Endpoints.delete_DisconnectGithub;
-    "/api/v1/integrations/github/app": Endpoints.delete_DeleteGithubApp;
-    "/api/v1/mcp-connectors/{connector_id}/connection": Endpoints.delete_DisconnectMcpConnector;
-    "/api/v1/me/github": Endpoints.delete_DisconnectMyGithub;
-    "/api/v1/me/github/token": Endpoints.delete_DeleteMyGithubToken;
-    "/api/v1/me/providers/{kind}": Endpoints.delete_DeleteMyProvider;
-    "/api/v1/providers/{kind}": Endpoints.delete_DeleteProvider;
-    "/api/v1/routines/{routine_id}/triggers/{trigger_id}": Endpoints.delete_RemoveRoutineTrigger;
-  };
 };
 
 // </EndpointByMethod>
@@ -2993,9 +3099,9 @@ export type EndpointByMethod = {
 // <EndpointByMethod.Shorthands>
 export type GetEndpoints = EndpointByMethod["get"];
 export type PostEndpoints = EndpointByMethod["post"];
+export type DeleteEndpoints = EndpointByMethod["delete"];
 export type PutEndpoints = EndpointByMethod["put"];
 export type PatchEndpoints = EndpointByMethod["patch"];
-export type DeleteEndpoints = EndpointByMethod["delete"];
 // </EndpointByMethod.Shorthands>
 
 // <ApiClientTypes>
@@ -3290,6 +3396,37 @@ export class ApiClient {
   }
   // </ApiClient.post>
 
+  // <ApiClient.delete>
+  delete<Path extends keyof DeleteEndpoints, TEndpoint extends DeleteEndpoints[Path]>(
+    path: Path,
+    ...params: MaybeOptionalArg<
+      TEndpoint extends { parameters: infer UParams }
+        ? NotNever<UParams> extends true
+          ? UParams & { overrides?: RequestInit; withResponse?: false; throwOnStatusError?: boolean }
+          : { overrides?: RequestInit; withResponse?: false; throwOnStatusError?: boolean }
+        : { overrides?: RequestInit; withResponse?: false; throwOnStatusError?: boolean }
+    >
+  ): Promise<Extract<InferResponseByStatus<TEndpoint, SuccessStatusCode>, { data: {} }>["data"]>;
+
+  delete<Path extends keyof DeleteEndpoints, TEndpoint extends DeleteEndpoints[Path]>(
+    path: Path,
+    ...params: MaybeOptionalArg<
+      TEndpoint extends { parameters: infer UParams }
+        ? NotNever<UParams> extends true
+          ? UParams & { overrides?: RequestInit; withResponse?: true; throwOnStatusError?: boolean }
+          : { overrides?: RequestInit; withResponse?: true; throwOnStatusError?: boolean }
+        : { overrides?: RequestInit; withResponse?: true; throwOnStatusError?: boolean }
+    >
+  ): Promise<SafeApiResponse<TEndpoint>>;
+
+  delete<Path extends keyof DeleteEndpoints, _TEndpoint extends DeleteEndpoints[Path]>(
+    path: Path,
+    ...params: MaybeOptionalArg<any>
+  ): Promise<any> {
+    return this.request("delete", path, ...params);
+  }
+  // </ApiClient.delete>
+
   // <ApiClient.put>
   put<Path extends keyof PutEndpoints, TEndpoint extends PutEndpoints[Path]>(
     path: Path,
@@ -3351,37 +3488,6 @@ export class ApiClient {
     return this.request("patch", path, ...params);
   }
   // </ApiClient.patch>
-
-  // <ApiClient.delete>
-  delete<Path extends keyof DeleteEndpoints, TEndpoint extends DeleteEndpoints[Path]>(
-    path: Path,
-    ...params: MaybeOptionalArg<
-      TEndpoint extends { parameters: infer UParams }
-        ? NotNever<UParams> extends true
-          ? UParams & { overrides?: RequestInit; withResponse?: false; throwOnStatusError?: boolean }
-          : { overrides?: RequestInit; withResponse?: false; throwOnStatusError?: boolean }
-        : { overrides?: RequestInit; withResponse?: false; throwOnStatusError?: boolean }
-    >
-  ): Promise<Extract<InferResponseByStatus<TEndpoint, SuccessStatusCode>, { data: {} }>["data"]>;
-
-  delete<Path extends keyof DeleteEndpoints, TEndpoint extends DeleteEndpoints[Path]>(
-    path: Path,
-    ...params: MaybeOptionalArg<
-      TEndpoint extends { parameters: infer UParams }
-        ? NotNever<UParams> extends true
-          ? UParams & { overrides?: RequestInit; withResponse?: true; throwOnStatusError?: boolean }
-          : { overrides?: RequestInit; withResponse?: true; throwOnStatusError?: boolean }
-        : { overrides?: RequestInit; withResponse?: true; throwOnStatusError?: boolean }
-    >
-  ): Promise<SafeApiResponse<TEndpoint>>;
-
-  delete<Path extends keyof DeleteEndpoints, _TEndpoint extends DeleteEndpoints[Path]>(
-    path: Path,
-    ...params: MaybeOptionalArg<any>
-  ): Promise<any> {
-    return this.request("delete", path, ...params);
-  }
-  // </ApiClient.delete>
 
   // <ApiClient.request>
   /**
