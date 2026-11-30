@@ -134,14 +134,15 @@ async fn conduct<P: Provider, T: IntegratorTools>(
         role: ChatRole::User,
         text: request.prompt.clone(),
     }];
+    let opening = driver::opening(&history, &request.attachments);
     let mut state = TurnState::default();
     let finished = tokio::time::timeout(
         request.deadline.saturating_add(grace),
-        driver::run(
+        driver::run_from(
             provider,
             &bounded,
             system,
-            &history,
+            opening,
             request.limits,
             &OpenSink,
             &mut state,
@@ -200,9 +201,11 @@ fn cost_micros(kind: ProviderKind, model: &str, usage: &Usage) -> i64 {
 mod tests {
     use std::{sync::Mutex, time::Duration};
 
+    use bytes::Bytes;
     use matos_core::domain::{
+        attachment::MediaType,
         conversation::turn::ToolSpec,
-        integration::intervention::ToolAnswer,
+        integration::intervention::{ModelAttachment, ToolAnswer},
         provider::{ModelRef, ModelTarget, ProviderKind},
     };
     use serde_json::{Value, json};
@@ -276,6 +279,7 @@ mod tests {
                 access: None,
             },
             prompt: "Carte : corriger le devis".into(),
+            attachments: Vec::new(),
             limits,
             deadline,
             traceparent: None,
@@ -339,6 +343,40 @@ mod tests {
         assert_eq!(report.stopped, None);
         let seen = provider.1.lock().unwrap();
         assert_eq!(seen[0].0, [Msg::User("Carte : corriger le devis".into())]);
+    }
+
+    #[tokio::test]
+    async fn the_files_of_the_request_join_the_first_user_message_only() {
+        let provider = Script::of(vec![
+            vec![Step::Call("c1", "list_instances", json!({}))],
+            vec![Step::Text("Vu.")],
+        ]);
+        let backend = Backend::new(Duration::ZERO);
+        let file = ModelAttachment {
+            media_type: MediaType::Png,
+            bytes: Bytes::from_static(b"\x89PNG"),
+        };
+        let mut with_file = roomy();
+        with_file.attachments = vec![file.clone()];
+
+        conduct(
+            &provider,
+            SYSTEM_PROMPT,
+            &with_file,
+            &backend,
+            Duration::from_secs(60),
+        )
+        .await
+        .unwrap();
+
+        let seen = provider.1.lock().unwrap();
+        let expected = Msg::UserWithFiles {
+            text: "Carte : corriger le devis".into(),
+            files: vec![file],
+        };
+        assert_eq!(seen[0].0, std::slice::from_ref(&expected));
+        assert_eq!(seen[1].0[0], expected);
+        assert_eq!(seen[1].0.len(), 3);
     }
 
     #[tokio::test]

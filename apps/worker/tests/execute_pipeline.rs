@@ -11,6 +11,7 @@ use matos_core::{
     ExecuteConfig, ExecutePipeline, Executor, MatosUseCase,
     domain::{
         agent::SecretToken,
+        attachment::Upload,
         authorization::Subject,
         card::{
             Card, Column,
@@ -40,7 +41,11 @@ use matos_core::{
         },
         user_provider::service::PutUserProvider,
     },
-    infrastructure::{crypto::SecretCipher, postgres},
+    infrastructure::{
+        attachment::{AttachmentStorage, MemoryAttachmentStore},
+        crypto::SecretCipher,
+        postgres,
+    },
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -127,7 +132,11 @@ async fn world() -> Option<World> {
     let organization_id = OrganizationId(id);
     let usecase = MatosUseCase::with_test_policies(pool.clone())
         .with_cipher(SecretCipher::new(&[7u8; 32]).unwrap())
-        .with_secrets_cipher(SecretCipher::new(&[9u8; 32]).unwrap());
+        .with_secrets_cipher(SecretCipher::new(&[9u8; 32]).unwrap())
+        .with_attachments(
+            AttachmentStorage::Memory(MemoryAttachmentStore::default()),
+            100 * 1024 * 1024,
+        );
     let installation_id = fresh_installation();
     usecase
         .save_github_app(admin(organization_id), app_of(organization_id))
@@ -759,6 +768,72 @@ async fn the_run_writes_the_pull_request_and_the_member_who_started_it_authors_t
     assert_eq!(output["contribution"], "run");
     let posted = comments(&world.pool, world.card.id).await;
     assert!(!posted[0].2.contains("secours"));
+}
+
+#[tokio::test]
+async fn the_files_of_the_card_reach_the_pod_as_links_and_never_the_prompt() {
+    let Some(world) = world().await else { return };
+    let uploaded = world
+        .usecase
+        .upload_attachment(
+            human(world.organization_id),
+            Upload {
+                name: "devis.pdf".into(),
+                bytes: b"%PDF-1.4 un devis".to_vec().into(),
+            },
+        )
+        .await
+        .unwrap();
+    world
+        .usecase
+        .comment_card_attached(
+            human(world.organization_id),
+            world.card.id,
+            "Voir le devis".into(),
+            vec![uploaded.id],
+        )
+        .await
+        .unwrap();
+    let seen = Seen::default();
+    let specs = Arc::new(Mutex::new(Vec::new()));
+    let runner = recording_runner(no_changes_lines(), specs.clone());
+    let pipeline = pipeline(
+        &world,
+        runner,
+        host(&seen, world.organization_id, world.installation_id),
+    );
+
+    pipeline.execute(world.run_id, None).await.unwrap();
+
+    let spec = specs.lock().unwrap()[0].clone();
+    assert_eq!(spec.attachments.len(), 1);
+    let file = &spec.attachments[0];
+    assert_eq!(file.name, "devis.pdf");
+    assert_eq!(file.media_type, "application/pdf");
+    assert!(file.url.contains(&uploaded.storage_key));
+    assert!(spec.prompt.contains("/workspace/.attachments/"));
+    assert!(spec.prompt.contains("devis.pdf (application/pdf)"));
+    assert!(!spec.prompt.contains(&file.url));
+    assert!(!format!("{spec:?}").contains(&file.url));
+}
+
+#[tokio::test]
+async fn a_run_without_files_has_no_attachment_in_its_spec() {
+    let Some(world) = world().await else { return };
+    let seen = Seen::default();
+    let specs = Arc::new(Mutex::new(Vec::new()));
+    let runner = recording_runner(no_changes_lines(), specs.clone());
+    let pipeline = pipeline(
+        &world,
+        runner,
+        host(&seen, world.organization_id, world.installation_id),
+    );
+
+    pipeline.execute(world.run_id, None).await.unwrap();
+
+    let spec = specs.lock().unwrap()[0].clone();
+    assert!(spec.attachments.is_empty());
+    assert!(!spec.prompt.contains(".attachments"));
 }
 
 #[tokio::test]

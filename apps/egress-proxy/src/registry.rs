@@ -158,7 +158,7 @@ impl From<ProxyError> for Failure {
     }
 }
 
-fn valid_path(decoded: &str) -> bool {
+pub(crate) fn valid_path(decoded: &str) -> bool {
     !decoded.is_empty()
         && decoded.len() <= MAX_PATH_BYTES
         && !decoded.chars().any(|c| c.is_control() || c == '\\')

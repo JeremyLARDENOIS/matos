@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use matos_common::CoreError;
-use matos_core::domain::conversation::turn::ToolSpec;
+use matos_core::domain::{
+    attachment::MediaType, conversation::turn::ToolSpec, integration::intervention::ModelAttachment,
+};
 use serde_json::{Value, json};
 
 use super::{
@@ -46,9 +49,29 @@ fn tool(spec: &ToolSpec) -> Value {
     })
 }
 
+fn file_block(file: &ModelAttachment) -> Value {
+    let kind = match file.media_type {
+        MediaType::Pdf => "document",
+        MediaType::Png | MediaType::Jpeg | MediaType::Webp => "image",
+    };
+    json!({
+        "type": kind,
+        "source": {
+            "type": "base64",
+            "media_type": file.media_type.as_str(),
+            "data": STANDARD.encode(&file.bytes),
+        },
+    })
+}
+
 fn message(message: &Msg) -> Value {
     match message {
         Msg::User(text) => json!({ "role": "user", "content": text }),
+        Msg::UserWithFiles { text, files } => {
+            let mut blocks: Vec<Value> = files.iter().map(file_block).collect();
+            blocks.push(json!({ "type": "text", "text": text }));
+            json!({ "role": "user", "content": blocks })
+        }
         Msg::Assistant { text, calls } => {
             let mut blocks = Vec::new();
             if !text.is_empty() {
@@ -245,7 +268,8 @@ impl Provider for AnthropicStream {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use matos_core::domain::conversation::turn::ToolSpec;
+    use bytes::Bytes;
+    use matos_core::domain::agent::SecretToken;
 
     use super::*;
     use crate::captain::driver::ToolResult;
@@ -385,6 +409,140 @@ mod tests {
             },
         );
         assert!(without.get("tools").is_none() && without.get("tool_choice").is_none());
+    }
+
+    fn with_files(files: Vec<ModelAttachment>) -> Value {
+        let messages = [Msg::UserWithFiles {
+            text: "Carte : le devis".into(),
+            files,
+        }];
+        body(
+            "claude-sonnet-5-5",
+            &ModelRequest {
+                system: "s",
+                messages: &messages,
+                tools: &[],
+                max_tokens: 1,
+            },
+        )
+    }
+
+    #[test]
+    fn an_image_goes_to_the_model_as_a_base64_image_block() {
+        let body = with_files(vec![ModelAttachment {
+            media_type: MediaType::Png,
+            bytes: Bytes::from_static(b"\x89PNG"),
+        }]);
+
+        let content = &body["messages"][0]["content"];
+        assert_eq!(
+            content[0],
+            json!({
+                "type": "image",
+                "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw=="},
+            })
+        );
+        assert_eq!(
+            content[1],
+            json!({"type": "text", "text": "Carte : le devis"})
+        );
+    }
+
+    #[test]
+    fn a_pdf_goes_to_the_model_as_a_base64_document_block() {
+        let body = with_files(vec![
+            ModelAttachment {
+                media_type: MediaType::Pdf,
+                bytes: Bytes::from_static(b"%PDF-"),
+            },
+            ModelAttachment {
+                media_type: MediaType::Webp,
+                bytes: Bytes::from_static(b"RIFF"),
+            },
+        ]);
+
+        let content = &body["messages"][0]["content"];
+        assert_eq!(
+            content[0],
+            json!({
+                "type": "document",
+                "source": {"type": "base64", "media_type": "application/pdf", "data": "JVBERi0="},
+            })
+        );
+        assert_eq!(content[1]["type"], "image");
+        assert_eq!(content[1]["source"]["media_type"], "image/webp");
+        assert_eq!(content[2]["type"], "text");
+    }
+
+    #[test]
+    fn a_message_without_files_stays_a_plain_string() {
+        let messages = [Msg::User("Bonjour".into())];
+        let body = body(
+            "m",
+            &ModelRequest {
+                system: "s",
+                messages: &messages,
+                tools: &[],
+                max_tokens: 1,
+            },
+        );
+        assert_eq!(body["messages"][0]["content"], "Bonjour");
+    }
+
+    #[tokio::test]
+    async fn a_provider_refusal_of_a_file_comes_back_with_its_reason() {
+        let app = axum::Router::new().route(
+            "/v1/messages",
+            axum::routing::post(|| async {
+                (
+                    axum::http::StatusCode::BAD_REQUEST,
+                    json!({"type": "error", "error": {"type": "invalid_request_error", "message": "messages.0.content.0.document.source.base64.data: The PDF specified was not valid."}}).to_string(),
+                )
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let provider = AnthropicStream {
+            api: Api::new(
+                rig_reqwest::reqwest::Client::new(),
+                &url,
+                SecretToken::new("sk-ant-api03-test"),
+            ),
+            model: "claude-sonnet-5-5".into(),
+        };
+        let messages = [Msg::UserWithFiles {
+            text: "t".into(),
+            files: vec![ModelAttachment {
+                media_type: MediaType::Pdf,
+                bytes: Bytes::from_static(b"%PDF-broken"),
+            }],
+        }];
+
+        let error = provider
+            .stream(
+                &ModelRequest {
+                    system: "s",
+                    messages: &messages,
+                    tools: &[],
+                    max_tokens: 1,
+                },
+                &mut Collect(String::new(), true),
+            )
+            .await
+            .unwrap_err();
+
+        let CoreError::Invalid(message) = error else {
+            panic!("invalid expected");
+        };
+        assert!(
+            message.contains("the language model call returned 400"),
+            "{message}"
+        );
+        assert!(
+            message.contains("The PDF specified was not valid."),
+            "{message}"
+        );
     }
 
     #[tokio::test]

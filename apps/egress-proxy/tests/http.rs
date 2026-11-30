@@ -316,6 +316,7 @@ async fn start_with(
             mistral_base: mistral_url,
             github_base: github_url,
             registries: no_registries(),
+            attachments_base: None,
         },
         plain_client(),
     );
@@ -1887,6 +1888,7 @@ async fn the_vibe_stream_is_relayed() {
             mistral_base: mistral_url,
             github_base: github_url,
             registries: no_registries(),
+            attachments_base: None,
         },
         plain_client(),
     );
@@ -2321,6 +2323,7 @@ async fn registries_with(
                 npm_base: npm_url,
                 public_base: public_base.map(str::to_owned),
             },
+            attachments_base: None,
         },
         plain_client(),
     );
@@ -2683,4 +2686,129 @@ async fn a_personal_token_the_member_saved_is_what_receive_pack_is_authenticated
         authorizations(&seen),
         [&personal, &personal, &installation, &installation]
     );
+}
+
+struct Storage {
+    url: String,
+    s3: Log,
+    client: reqwest::Client,
+}
+
+const PRESIGNED: &str = "attachments/matos/org-1/file-1?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=900&X-Amz-Signature=sealed";
+
+async fn storage_with(configured: bool, grant: TaskGrant) -> Storage {
+    let (s3_url, s3) = logged(Router::new().route(
+        "/matos/{org}/{file}",
+        axum::routing::get(|| async {
+            (StatusCode::OK, [("x-amz-request-id", "r1")], "file-bytes")
+        }),
+    ))
+    .await;
+    let proxy = Proxy::with_http(
+        Fake::with(grant),
+        ProxyConfig {
+            anthropic_base: "http://127.0.0.1:1".into(),
+            openai_base: "http://127.0.0.1:1".into(),
+            google_base: "http://127.0.0.1:1".into(),
+            mistral_base: "http://127.0.0.1:1".into(),
+            github_base: "http://127.0.0.1:1".into(),
+            registries: no_registries(),
+            attachments_base: configured.then(|| format!("{s3_url}/ignored/path")),
+        },
+        plain_client(),
+    );
+    Storage {
+        url: serve(router(proxy)).await,
+        s3,
+        client: plain_client(),
+    }
+}
+
+#[tokio::test]
+async fn a_task_downloads_its_file_from_the_s3_host_with_the_query_of_the_presigned_url() {
+    let s = storage_with(true, grant()).await;
+    let response = s
+        .client
+        .get(format!("{}/{PRESIGNED}", s.url))
+        .bearer_auth(TASK_TOKEN)
+        .header("range", "bytes=0-3")
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.text().await.unwrap(), "file-bytes");
+    let seen = Harness::received(&s.s3);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(
+        seen[0].uri,
+        "/matos/org-1/file-1?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=900&X-Amz-Signature=sealed"
+    );
+    assert_eq!(seen[0].headers["range"], "bytes=0-3");
+    assert!(!seen[0].headers.contains_key("authorization"));
+}
+
+#[tokio::test]
+async fn a_download_without_a_known_task_token_never_reaches_s3() {
+    let s = storage_with(true, grant()).await;
+    let anonymous = s
+        .client
+        .get(format!("{}/{PRESIGNED}", s.url))
+        .send()
+        .await
+        .unwrap();
+    let stranger = s
+        .client
+        .get(format!("{}/{PRESIGNED}", s.url))
+        .bearer_auth("another-token")
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(anonymous.status(), 401);
+    assert_eq!(stranger.status(), 401);
+    assert!(Harness::received(&s.s3).is_empty());
+}
+
+#[tokio::test]
+async fn only_a_get_of_a_clean_path_goes_to_s3() {
+    let s = storage_with(true, grant()).await;
+    let put = s
+        .client
+        .put(format!("{}/{PRESIGNED}", s.url))
+        .bearer_auth(TASK_TOKEN)
+        .body("x")
+        .send()
+        .await
+        .unwrap();
+    let hidden_climb = s
+        .client
+        .get(format!("{}/attachments/matos/..%2Fother/x", s.url))
+        .bearer_auth(TASK_TOKEN)
+        .send()
+        .await
+        .unwrap();
+
+    assert!(
+        put.status() == 400 || put.status() == 405,
+        "{}",
+        put.status()
+    );
+    assert_eq!(hidden_climb.status(), 400);
+    assert!(Harness::received(&s.s3).is_empty());
+}
+
+#[tokio::test]
+async fn without_an_s3_endpoint_attachments_are_unavailable() {
+    let s = storage_with(false, grant()).await;
+    let response = s
+        .client
+        .get(format!("{}/{PRESIGNED}", s.url))
+        .bearer_auth(TASK_TOKEN)
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 503);
+    assert!(Harness::received(&s.s3).is_empty());
 }

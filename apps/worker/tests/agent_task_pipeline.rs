@@ -13,6 +13,7 @@ use matos_core::{
         agent::{SecretToken, Usage},
         agent_task::{AgentRunError, AgentRunRefusal, ports::TaskRuntime},
         approval::Verdict,
+        attachment::{MediaType, Upload},
         authorization::Subject,
         card::{
             Card, Column,
@@ -27,7 +28,7 @@ use matos_core::{
             RepositoryIssue, RepositoryListing, RepositoryRef, ports::CodeHost,
         },
         integration::intervention::{
-            IntegratorReport, IntegratorRequest, IntegratorTools, ToolAnswer,
+            IntegratorReport, IntegratorRequest, IntegratorTools, ModelAttachment, ToolAnswer,
         },
         mcp::{
             CodeExchange, Discovery, RefreshExchange, TokenSet, ToolInfo, ToolOutput,
@@ -38,7 +39,11 @@ use matos_core::{
         skill::service::CreateSkill,
         user_provider::service::PutUserProvider,
     },
-    infrastructure::{crypto::SecretCipher, postgres},
+    infrastructure::{
+        attachment::{AttachmentStorage, MemoryAttachmentStore},
+        crypto::SecretCipher,
+        postgres,
+    },
 };
 use matos_core::{
     domain::agent_identity::{AgentIdentity, ProvisionedClient, ports::AgentIdentityRepository},
@@ -193,6 +198,7 @@ struct Seen {
     model: Arc<Mutex<String>>,
     access: Arc<Mutex<Option<SeenAccess>>>,
     prompt: Arc<Mutex<String>>,
+    attachments: Arc<Mutex<Vec<ModelAttachment>>>,
     specs: Arc<Mutex<Vec<String>>>,
     answers: Arc<Mutex<Vec<ToolAnswer>>>,
     runs: Arc<AtomicUsize>,
@@ -215,6 +221,7 @@ impl TaskRuntime for Script {
         self.seen.runs.fetch_add(1, Ordering::SeqCst);
         *self.seen.system.lock().unwrap() = system.to_owned();
         *self.seen.prompt.lock().unwrap() = request.prompt.clone();
+        *self.seen.attachments.lock().unwrap() = request.attachments.clone();
         *self.seen.model.lock().unwrap() = request.target.model.model.clone();
         *self.seen.access.lock().unwrap() = request.target.access.as_ref().map(|access| {
             (
@@ -269,6 +276,8 @@ struct Options {
     organization_provider: bool,
     revoke_own_provider: bool,
     other_users_provider: bool,
+    files: &'static [(&'static str, &'static [u8])],
+    shrink_limit_to: Option<u64>,
 }
 
 const OWN_SECRET: &str = "sk-user-own-key-1234";
@@ -304,7 +313,11 @@ async fn world(options: Options, oauth: &OAuth) -> Option<World> {
     let organization_id = OrganizationId(id);
     let usecase = MatosUseCase::with_test_policies(pool.clone())
         .with_cipher(SecretCipher::new(&[7u8; 32]).unwrap())
-        .with_secrets_cipher(SecretCipher::new(&[9u8; 32]).unwrap());
+        .with_secrets_cipher(SecretCipher::new(&[9u8; 32]).unwrap())
+        .with_attachments(
+            AttachmentStorage::Memory(MemoryAttachmentStore::default()),
+            100 * 1024 * 1024,
+        );
     let connector = usecase
         .create_mcp_connector(
             human(organization_id),
@@ -369,6 +382,39 @@ async fn world(options: Options, oauth: &OAuth) -> Option<World> {
         )
         .await
         .unwrap();
+    for (name, bytes) in options.files {
+        let uploaded = usecase
+            .upload_attachment(
+                human(organization_id),
+                Upload {
+                    name: (*name).into(),
+                    bytes: (*bytes).to_vec().into(),
+                },
+            )
+            .await
+            .unwrap();
+        usecase
+            .comment_card_attached(
+                human(organization_id),
+                card.id,
+                format!("Voir {name}"),
+                vec![uploaded.id],
+            )
+            .await
+            .unwrap();
+    }
+    if let Some(max_bytes) = options.shrink_limit_to {
+        usecase
+            .set_attachment_limit(
+                Subject {
+                    is_admin: true,
+                    ..human(organization_id)
+                },
+                max_bytes,
+            )
+            .await
+            .unwrap();
+    }
     let mut edit = EditCard::new(card.version);
     edit.assignee_agent = Change::Set(agent.id);
     let card = usecase
@@ -793,6 +839,150 @@ async fn an_unknown_tool_is_an_error_for_the_model_and_calls_nothing() {
     assert!(gateway.calls().is_empty());
     assert!(!script.seen.answers.lock().unwrap()[0].succeeded);
     assert!(decisions(&world).await.is_empty());
+}
+
+const PDF: &[u8] = b"%PDF-1.4 un devis de vingt octets";
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n une maquette";
+
+#[tokio::test]
+async fn the_files_of_the_card_and_its_replies_reach_the_model_and_the_prompt() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world(
+        Options {
+            files: &[("devis.pdf", PDF), ("maquette.png", PNG)],
+            ..Options::default()
+        },
+        &oauth,
+    )
+    .await
+    else {
+        return;
+    };
+    let script = script(vec![], "Vu.");
+
+    pipeline(&world, &script, &oauth, &Gateway::default())
+        .execute(world.run_id, None)
+        .await
+        .unwrap();
+
+    assert_eq!(run_row(&world).await, ("succeeded".into(), None));
+    let sent = script.seen.attachments.lock().unwrap().clone();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].media_type, MediaType::Pdf);
+    assert_eq!(sent[0].bytes.as_ref(), PDF);
+    assert_eq!(sent[1].media_type, MediaType::Png);
+    assert_eq!(sent[1].bytes.as_ref(), PNG);
+    let prompt = script.seen.prompt.lock().unwrap().clone();
+    assert!(prompt.contains("<attachments>\n- devis.pdf (application/pdf"));
+    assert!(prompt.contains("- maquette.png (image/png"));
+    assert!(
+        script
+            .seen
+            .system
+            .lock()
+            .unwrap()
+            .contains("fichiers joints")
+    );
+}
+
+#[tokio::test]
+async fn a_card_without_files_sends_none() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world(Options::default(), &oauth).await else {
+        return;
+    };
+    let script = script(vec![], "Vu.");
+
+    pipeline(&world, &script, &oauth, &Gateway::default())
+        .execute(world.run_id, None)
+        .await
+        .unwrap();
+
+    assert!(script.seen.attachments.lock().unwrap().is_empty());
+    assert!(!script.seen.prompt.lock().unwrap().contains("<attachments>"));
+}
+
+#[tokio::test]
+async fn files_past_the_cap_of_a_call_fail_the_run_with_a_clear_reason() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world(
+        Options {
+            files: &[("devis.pdf", PDF), ("maquette.png", PNG)],
+            shrink_limit_to: Some(6),
+            ..Options::default()
+        },
+        &oauth,
+    )
+    .await
+    else {
+        return;
+    };
+    let script = script(vec![], "jamais");
+
+    pipeline(&world, &script, &oauth, &Gateway::default())
+        .execute(world.run_id, None)
+        .await
+        .unwrap();
+
+    let (status, failure) = run_row(&world).await;
+    assert_eq!(status, "failed");
+    let failure = failure.unwrap();
+    assert!(failure.contains("pièces jointes"), "{failure}");
+    assert!(failure.contains("30 octets"), "{failure}");
+    assert_eq!(script.seen.runs.load(Ordering::SeqCst), 0);
+    let last = comments(&world).await.pop().unwrap();
+    assert!(last.2.starts_with("**Exécution échouée**"));
+    assert!(last.2.contains("pièces jointes"));
+}
+
+#[derive(Clone)]
+struct Refused(&'static str);
+
+impl TaskRuntime for Refused {
+    async fn run_task<T: IntegratorTools>(
+        &self,
+        _: &str,
+        _: &IntegratorRequest,
+        _: &T,
+    ) -> Result<IntegratorReport, CoreError> {
+        Err(CoreError::Invalid(self.0.into()))
+    }
+}
+
+#[tokio::test]
+async fn a_provider_refusal_about_a_file_is_shown_on_the_card() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world(
+        Options {
+            files: &[("devis.pdf", PDF)],
+            ..Options::default()
+        },
+        &oauth,
+    )
+    .await
+    else {
+        return;
+    };
+    let reason = "the language model call returned 400: messages.0.content.0.document.source.base64.data: The PDF specified was not valid.";
+
+    AgentTaskPipeline::new(
+        world.usecase.clone(),
+        Refused(reason),
+        oauth.clone(),
+        Gateway::default(),
+        None::<GithubApps>,
+        AgentTaskConfig::new(ModelAssignments::defaults("chat", "embed"), None),
+    )
+    .execute(world.run_id, None)
+    .await
+    .unwrap();
+
+    let (status, failure) = run_row(&world).await;
+    assert_eq!(status, "failed");
+    assert_eq!(failure.as_deref(), Some(reason));
+    let last = comments(&world).await.pop().unwrap();
+    assert!(last.2.starts_with("**Exécution échouée**"));
+    assert!(last.2.contains("The PDF specified was not valid."));
 }
 
 #[tokio::test]

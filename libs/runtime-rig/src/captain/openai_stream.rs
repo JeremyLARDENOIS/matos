@@ -1,9 +1,12 @@
 use std::collections::BTreeMap;
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use matos_common::CoreError;
 use matos_core::domain::{
     agent::{SecretToken, Usage},
+    attachment::MediaType,
     conversation::turn::ToolSpec,
+    integration::intervention::ModelAttachment,
 };
 use rig_reqwest::reqwest;
 use serde_json::{Value, json};
@@ -63,11 +66,33 @@ fn replayed(call: &Call, dialect: ReplayDialect) -> Value {
     entry
 }
 
+fn file_part(file: &ModelAttachment) -> Value {
+    let url = format!(
+        "data:{};base64,{}",
+        file.media_type.as_str(),
+        STANDARD.encode(&file.bytes)
+    );
+    match file.media_type {
+        MediaType::Pdf => json!({
+            "type": "file",
+            "file": { "filename": "document.pdf", "file_data": url },
+        }),
+        MediaType::Png | MediaType::Jpeg | MediaType::Webp => {
+            json!({ "type": "image_url", "image_url": { "url": url } })
+        }
+    }
+}
+
 pub(crate) fn body(model: &str, request: &ModelRequest<'_>, dialect: ReplayDialect) -> Value {
     let mut messages = vec![json!({ "role": "system", "content": request.system })];
     for message in request.messages {
         match message {
             Msg::User(text) => messages.push(json!({ "role": "user", "content": text })),
+            Msg::UserWithFiles { text, files } => {
+                let mut parts: Vec<Value> = files.iter().map(file_part).collect();
+                parts.push(json!({ "type": "text", "text": text }));
+                messages.push(json!({ "role": "user", "content": parts }));
+            }
             Msg::Assistant { text, calls } => {
                 let mut entry = json!({
                     "role": "assistant",
@@ -280,6 +305,8 @@ impl Provider for OpenAiStream {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use bytes::Bytes;
+
     use super::*;
     use crate::captain::driver::ToolResult;
 
@@ -342,6 +369,45 @@ mod tests {
             assembly.finish("m"),
             Err(CoreError::Internal(message)) if message.contains("quota")
         ));
+    }
+
+    #[test]
+    fn files_go_to_an_openai_model_as_data_urls() {
+        let messages = [Msg::UserWithFiles {
+            text: "Carte".into(),
+            files: vec![
+                ModelAttachment {
+                    media_type: MediaType::Png,
+                    bytes: Bytes::from_static(b"\x89PNG"),
+                },
+                ModelAttachment {
+                    media_type: MediaType::Pdf,
+                    bytes: Bytes::from_static(b"%PDF-"),
+                },
+            ],
+        }];
+        let body = body(
+            "m",
+            &ModelRequest {
+                system: "s",
+                messages: &messages,
+                tools: &[],
+                max_tokens: 1,
+            },
+            ReplayDialect::Standard,
+        );
+
+        let content = &body["messages"][1]["content"];
+        assert_eq!(
+            content[0],
+            json!({"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw=="}})
+        );
+        assert_eq!(content[1]["type"], "file");
+        assert_eq!(
+            content[1]["file"]["file_data"],
+            "data:application/pdf;base64,JVBERi0="
+        );
+        assert_eq!(content[2], json!({"type": "text", "text": "Carte"}));
     }
 
     #[test]

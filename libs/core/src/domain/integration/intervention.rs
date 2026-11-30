@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use matos_common::{CardId, ClientId, CoreError, IntegrationInstanceId, OrganizationId, RunId};
 use serde_json::Value;
@@ -7,6 +8,7 @@ use serde_json::Value;
 use super::{action::Access, journal::Grant};
 use crate::domain::{
     agent::Usage,
+    attachment::MediaType,
     card::{Card, Column},
     conversation::{
         ToolRecord,
@@ -134,10 +136,17 @@ pub trait IntegratorTools: Send + Sync {
     fn call(&self, name: &str, arguments: &Value) -> impl Future<Output = ToolAnswer> + Send;
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelAttachment {
+    pub media_type: MediaType,
+    pub bytes: Bytes,
+}
+
 #[derive(Debug, Clone)]
 pub struct IntegratorRequest {
     pub target: ModelTarget,
     pub prompt: String,
+    pub attachments: Vec<ModelAttachment>,
     pub limits: TurnLimits,
     pub deadline: Duration,
     pub traceparent: Option<String>,

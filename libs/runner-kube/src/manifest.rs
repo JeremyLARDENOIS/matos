@@ -120,8 +120,36 @@ fn environment(config: &KubeRunnerConfig, spec: &TaskSpec, secret: &str) -> Vec<
         plain("PROMPT", &spec.prompt),
         plain("HOME", "/home/executor"),
     ];
+    if !spec.attachments.is_empty() {
+        variables.push(plain("ATTACHMENTS", attachments_json(proxy, spec)));
+    }
     variables.extend(harness_environment(config, spec, secret));
     variables
+}
+
+fn attachments_json(proxy: &str, spec: &TaskSpec) -> String {
+    let listed: Vec<serde_json::Value> = spec
+        .attachments
+        .iter()
+        .map(|file| {
+            serde_json::json!({
+                "name": file.name,
+                "media_type": file.media_type,
+                "url": via_proxy(proxy, &file.url),
+            })
+        })
+        .collect();
+    serde_json::Value::Array(listed).to_string()
+}
+
+fn via_proxy(proxy: &str, url: &str) -> String {
+    let path = url
+        .split_once("://")
+        .and_then(|(_, rest)| rest.find('/').map(|start| &rest[start..]));
+    match path {
+        Some(path) => format!("{proxy}/attachments{path}"),
+        None => url.to_owned(),
+    }
 }
 
 fn cli_model(spec: &TaskSpec) -> &str {
@@ -312,7 +340,7 @@ mod tests {
         agent::SecretToken,
         execution::{
             CommitAuthor, CommitSettings, Companion, ExecutionMode, ExecutorModel, ExtraRepository,
-            PushGuard, RepositoryRef,
+            PushGuard, RepositoryRef, TaskAttachment,
         },
     };
 
@@ -348,6 +376,15 @@ mod tests {
             },
             companions: Vec::new(),
             extra_repositories: Vec::new(),
+            attachments: Vec::new(),
+        }
+    }
+
+    fn link(name: &str, url: &str) -> TaskAttachment {
+        TaskAttachment {
+            name: name.into(),
+            media_type: "image/png".into(),
+            url: url.into(),
         }
     }
 
@@ -572,6 +609,69 @@ mod tests {
         assert_eq!(referenced, ["ANTHROPIC_API_KEY", "MATOS_TASK_TOKEN"]);
         let rendered = serde_json::to_string(&job).unwrap();
         assert!(!rendered.contains(TOKEN));
+    }
+
+    #[test]
+    fn the_files_reach_the_pod_through_the_proxy_in_the_environment_only() {
+        let base = "http://matos-egress-proxy.matos.svc:4130";
+        let spec = TaskSpec {
+            attachments: vec![
+                link(
+                    "maquette.png",
+                    "http://matos-rustfs.matos.svc:9000/matos/org/file-1?X-Amz-Signature=sealed&X-Amz-Expires=900",
+                ),
+                link(
+                    "b.pdf",
+                    "https://s3.example.test/matos/org/file-2?X-Amz-Signature=other",
+                ),
+            ],
+            ..spec()
+        };
+
+        let job = build_job(&config(), &spec, Some(&proxy())).unwrap();
+
+        let listed: serde_json::Value =
+            serde_json::from_str(env(&job, "ATTACHMENTS").value.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            listed,
+            serde_json::json!([
+                {
+                    "name": "maquette.png",
+                    "media_type": "image/png",
+                    "url": format!("{base}/attachments/matos/org/file-1?X-Amz-Signature=sealed&X-Amz-Expires=900"),
+                },
+                {
+                    "name": "b.pdf",
+                    "media_type": "image/png",
+                    "url": format!("{base}/attachments/matos/org/file-2?X-Amz-Signature=other"),
+                },
+            ])
+        );
+        let prompt = env(&job, "PROMPT").value.as_deref().unwrap();
+        assert!(!prompt.contains("X-Amz"));
+        let others: Vec<&str> = pod(&job).containers[0]
+            .env
+            .as_ref()
+            .unwrap()
+            .iter()
+            .filter(|var| var.name != "ATTACHMENTS")
+            .filter_map(|var| var.value.as_deref())
+            .collect();
+        assert!(others.iter().all(|value| !value.contains("X-Amz")));
+    }
+
+    #[test]
+    fn a_run_without_files_gets_no_attachment_variable() {
+        let job = build_job(&config(), &spec(), Some(&proxy())).unwrap();
+
+        let names: Vec<&str> = pod(&job).containers[0]
+            .env
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|var| var.name.as_str())
+            .collect();
+        assert!(!names.contains(&"ATTACHMENTS"));
     }
 
     #[test]

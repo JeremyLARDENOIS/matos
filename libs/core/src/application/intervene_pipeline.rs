@@ -404,6 +404,7 @@ impl<R: IntegratorRuntime, C: IntegrationConnector> InterventionPipeline<R, C> {
         let listed = listed(&intervention.grants, &instances);
         let request = IntegratorRequest {
             prompt: build_prompt(&card, &intervention.instructions, &listed),
+            attachments: Vec::new(),
             target,
             limits: intervention_limits(),
             deadline: self.config.deadline,

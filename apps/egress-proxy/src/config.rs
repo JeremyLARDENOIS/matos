@@ -37,6 +37,16 @@ pub struct RegistryArgs {
     pub public_base: Option<String>,
 }
 
+#[derive(Debug, Clone, clap::Args)]
+pub struct AttachmentArgs {
+    #[arg(
+        id = "egress_s3_endpoint",
+        long = "egress-s3-endpoint",
+        env = "S3_ENDPOINT"
+    )]
+    pub s3_endpoint: Option<String>,
+}
+
 #[derive(Debug, Clone, Parser)]
 #[command(name = "matos-egress-proxy", version)]
 pub struct Args {
@@ -44,6 +54,8 @@ pub struct Args {
     pub proxy: EgressProxyArgs,
     #[command(flatten)]
     pub registries: RegistryArgs,
+    #[command(flatten)]
+    pub attachments: AttachmentArgs,
     #[command(flatten)]
     pub github: GithubArgs,
     #[command(flatten)]
@@ -72,6 +84,23 @@ mod tests {
         assert_eq!(args.proxy.anthropic_base, "https://api.anthropic.com");
         assert_eq!(args.proxy.github_base, "https://github.com");
         assert_eq!(args.proxy.mistral_base, "https://api.mistral.ai");
+    }
+
+    #[test]
+    fn the_s3_endpoint_is_optional_and_read_from_the_environment_name_of_the_chart() {
+        let args = Args::parse_from(["bin", "--database-url", "postgres://x"]);
+        assert_eq!(args.attachments.s3_endpoint, None);
+        let args = Args::parse_from([
+            "bin",
+            "--database-url",
+            "postgres://x",
+            "--egress-s3-endpoint",
+            "http://rustfs:9000",
+        ]);
+        assert_eq!(
+            args.attachments.s3_endpoint.as_deref(),
+            Some("http://rustfs:9000")
+        );
     }
 
     #[test]

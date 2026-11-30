@@ -30,6 +30,9 @@ pub const REPORT_PATH: &str = "/workspace/.matos/report.md";
 
 /// Where an audit writes the change it proposes, when the card asks for one:
 /// outside the checkout too.
+pub const ATTACHMENTS_DIR: &str = "/workspace/.attachments";
+pub const ATTACHMENTS_INDEX: &str = "/workspace/.attachments/INDEX.txt";
+pub const ATTACHMENT_URL_TTL: Duration = Duration::from_secs(15 * 60);
 pub const PLAN_PATH: &str = "/workspace/.matos/plan.md";
 
 /// What an execution may do to its repository.
@@ -385,6 +388,27 @@ pub struct TaskSpec {
     pub push_guard: PushGuard,
     pub companions: Vec<Companion>,
     pub extra_repositories: Vec<ExtraRepository>,
+    pub attachments: Vec<TaskAttachment>,
+}
+
+/// A card file the pod downloads through the egress proxy. The URL is a
+/// presigned secret: it goes to the pod environment only, never to a prompt,
+/// a log or a run event.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskAttachment {
+    pub name: String,
+    pub media_type: String,
+    pub url: String,
+}
+
+impl std::fmt::Debug for TaskAttachment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TaskAttachment")
+            .field("name", &self.name)
+            .field("media_type", &self.media_type)
+            .field("url", &"[redacted]")
+            .finish()
+    }
 }
 
 /// A repository a change run modifies beside its primary one, with what the

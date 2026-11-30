@@ -7,7 +7,7 @@ use matos_core::domain::{
         ChatMessage, ChatRole, ToolSpec, TurnEnd, TurnEvent, TurnLimits, TurnSink, TurnState,
     },
     conversation::{ProposedCard, ToolRecord},
-    integration::redact::redact,
+    integration::{intervention::ModelAttachment, redact::redact},
 };
 use serde_json::Value;
 
@@ -34,7 +34,14 @@ pub(crate) struct ToolResult {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Msg {
     User(String),
-    Assistant { text: String, calls: Vec<Call> },
+    UserWithFiles {
+        text: String,
+        files: Vec<ModelAttachment>,
+    },
+    Assistant {
+        text: String,
+        calls: Vec<Call>,
+    },
     Results(Vec<ToolResult>),
 }
 
@@ -111,6 +118,20 @@ pub(crate) fn messages_of(history: &[ChatMessage]) -> Vec<Msg> {
         .collect()
 }
 
+pub(crate) fn opening(history: &[ChatMessage], files: &[ModelAttachment]) -> Vec<Msg> {
+    let mut messages = messages_of(history);
+    if let Some(first) = messages.first_mut()
+        && !files.is_empty()
+        && let Msg::User(text) = first
+    {
+        *first = Msg::UserWithFiles {
+            text: std::mem::take(text),
+            files: files.to_vec(),
+        };
+    }
+    messages
+}
+
 pub(crate) fn summarize_arguments(arguments: &Value) -> String {
     truncate_chars(&redact(arguments).to_string(), ARGUMENTS_MAX_CHARS)
 }
@@ -128,8 +149,28 @@ pub(crate) async fn run<P: Provider, T: Tools, S: TurnSink>(
     sink: &S,
     state: &mut TurnState,
 ) -> Result<TurnEnd, CoreError> {
+    run_from(
+        provider,
+        tools,
+        system,
+        messages_of(history),
+        limits,
+        sink,
+        state,
+    )
+    .await
+}
+
+pub(crate) async fn run_from<P: Provider, T: Tools, S: TurnSink>(
+    provider: &P,
+    tools: &T,
+    system: &str,
+    mut messages: Vec<Msg>,
+    limits: TurnLimits,
+    sink: &S,
+    state: &mut TurnState,
+) -> Result<TurnEnd, CoreError> {
     let specs = tools.specs();
-    let mut messages = messages_of(history);
     let mut calls_made = 0usize;
     loop {
         let spent = u32::try_from(state.usage.output_tokens).unwrap_or(u32::MAX);

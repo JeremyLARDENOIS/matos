@@ -7,16 +7,64 @@ use super::MatosUseCase;
 use crate::{
     domain::{
         attachment::{
-            Attachment, AttachmentId, FREE_LIFETIME_HOURS, Upload, UploadError,
+            Attachment, AttachmentId, FREE_LIFETIME_HOURS, MAX_PER_MESSAGE, Upload, UploadError,
+            effective_limit,
+            ports::{AttachmentRepository, AttachmentStore},
             service::{AttachmentLimitService, AttachmentService, card_attachments},
         },
         authorization::Subject,
         card::{delete::CardDeleteService, ports::CardRepository},
+        execution::TaskAttachment,
+        integration::intervention::ModelAttachment,
     },
     infrastructure::attachment::AttachmentSetup,
 };
 
 const SWEEP_BATCH: i64 = 200;
+const CALL_MAX_BYTES: u64 = 24 * 1024 * 1024;
+
+fn call_cap(per_file: u64) -> u64 {
+    per_file
+        .saturating_mul(MAX_PER_MESSAGE as u64)
+        .min(CALL_MAX_BYTES)
+}
+
+async fn model_attachments<S: AttachmentStore>(
+    store: &S,
+    files: &[Attachment],
+    cap: u64,
+) -> Result<Vec<ModelAttachment>, CoreError> {
+    let total: u64 = files.iter().map(|file| file.size_bytes).sum();
+    if total > cap {
+        return Err(CoreError::Invalid(format!(
+            "les pièces jointes de la carte pèsent {total} octets, au-delà des {cap} octets qu'un appel accepte : retirez des fichiers de la carte puis relancez l'agent"
+        )));
+    }
+    let mut loaded = Vec::with_capacity(files.len());
+    for file in files {
+        loaded.push(ModelAttachment {
+            media_type: file.media_type,
+            bytes: store.get(&file.storage_key).await?,
+        });
+    }
+    Ok(loaded)
+}
+
+async fn task_attachments<S: AttachmentStore>(
+    store: &S,
+    files: &[Attachment],
+    ttl: std::time::Duration,
+) -> Result<Vec<TaskAttachment>, CoreError> {
+    let mut links = Vec::with_capacity(files.len());
+    for file in files {
+        links.push(TaskAttachment {
+            name: file.name.clone(),
+            media_type: file.media_type.as_str().to_owned(),
+            url: store.presign_get(&file.storage_key, ttl).await?,
+        });
+    }
+    Ok(links)
+}
 
 impl MatosUseCase {
     fn attachment_setup(&self) -> Result<&AttachmentSetup, CoreError> {
@@ -159,6 +207,43 @@ impl MatosUseCase {
         Ok(removed)
     }
 
+    #[transactional(attachment)]
+    pub(crate) async fn card_files(
+        &self,
+        organization_id: matos_common::OrganizationId,
+        card_id: CardId,
+    ) -> Result<Vec<Attachment>, CoreError> {
+        let mut attachment_repository = attachment_repository;
+        attachment_repository
+            .for_card(organization_id, card_id)
+            .await
+    }
+
+    pub(crate) async fn files_for_model(
+        &self,
+        organization_id: matos_common::OrganizationId,
+        files: &[Attachment],
+    ) -> Result<Vec<ModelAttachment>, CoreError> {
+        if files.is_empty() {
+            return Ok(Vec::new());
+        }
+        let setup = self.attachment_setup()?;
+        let own = self.attachment_limit(organization_id).await?;
+        let cap = call_cap(effective_limit(own, setup.hard_max_bytes));
+        model_attachments(&setup.storage, files, cap).await
+    }
+
+    pub(crate) async fn files_for_task(
+        &self,
+        files: &[Attachment],
+        ttl: std::time::Duration,
+    ) -> Result<Vec<TaskAttachment>, CoreError> {
+        if files.is_empty() {
+            return Ok(Vec::new());
+        }
+        task_attachments(&self.attachment_setup()?.storage, files, ttl).await
+    }
+
     pub fn free_attachment_lifetime() -> Duration {
         Duration::hours(FREE_LIFETIME_HOURS)
     }
@@ -183,5 +268,101 @@ impl MatosUseCase {
         AttachmentService::new(attachment_repository, &setup.storage, authz)
             .drop_free(attachment)
             .await
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use matos_common::OrganizationId;
+
+    use super::*;
+    use crate::{
+        domain::attachment::{MediaType, ports::AttachmentStore, store_key},
+        infrastructure::attachment::MemoryAttachmentStore,
+    };
+
+    fn file(name: &str, media_type: MediaType, size_bytes: u64) -> Attachment {
+        let organization_id = OrganizationId::new();
+        let id = AttachmentId::new();
+        Attachment {
+            id,
+            organization_id,
+            card_id: Some(CardId::new()),
+            comment_id: None,
+            name: name.into(),
+            media_type,
+            size_bytes,
+            sha256: String::new(),
+            storage_key: store_key(organization_id, id),
+            created_by_subject: "ann".into(),
+            created_at: Utc::now(),
+        }
+    }
+
+    async fn stored(store: &MemoryAttachmentStore, file: &Attachment, bytes: &'static [u8]) {
+        store
+            .put(&file.storage_key, "x", Bytes::from_static(bytes))
+            .await
+            .unwrap();
+    }
+
+    #[test]
+    fn a_call_carries_a_message_worth_of_files_and_never_more_than_the_provider_takes() {
+        assert_eq!(call_cap(1_000), 5_000);
+        assert_eq!(call_cap(100 * 1024 * 1024), CALL_MAX_BYTES);
+        assert_eq!(call_cap(u64::MAX), CALL_MAX_BYTES);
+    }
+
+    #[tokio::test]
+    async fn the_bytes_of_each_file_reach_the_model_in_order() {
+        let store = MemoryAttachmentStore::default();
+        let png = file("a.png", MediaType::Png, 4);
+        let pdf = file("b.pdf", MediaType::Pdf, 5);
+        stored(&store, &png, b"\x89PNG").await;
+        stored(&store, &pdf, b"%PDF-").await;
+
+        let loaded = model_attachments(&store, &[png, pdf], 100).await.unwrap();
+
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[0].media_type, MediaType::Png);
+        assert_eq!(loaded[0].bytes, Bytes::from_static(b"\x89PNG"));
+        assert_eq!(loaded[1].media_type, MediaType::Pdf);
+    }
+
+    #[tokio::test]
+    async fn files_past_the_cap_fail_before_any_byte_is_read() {
+        let store = MemoryAttachmentStore::default();
+        let big = file("big.pdf", MediaType::Pdf, 60);
+        let more = file("more.pdf", MediaType::Pdf, 50);
+
+        let error = model_attachments(&store, &[big, more], 100)
+            .await
+            .unwrap_err();
+
+        let CoreError::Invalid(message) = error else {
+            panic!("invalid expected");
+        };
+        assert!(message.contains("110"), "{message}");
+        assert!(message.contains("100"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn a_task_link_names_the_file_and_carries_the_presigned_url() {
+        let store = MemoryAttachmentStore::default();
+        let pdf = file("b.pdf", MediaType::Pdf, 5);
+
+        let links = task_attachments(
+            &store,
+            std::slice::from_ref(&pdf),
+            std::time::Duration::from_secs(900),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].name, "b.pdf");
+        assert_eq!(links[0].media_type, "application/pdf");
+        assert_eq!(links[0].url, format!("memory://{}", pdf.storage_key));
     }
 }

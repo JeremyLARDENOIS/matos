@@ -17,7 +17,7 @@ use matos_core::domain::{
 };
 
 use crate::{
-    anthropic, auth,
+    anthropic, attachments, auth,
     credentials::Credentials,
     error::ProxyError,
     git, google, mistral, openai,
@@ -57,6 +57,7 @@ pub struct ProxyConfig {
     pub mistral_base: String,
     pub github_base: String,
     pub registries: RegistryConfig,
+    pub attachments_base: Option<String>,
 }
 
 pub struct Proxy<C> {
@@ -88,6 +89,10 @@ impl<C: Credentials> Proxy<C> {
                 mistral_base: config.mistral_base.trim_end_matches('/').to_owned(),
                 github_base: config.github_base.trim_end_matches('/').to_owned(),
                 registries: config.registries.trimmed(),
+                attachments_base: config
+                    .attachments_base
+                    .as_deref()
+                    .and_then(attachments::origin_of),
             },
             cache: Mutex::new(HashMap::new()),
             unknown: Mutex::new(HashMap::new()),
@@ -200,6 +205,7 @@ pub fn router<C: Credentials>(proxy: Proxy<C>) -> Router {
         .route("/google/{*path}", any(google::handle::<C>))
         .route("/mistral/{*path}", any(mistral::handle::<C>))
         .route("/git/{owner}/{repo}/{*rest}", any(git::handle::<C>))
+        .route("/attachments/{*path}", any(attachments::handle::<C>))
         .route("/crates-index/{*path}", get(registry::crates_index::<C>))
         .route("/crates/{*path}", get(registry::crates::<C>))
         .route("/npm/{*path}", get(registry::npm::<C>))

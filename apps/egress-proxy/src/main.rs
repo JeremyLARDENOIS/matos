@@ -20,6 +20,10 @@ async fn main() -> anyhow::Result<()> {
         );
     }
 
+    if args.attachments.s3_endpoint.is_none() {
+        tracing::warn!("S3_ENDPOINT is unset: executor pods cannot download card attachments");
+    }
+
     let pool = postgres::connect(&args.database.url, args.database.max_connections)
         .await
         .context("connecting to postgres")?;
@@ -57,6 +61,7 @@ async fn main() -> anyhow::Result<()> {
                 npm_base: args.registries.npm_base.clone(),
                 public_base: args.registries.public_base.clone(),
             },
+            attachments_base: args.attachments.s3_endpoint.clone(),
         },
     )
     .context("building the upstream client")?;

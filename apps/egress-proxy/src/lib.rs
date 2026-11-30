@@ -1,4 +1,5 @@
 mod anthropic;
+mod attachments;
 mod auth;
 pub mod config;
 mod credentials;
