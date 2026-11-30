@@ -1,0 +1,70 @@
+{{- if .Values.s3.bundled.enabled }}
+{{- $ctx := dict "root" . "component" "s3-bucket" }}
+{{- $s3 := .Values.s3 }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "matos.componentName" $ctx }}
+  labels:
+    {{- include "matos.labels" $ctx | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  backoffLimit: {{ $s3.bucketJob.backoffLimit }}
+  activeDeadlineSeconds: {{ $s3.bucketJob.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "matos.labels" $ctx | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: {{ include "matos.componentName" $ctx }}
+      automountServiceAccountToken: false
+      {{- include "matos.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: create-bucket
+          image: {{ printf "%s:%s" $s3.bucketJob.image.repository $s3.bucketJob.image.tag | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          command:
+            - /bin/sh
+            - -c
+            - >-
+              until aws --endpoint-url "$S3_ENDPOINT" s3api head-bucket --bucket "$S3_BUCKET" 2>/dev/null
+              || aws --endpoint-url "$S3_ENDPOINT" s3api create-bucket --bucket "$S3_BUCKET" >/dev/null;
+              do sleep 3; done
+          env:
+            - name: HOME
+              value: /tmp
+            - name: S3_ENDPOINT
+              value: {{ include "matos.s3Endpoint" . | quote }}
+            - name: S3_BUCKET
+              value: {{ $s3.bucket | quote }}
+            - name: AWS_DEFAULT_REGION
+              value: {{ $s3.region | quote }}
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $s3.existingSecret | quote }}
+                  key: access-key
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $s3.existingSecret | quote }}
+                  key: secret-key
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            {{- toYaml $s3.bucketJob.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}

@@ -19,6 +19,14 @@ api:
 mcpKanban:
   publicUrl: https://matos.example.com
 
+s3:
+  bucket: matos-attachments
+  existingSecret: matos-s3
+  bundled:
+    enabled: true
+    persistence:
+      size: 20Gi
+
 worker:
   llm:
     baseUrl: https://llm.example.com/v1

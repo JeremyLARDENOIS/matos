@@ -46,6 +46,10 @@ data:
   {{- include "matos.githubBases" . | nindent 2 }}
   INTEGRATIONS_ALLOW_INSECURE_HTTP: {{ .Values.config.integrations.allowInsecureHttp | quote }}
   INTEGRATIONS_ALLOW_PRIVATE_NETWORKS: {{ .Values.config.integrations.allowPrivateNetworks | quote }}
+  S3_ENDPOINT: {{ include "matos.s3Endpoint" . | quote }}
+  S3_BUCKET: {{ .Values.s3.bucket | quote }}
+  S3_REGION: {{ .Values.s3.region | quote }}
+  ATTACHMENT_HARD_MAX_BYTES: {{ .Values.s3.attachmentMaxBytes | int64 | quote }}
   LOG_FILTER: {{ .Values.config.logFilter | quote }}
   LOG_JSON: {{ .Values.config.logJson | quote }}
   {{- with .Values.config.otlpEndpoint }}

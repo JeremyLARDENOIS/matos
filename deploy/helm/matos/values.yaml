@@ -1,5 +1,6 @@
 # -- Default values for the matos chart. Safe for dev. Postgres, Iggy,
 # FerrisKey and the LLM endpoint are external: this chart only points at them.
+# The one exception is the S3 object store (RustFS, s3.bundled), which the chart can run itself.
 # Secret values are never created by the chart, see secrets.existingSecret.
 
 nameOverride: ""
@@ -62,6 +63,55 @@ config:
     address: iggy:8090
     stream: matos
     partitions: 3
+
+s3:
+  # -- Value of S3_ENDPOINT. Empty uses the bundled RustFS Service; required when s3.bundled.enabled is false.
+  endpoint: ""
+  # -- Value of S3_BUCKET. Created by the chart for the bundled RustFS; create it yourself on another S3.
+  bucket: matos-attachments
+  # -- Value of S3_REGION.
+  region: us-east-1
+  # -- Value of ATTACHMENT_HARD_MAX_BYTES: ceiling of the per-organization attachment size limit (100 MiB).
+  attachmentMaxBytes: 104857600
+  # -- Secret created out of band, holding `access-key` and `secret-key`. Read by the api and worker (S3_ACCESS_KEY,
+  # S3_SECRET_KEY) and, when bundled, used as the root credentials of RustFS (3+ and 8+ characters).
+  existingSecret: matos-s3
+  bundled:
+    # -- Runs a single RustFS (S3-compatible) pod with a PersistentVolumeClaim. Set to false to point at another S3.
+    enabled: true
+    image:
+      repository: rustfs/rustfs
+      tag: 1.0.7
+    # -- Port of the S3 API (the RustFS console is disabled).
+    port: 9000
+    persistence:
+      size: 10Gi
+      storageClass: ""
+    extraEnv: []
+    podAnnotations: {}
+    terminationGracePeriodSeconds: 30
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 1Gi
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+  # -- PostSync Job creating the bucket on the bundled RustFS (idempotent, waits for RustFS).
+  bucketJob:
+    image:
+      repository: amazon/aws-cli
+      tag: 2.42.7
+    backoffLimit: 3
+    activeDeadlineSeconds: 600
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
 
 podSecurityContext:
   runAsNonRoot: true
@@ -451,6 +501,10 @@ networkPolicy:
       ports: [443, 6443]
     # -- api.anthropic.com, github.com, index.crates.io, static.crates.io and registry.npmjs.org, reached by the egress proxy.
     upstream:
+      to: []
+      ports: [443]
+    # -- External S3 (s3.bundled.enabled false), reached by the api, worker and egress proxy. The bundled RustFS needs no entry.
+    s3:
       to: []
       ports: [443]
     # -- The clients' Odoo and n8n instances, reached by the api (connection test, restore) and the worker (interventions).

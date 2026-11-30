@@ -26,6 +26,7 @@ spec:
     {{- include "matos.egressDependency" $np.external.iggy | nindent 4 }}
     {{- include "matos.egressDependency" $np.external.ferriskey | nindent 4 }}
     {{- include "matos.egressDependency" $np.external.integrations | nindent 4 }}
+    {{- include "matos.s3EgressPeers" . | nindent 4 }}
     {{- if .Values.config.otlpEndpoint }}
     {{- include "matos.egressDependency" $np.external.otlp | nindent 4 }}
     {{- end }}
@@ -83,6 +84,7 @@ spec:
     {{- include "matos.egressDependency" $np.external.ferriskey | nindent 4 }}
     {{- include "matos.egressDependency" $np.external.llm | nindent 4 }}
     {{- include "matos.egressDependency" $np.external.integrations | nindent 4 }}
+    {{- include "matos.s3EgressPeers" . | nindent 4 }}
     {{- if .Values.config.otlpEndpoint }}
     {{- include "matos.egressDependency" $np.external.otlp | nindent 4 }}
     {{- end }}
@@ -123,6 +125,7 @@ spec:
     {{- include "matos.egressDns" . | nindent 4 }}
     {{- include "matos.egressDependency" $np.external.postgres | nindent 4 }}
     {{- include "matos.egressDependency" $np.external.upstream | nindent 4 }}
+    {{- include "matos.s3EgressPeers" . | nindent 4 }}
     {{- if .Values.config.otlpEndpoint }}
     {{- include "matos.egressDependency" $np.external.otlp | nindent 4 }}
     {{- end }}
@@ -193,5 +196,57 @@ spec:
   egress:
     {{- include "matos.egressDns" . | nindent 4 }}
     {{- include "matos.egressDependency" $np.external.postgres | nindent 4 }}
+{{- end }}
+{{- if .Values.s3.bundled.enabled }}
+{{- $ctx := dict "root" . "component" "rustfs" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "matos.componentName" $ctx }}
+  labels:
+    {{- include "matos.labels" $ctx | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "matos.selectorLabels" $ctx | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        {{- range $component := list "api" "worker" "s3-bucket" }}
+        - podSelector:
+            matchLabels:
+              {{- include "matos.selectorLabels" (dict "root" $ "component" $component) | nindent 14 }}
+        {{- end }}
+        {{- if .Values.executor.enabled }}
+        - podSelector:
+            matchLabels:
+              {{- include "matos.selectorLabels" (dict "root" . "component" "egress-proxy") | nindent 14 }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.s3.bundled.port }}
+  egress: []
+{{- $bucket := dict "root" . "component" "s3-bucket" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "matos.componentName" $bucket }}
+  labels:
+    {{- include "matos.labels" $bucket | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "matos.selectorLabels" $bucket | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    {{- include "matos.egressDns" . | nindent 4 }}
+    {{- include "matos.s3EgressPeers" . | nindent 4 }}
 {{- end }}
 {{- end }}

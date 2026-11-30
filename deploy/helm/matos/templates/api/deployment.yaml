@@ -52,6 +52,7 @@ spec:
                 name: {{ $name }}
           env:
             {{- include "matos.secretEnv" (dict "root" . "keys" .Values.api.secretEnv) | nindent 12 }}
+            {{- include "matos.s3Env" . | nindent 12 }}
             {{- with .Values.api.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

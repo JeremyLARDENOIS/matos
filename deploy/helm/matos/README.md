@@ -23,6 +23,8 @@ Le chart ne crée aucune valeur secrète. Créer le Secret `secrets.existingSecr
 | `IGGY_USERNAME`, `IGGY_PASSWORD` | api, worker, exporter |
 | `LLM_API_KEY` (optionnelle) | api, worker |
 
+Les identifiants S3 vivent dans un second Secret, `s3.existingSecret` (par défaut `matos-s3`), avec les clés `access-key` et `secret-key` : lues par api et worker (`S3_ACCESS_KEY`, `S3_SECRET_KEY`) et, avec RustFS fourni par le chart, identifiants root de RustFS (3 caractères au moins pour la clé, 8 pour le secret).
+
 Le proxy d'identifiants de l'Exécutant ne résout aucun nom pour les pods de tâche : ils joignent le proxy par une entrée `hostAliases` (IP résolue par le worker) et la `NetworkPolicy` du namespace des tâches n'ouvre pas le DNS. Le Service du proxy doit donc rester un `ClusterIP` à IP stable.
 
 Les clés listées dans `secrets.optionalKeys` sont marquées `optional`. La liste lue par chaque composant se règle dans `<composant>.secretEnv`.
@@ -39,6 +41,8 @@ Les clés listées dans `secrets.optionalKeys` sont marquées `optional`. La lis
 | `worker.llm.{baseUrl,model,timeoutSecs}`, `worker.concurrency` | `LLM_*`, `WORKER_CONCURRENCY` |
 | `executor.{enabled,namespace,maxTurns,deadlineSeconds,concurrency}` | `EXECUTOR_NAMESPACE`, `EXECUTOR_MAX_TURNS`, `EXECUTOR_DEADLINE_SECS`, `EXECUTOR_CONCURRENCY` |
 | `egressProxy.databaseUrlSecretKey` | clé du Secret qui porte la `DATABASE_URL` du proxy ; viser une connexion du rôle `matos_egress_proxy` (`deploy/postgres/egress-proxy-role.sql`, `SELECT` seul sur `task_grants`, `provider_credentials`, `github_installations`, `github_apps`) |
+| `s3.{endpoint,bucket,region,attachmentMaxBytes}` | `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `ATTACHMENT_HARD_MAX_BYTES` (api et worker ; `S3_ENDPOINT` aussi sur le proxy de sortie, qui autorise l'hôte S3 pour les pièces jointes des tâches) |
+| `s3.bundled.{enabled,image,persistence.size,resources}` | RustFS fourni par le chart (StatefulSet à un pod, PVC, Service `<fullname>-rustfs:9000`) |
 | `config.{logFilter,logJson,otlpEndpoint}` | `LOG_FILTER`, `LOG_JSON`, `OTLP_ENDPOINT` |
 | `exporter.{flushEvents,flushSecs}`, `analytics.*` | `ANALYTICS_FLUSH_EVENTS`, `ANALYTICS_FLUSH_SECS`, `ANALYTICS_URI`, volume du dataset Parquet |
 | `console.config.*` | `API_URL`, `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_RESOURCE`, `TRACES_URL` |
@@ -72,6 +76,14 @@ En production, l'installation passe par GitOps (ArgoCD), pas par `helm install` 
 Le Job `migrations` (et son ServiceAccount) porte `argocd.argoproj.io/hook: PreSync` et `hook-delete-policy: BeforeHookCreation` : il s'exécute avant les nouveaux pods, et le Job précédent est supprimé avant d'être recréé. Le Secret doit exister avant la synchronisation, puisque le hook passe avant le reste de l'Application. Hors ArgoCD, c'est un Job ordinaire à lancer avant le premier démarrage.
 
 Les migrations doivent rester idempotentes et réversibles (`.down.sql`). Une migration qui casse les requêtes de la version précédente se livre en deux versions (expand puis contract).
+
+## Stockage S3 (pièces jointes)
+
+Par défaut (`s3.bundled.enabled=true`), le chart déploie un RustFS (`rustfs/rustfs`, tag épinglé) : un StatefulSet à un pod avec un PVC `s3.bundled.persistence.size`, un Service ClusterIP sur le port 9000 (console désactivée), et `S3_ENDPOINT` pointe sur ce Service si `s3.endpoint` est vide. Le Job `s3-bucket` (PostSync ArgoCD, `amazon/aws-cli` épinglé) attend RustFS puis crée `s3.bucket` s'il manque ; il est idempotent. Hors ArgoCD, c'est un Job ordinaire à lancer après le démarrage de RustFS.
+
+Pour un autre S3, mettre `s3.bundled.enabled=false` et renseigner `s3.endpoint` (le rendu échoue sinon) ; le bucket doit déjà exister, et `networkPolicy.external.s3` ouvre les pairs et ports (443 par défaut) pour api, worker et proxy de sortie. Avec RustFS fourni, les NetworkPolicy n'ouvrent que le port 9000 vers son pod, et seuls api, worker, proxy de sortie et le Job de bucket peuvent le joindre.
+
+Les pods de tâche ne parlent pas à S3 : ils téléchargent les URL présignées à travers le proxy de sortie. Un seul pod RustFS (volume `ReadWriteOnce`) : pas de haute disponibilité, pour la production préférer un S3 managé.
 
 ## Version du chart
 

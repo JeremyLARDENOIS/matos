@@ -14,6 +14,7 @@ data:
   EGRESS_CRATES_STATIC_BASE: {{ .Values.egressProxy.registries.cratesStatic | quote }}
   EGRESS_NPM_BASE: {{ .Values.egressProxy.registries.npm | quote }}
   EGRESS_PUBLIC_BASE: {{ include "matos.egressProxyUrl" . | quote }}
+  S3_ENDPOINT: {{ include "matos.s3Endpoint" . | quote }}
   LOG_FILTER: {{ .Values.config.logFilter | quote }}
   LOG_JSON: {{ .Values.config.logJson | quote }}
   {{- with .Values.config.otlpEndpoint }}

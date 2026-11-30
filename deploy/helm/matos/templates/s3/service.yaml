@@ -1,0 +1,18 @@
+{{- if .Values.s3.bundled.enabled }}
+{{- $ctx := dict "root" . "component" "rustfs" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "matos.componentName" $ctx }}
+  labels:
+    {{- include "matos.labels" $ctx | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: s3
+      port: {{ .Values.s3.bundled.port }}
+      targetPort: s3
+      protocol: TCP
+  selector:
+    {{- include "matos.selectorLabels" $ctx | nindent 4 }}
+{{- end }}

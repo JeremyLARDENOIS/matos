@@ -136,3 +136,41 @@ GITHUB_API_BASE: {{ . | quote }}
 GITHUB_WEB_BASE: {{ . | quote }}
 {{- end }}
 {{- end }}
+
+{{- define "matos.s3Endpoint" -}}
+{{- if .Values.s3.endpoint -}}
+{{- .Values.s3.endpoint -}}
+{{- else if .Values.s3.bundled.enabled -}}
+{{- printf "http://%s.%s.svc:%d" (include "matos.componentName" (dict "root" . "component" "rustfs")) .Release.Namespace (int .Values.s3.bundled.port) -}}
+{{- else -}}
+{{- fail "s3.endpoint is required when s3.bundled.enabled is false" -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "matos.s3Env" -}}
+- name: S3_ACCESS_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.s3.existingSecret | quote }}
+      key: access-key
+- name: S3_SECRET_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.s3.existingSecret | quote }}
+      key: secret-key
+{{- end -}}
+
+{{- define "matos.s3EgressPeers" -}}
+{{- $np := .Values.networkPolicy -}}
+{{- if .Values.s3.bundled.enabled -}}
+- to:
+    - podSelector:
+        matchLabels:
+          {{- include "matos.selectorLabels" (dict "root" . "component" "rustfs") | nindent 10 }}
+  ports:
+    - protocol: TCP
+      port: {{ .Values.s3.bundled.port }}
+{{- else -}}
+{{- include "matos.egressDependency" $np.external.s3 -}}
+{{- end -}}
+{{- end -}}
