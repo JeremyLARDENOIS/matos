@@ -2005,6 +2005,7 @@ impl<T: TaskRunner, H: CodeHost> ExecutePipeline<T, H> {
                 tracing::warn!(run_id = %run.id, %error, "the member's GitHub token is unusable, the App opens the issues");
                 None
             });
+        let mut failed: Vec<(String, String, usize)> = Vec::new();
         for draft in proposed.drafts {
             let opened = host
                 .create_issue(
@@ -2016,18 +2017,30 @@ impl<T: TaskRunner, H: CodeHost> ExecutePipeline<T, H> {
                     author.clone(),
                 )
                 .await;
-            lines.push(match opened {
-                Ok(url) => format!("{} : {url}", draft.repository),
+            match opened {
+                Ok(url) => lines.push(format!("{} : {url}", draft.repository)),
                 Err(error) => {
                     tracing::warn!(run_id = %context.run.id, %error, "an issue was not opened");
-                    format!(
-                        "{} : non créée ({})",
-                        draft.repository,
-                        issue_reason(&error)
-                    )
+                    let repository = draft.repository.to_string();
+                    let reason = issue_reason(&error);
+                    match failed
+                        .iter_mut()
+                        .find(|(seen, why, _)| *seen == repository && *why == reason)
+                    {
+                        Some((_, _, count)) => *count += 1,
+                        None => failed.push((repository, reason, 1)),
+                    }
                 }
-            });
+            }
         }
+        lines.extend(failed.into_iter().map(|(repository, reason, count)| {
+            let reason = escape_markdown(&reason);
+            if count == 1 {
+                format!("{repository} : non créée ({reason})")
+            } else {
+                format!("{repository} : {count} issues non créées ({reason})")
+            }
+        }));
         lines.join("\n")
     }
 
@@ -2338,6 +2351,14 @@ fn audit_comment_body(digest: &Digest, notes: &AuditNotes<'_>) -> String {
     } else {
         format!("{summary}\n\n{notes}")
     }
+}
+
+/// Keeps an error code such as `a_b_c` from turning into italics in a card.
+fn escape_markdown(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('_', "\\_")
+        .replace('*', "\\*")
+        .replace('`', "\\`")
 }
 
 /// Why an issue was not opened, in words, for a card's comment.
@@ -3217,6 +3238,14 @@ mod tests {
             issues: None,
             artifacts_link: Some("https://console.test/artifacts".into()),
         }
+    }
+
+    #[test]
+    fn an_error_code_in_a_card_is_not_read_as_markdown() {
+        assert_eq!(
+            escape_markdown("github_app_issues_permission_missing"),
+            "github\\_app\\_issues\\_permission\\_missing"
+        );
     }
 
     #[test]
