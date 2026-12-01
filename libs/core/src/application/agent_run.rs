@@ -115,6 +115,27 @@ pub(super) const UNNAMED_MEMBER: &str = "un membre";
 
 type Stored<T> = Result<Result<T, AgentRunRefusal>, CoreError>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RunAuthority {
+    Member,
+    DelegatingAgent,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Vetting {
+    check_version: bool,
+    authority: RunAuthority,
+}
+
+impl RunAuthority {
+    fn start_action(self) -> Action {
+        match self {
+            Self::Member => Action::AgentRun,
+            Self::DelegatingAgent => Action::CardDelegate,
+        }
+    }
+}
+
 pub(super) async fn delegating_parents(
     tx: &SharedTx<'_>,
     organization_id: OrganizationId,
@@ -146,7 +167,27 @@ impl MatosUseCase {
         command: StartAgentRun,
     ) -> Result<StartedAgentRun, AgentRunError> {
         Ok(self
-            .store_agent_run(subject, card_id, command, None, None)
+            .store_agent_run(subject, card_id, command, None, None, RunAuthority::Member)
+            .await??)
+    }
+
+    /// Starts the run of a subtask for the agent acting in `subject`, which
+    /// delegated it: decided as `card.delegate`, not as a member's start.
+    pub(super) async fn start_subtask_run(
+        &self,
+        subject: Subject,
+        card_id: CardId,
+        command: StartAgentRun,
+    ) -> Result<StartedAgentRun, AgentRunError> {
+        Ok(self
+            .store_agent_run(
+                subject,
+                card_id,
+                command,
+                None,
+                None,
+                RunAuthority::DelegatingAgent,
+            )
             .await??)
     }
 
@@ -175,7 +216,14 @@ impl MatosUseCase {
             None => None,
         };
         Ok(self
-            .store_agent_run(subject, card_id, command, None, delegated)
+            .store_agent_run(
+                subject,
+                card_id,
+                command,
+                None,
+                delegated,
+                RunAuthority::Member,
+            )
             .await??)
     }
 
@@ -215,7 +263,14 @@ impl MatosUseCase {
             allow_writes: false,
         };
         Ok(self
-            .store_agent_run(subject, card_id, command, Some(resume), None)
+            .store_agent_run(
+                subject,
+                card_id,
+                command,
+                Some(resume),
+                None,
+                RunAuthority::Member,
+            )
             .await??)
     }
 
@@ -236,6 +291,7 @@ impl MatosUseCase {
         command: StartAgentRun,
         resume: Option<Approval>,
         delegation: Option<(AgentClientId, DelegatedToken)>,
+        authority: RunAuthority,
     ) -> Stored<StartedAgentRun> {
         let mut card_repository = card_repository;
         let mut run_repository = run_repository;
@@ -247,7 +303,7 @@ impl MatosUseCase {
             authz,
             AccessRequest::new(
                 subject.clone(),
-                Action::AgentRun,
+                authority.start_action(),
                 ResourceKind::Card,
                 Some(card_id.0),
             ),
@@ -380,7 +436,17 @@ impl MatosUseCase {
         target: &RepositoryTarget,
     ) -> Stored<()> {
         Ok(self
-            .vet_repository_run(&tx, &subject, card_id, command, target, true)
+            .vet_repository_run(
+                &tx,
+                &subject,
+                card_id,
+                command,
+                target,
+                Vetting {
+                    check_version: true,
+                    authority: RunAuthority::Member,
+                },
+            )
             .await?
             .map(|_| ()))
     }
@@ -395,7 +461,35 @@ impl MatosUseCase {
         target: RepositoryTarget,
     ) -> Result<StartedAgentRun, AgentRunError> {
         Ok(self
-            .store_agent_repository_run(subject, card_id, command, target, None)
+            .store_agent_repository_run(
+                subject,
+                card_id,
+                command,
+                target,
+                None,
+                RunAuthority::Member,
+            )
+            .await??)
+    }
+
+    /// The repository run of a subtask, started for the agent acting in
+    /// `subject`: `card.delegate` stands for the member's start and execute.
+    pub(super) async fn start_subtask_repository_run(
+        &self,
+        subject: Subject,
+        card_id: CardId,
+        command: StartAgentRun,
+        target: RepositoryTarget,
+    ) -> Result<StartedAgentRun, AgentRunError> {
+        Ok(self
+            .store_agent_repository_run(
+                subject,
+                card_id,
+                command,
+                target,
+                None,
+                RunAuthority::DelegatingAgent,
+            )
             .await??)
     }
 
@@ -415,7 +509,14 @@ impl MatosUseCase {
             allow_writes: true,
         };
         Ok(self
-            .store_agent_repository_run(subject, card_id, command, target, Some(approval))
+            .store_agent_repository_run(
+                subject,
+                card_id,
+                command,
+                target,
+                Some(approval),
+                RunAuthority::Member,
+            )
             .await??)
     }
 
@@ -427,6 +528,7 @@ impl MatosUseCase {
         command: StartAgentRun,
         target: RepositoryTarget,
         applied: Option<Approval>,
+        authority: RunAuthority,
     ) -> Stored<StartedAgentRun> {
         let mut run_repository = run_repository;
         let mut model_assignment_repository = model_assignment_repository;
@@ -435,7 +537,17 @@ impl MatosUseCase {
             .clone()
             .ok_or_else(|| CoreError::Invalid("the base branch is unknown".into()))?;
         let agent = match self
-            .vet_repository_run(&tx, &subject, card_id, command, &target, applied.is_none())
+            .vet_repository_run(
+                &tx,
+                &subject,
+                card_id,
+                command,
+                &target,
+                Vetting {
+                    check_version: applied.is_none(),
+                    authority,
+                },
+            )
             .await?
         {
             Ok(agent) => agent,
@@ -493,20 +605,24 @@ impl MatosUseCase {
         card_id: CardId,
         command: StartAgentRun,
         target: &RepositoryTarget,
-        check_version: bool,
+        vetting: Vetting,
     ) -> Stored<CrewAgent> {
+        let Vetting {
+            check_version,
+            authority,
+        } = vetting;
         let organization_id = subject.organization_id;
         require(
             &self.authz,
             AccessRequest::new(
                 subject.clone(),
-                Action::AgentRun,
+                authority.start_action(),
                 ResourceKind::Card,
                 Some(card_id.0),
             ),
         )
         .await?;
-        if command.allow_writes {
+        if command.allow_writes && authority == RunAuthority::Member {
             require(
                 &self.authz,
                 AccessRequest::new(

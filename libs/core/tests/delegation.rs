@@ -1,10 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
-use matos_common::OrganizationId;
+use matos_common::{CoreError, OrganizationId};
 use matos_core::{
     DelegateSubtask, MatosUseCase,
     domain::{
-        agent_task::subtask::SubtaskRefusal,
+        agent_task::{actor_of, subtask::SubtaskRefusal},
         authorization::Subject,
         card::{
             Card, Column,
@@ -31,9 +31,12 @@ fn database_url() -> Option<String> {
     }
 }
 
+type Decision = (String, Option<String>, String, Option<Uuid>, bool);
+
 struct World {
     usecase: MatosUseCase,
     organization: OrganizationId,
+    pool: PgPool,
 }
 
 async fn world() -> Option<World> {
@@ -49,8 +52,9 @@ async fn world() -> Option<World> {
     .await
     .unwrap();
     Some(World {
-        usecase: MatosUseCase::with_test_policies(pool),
+        usecase: MatosUseCase::with_test_policies(pool.clone()),
         organization: OrganizationId(id),
+        pool,
     })
 }
 
@@ -61,6 +65,13 @@ impl World {
             organization_id: self.organization,
             actor: None,
             is_admin: false,
+        }
+    }
+
+    fn delegating(&self, agent: &CrewAgent) -> Subject {
+        Subject {
+            actor: Some(actor_of(agent.slug.as_str())),
+            ..self.person()
         }
     }
 
@@ -134,7 +145,7 @@ impl World {
     ) -> Result<Card, SubtaskRefusal> {
         self.usecase
             .delegate_subtask(
-                self.person(),
+                self.delegating(lead),
                 lead.id,
                 parent.id,
                 DelegateSubtask {
@@ -255,22 +266,18 @@ async fn an_agent_that_may_not_delegate_or_a_stranger_creates_nothing() {
 }
 
 #[tokio::test]
-async fn the_subtask_is_created_for_a_person_never_for_an_agent_actor() {
+async fn a_person_acting_without_the_agent_cannot_delegate() {
     let Some(world) = world().await else {
         return;
     };
     let lead = world.lead(&[], json!({"canDeleg": true})).await;
     world.agent("worker", &[], Some(&lead)).await;
     let parent = world.task(&lead, &[]).await;
-    let subject = Subject {
-        actor: Some("agent:lead".into()),
-        ..world.person()
-    };
 
     let result = world
         .usecase
         .delegate_subtask(
-            subject,
+            world.person(),
             lead.id,
             parent.id,
             DelegateSubtask {
@@ -282,5 +289,39 @@ async fn the_subtask_is_created_for_a_person_never_for_an_agent_actor() {
         )
         .await;
 
-    assert!(result.is_err());
+    assert!(matches!(result, Err(CoreError::Forbidden { .. })));
+}
+
+#[tokio::test]
+async fn the_decision_names_the_delegating_agent_and_no_human_move_is_recorded() {
+    let Some(world) = world().await else {
+        return;
+    };
+    let lead = world.lead(&[], json!({"canDeleg": true})).await;
+    world.agent("worker", &[], Some(&lead)).await;
+    let parent = world.task(&lead, &[]).await;
+
+    let subtask = world.delegate(&lead, &parent, "worker", &[]).await.unwrap();
+
+    let decisions: Vec<Decision> = sqlx::query_as(
+        "SELECT subject, actor, action, resource_id, allowed FROM authorization_decisions \
+         WHERE organization_id = $1 AND (action = 'card.delegate' OR resource_id = $2)",
+    )
+    .bind(world.organization.0)
+    .bind(subtask.id.0)
+    .fetch_all(&world.pool)
+    .await
+    .unwrap();
+
+    assert_eq!(
+        decisions,
+        vec![(
+            "user-1".to_owned(),
+            Some("agent:lead".to_owned()),
+            "card.delegate".to_owned(),
+            Some(parent.id.0),
+            true,
+        )]
+    );
+    assert_eq!(subtask.created_by.actor.as_deref(), Some("agent:lead"));
 }

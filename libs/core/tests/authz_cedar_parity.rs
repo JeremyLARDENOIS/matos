@@ -16,8 +16,8 @@ use matos_core::infrastructure::authorization::{CedarPolicyEngine, actor_kind, e
 use serde_json::{Value, json};
 
 const CORPUS: &str = include_str!("fixtures/authz_parity.jsonl");
-const ACTION_NAMES: usize = 48;
-const POLICY_COUNT: usize = 21;
+const ACTION_NAMES: usize = 49;
+const POLICY_COUNT: usize = 22;
 
 struct Case {
     evaluation: Value,

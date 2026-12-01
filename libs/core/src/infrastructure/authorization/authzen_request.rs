@@ -95,6 +95,7 @@ fn context_of(request: &AccessRequest) -> Value {
         | Action::UserProviderManage
         | Action::ModelsAssign
         | Action::CardExecute
+        | Action::CardDelegate
         | Action::GithubManage
         | Action::ClientRead
         | Action::ClientManage

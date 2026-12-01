@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::{DelegateSubtask, MatosUseCase, agent_run::AgentTaskSource};
 use crate::domain::{
-    agent_task::{ExtraRepositories, RepositoryTarget, StartAgentRun},
+    agent_task::{ExtraRepositories, RepositoryTarget, StartAgentRun, actor_of},
     authorization::Subject,
     conversation::turn::ToolSpec,
     crew::CrewAgent,
@@ -100,15 +100,15 @@ impl MatosUseCase {
                 );
             }
         };
-        let person = Subject {
+        let delegating = Subject {
             id: run.initiated_by.clone(),
             organization_id: run.organization_id,
-            actor: None,
+            actor: Some(actor_of(source.agent.slug.as_str())),
             is_admin: false,
         };
         let created = self
             .delegate_subtask(
-                person.clone(),
+                delegating.clone(),
                 source.agent.id,
                 source.task.card_id,
                 DelegateSubtask {
@@ -140,12 +140,12 @@ impl MatosUseCase {
             allow_writes: source.task.allow_writes,
         };
         let started = if arguments.repositories.is_empty() {
-            self.start_agent_run(person, card.id, command)
+            self.start_subtask_run(delegating, card.id, command)
                 .await
                 .map(|started| started.run_id)
                 .map_err(|error| error.to_string())
         } else {
-            self.start_on_repositories(host, person, card.id, command, &arguments.repositories)
+            self.start_on_repositories(host, delegating, card.id, command, &arguments.repositories)
                 .await
         };
         match started {
@@ -170,15 +170,15 @@ impl MatosUseCase {
     async fn start_on_repositories<H: CodeHost>(
         &self,
         host: Option<&H>,
-        person: Subject,
+        delegating: Subject,
         card_id: matos_common::CardId,
         command: StartAgentRun,
         names: &[String],
     ) -> Result<RunId, String> {
         let host = host.ok_or("les exécutions sur un dépôt ne sont pas disponibles")?;
-        let organization_id = person.organization_id;
+        let organization_id = delegating.organization_id;
         let installation = self
-            .github_installation(person.clone())
+            .github_installation_for(organization_id)
             .await
             .map_err(|error| error.to_string())?
             .ok_or("GitHub n'est pas connecté pour cette organisation")?;
@@ -208,7 +208,7 @@ impl MatosUseCase {
             base_branch: Some(base_branch),
             extra_repositories: extras,
         };
-        self.start_agent_repository_run(person, card_id, command, target)
+        self.start_subtask_repository_run(delegating, card_id, command, target)
             .await
             .map(|started| started.run_id)
             .map_err(|error| error.to_string())

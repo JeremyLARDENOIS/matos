@@ -2,25 +2,19 @@ use matos_common::{AgentId, CardId, CoreError};
 use matos_macros::transactional;
 
 use super::{MatosUseCase, agent_run::delegating_parents};
-use crate::{
-    domain::{
-        agent_task::{
-            delegated_access::Delegator,
-            subtask::{SubtaskRefusal, SubtaskRequest, parse_repositories, vet_subtask},
-        },
-        authorization::Subject,
-        card::{
-            Card, Column,
-            attributes::{Attributes, Repositories},
-            ports::CardRepository,
-            service::{CardService, CreateCard, MoveCard},
-        },
-        crew::ports::CrewRepository,
+use crate::domain::{
+    agent_task::{
+        delegated_access::Delegator,
+        subtask::{SubtaskRefusal, SubtaskRequest, parse_repositories, vet_subtask},
     },
-    infrastructure::{
-        card::postgres::{PgCardCommentRepository, PgCardRepository},
-        transcript::postgres::PgTranscriptRepository,
+    authorization::Subject,
+    card::{
+        Card,
+        attributes::{Attributes, Repositories},
+        ports::CardRepository,
+        service::{CardService, CreateCard},
     },
+    crew::ports::CrewRepository,
 };
 
 #[derive(Debug, Clone)]
@@ -47,10 +41,10 @@ impl MatosUseCase {
             .collect())
     }
 
-    /// Creates a subtask of `parent` for one of `delegator`'s direct reports,
-    /// on behalf of the person `subject` who started the delegator's run. The
-    /// repositories are the only access the subtask gets, and only those of
-    /// the parent task the delegator holds.
+    /// Creates a subtask of `parent` for one of `delegator`'s direct reports.
+    /// `subject` is the person who started the delegator's run, with the
+    /// delegator as actor. The repositories are the only access the subtask
+    /// gets, and only those of the parent task the delegator holds.
     #[transactional(card, card_comment, transcript, crew_agent, emitter, authz)]
     pub async fn delegate_subtask(
         &self,
@@ -61,11 +55,6 @@ impl MatosUseCase {
     ) -> Result<Result<Card, SubtaskRefusal>, CoreError> {
         let mut card_repository = card_repository;
         let mut crew_agent_repository = crew_agent_repository;
-        if subject.actor.is_some() {
-            return Err(CoreError::Forbidden {
-                reason: Some("a subtask is created for the person who started the run".into()),
-            });
-        }
         let organization_id = subject.organization_id;
         let parent = card_repository
             .find(organization_id, parent)
@@ -117,8 +106,9 @@ impl MatosUseCase {
             emitter,
             authz,
         )
-        .create(
-            subject.clone(),
+        .delegate(
+            subject,
+            parent.id,
             CreateCard {
                 title: command.title,
                 description: command.description,
@@ -130,23 +120,6 @@ impl MatosUseCase {
                     ..Attributes::default()
                 },
                 ..CreateCard::default()
-            },
-        )
-        .await?;
-        let card = CardService::new(
-            PgCardRepository::new(&tx),
-            PgCardCommentRepository::new(&tx),
-            PgTranscriptRepository::new(&tx),
-            emitter,
-            authz,
-        )
-        .move_card(
-            subject,
-            card.id,
-            MoveCard {
-                to: Column::Todo,
-                expected_version: card.version,
-                run_id: None,
             },
         )
         .await?;

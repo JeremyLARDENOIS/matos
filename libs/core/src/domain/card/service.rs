@@ -95,9 +95,8 @@ where
     pub async fn create(
         mut self,
         subject: Subject,
-        command: CreateCard,
+        mut command: CreateCard,
     ) -> Result<Card, CoreError> {
-        let organization_id = subject.organization_id;
         require(
             self.authorizer,
             AccessRequest::new(
@@ -110,7 +109,7 @@ where
         )
         .await?;
 
-        let provenance = match command.provenance {
+        let provenance = match command.provenance.take() {
             Some(input) => Some(self.verified_provenance(&subject, input).await?),
             None if subject
                 .actor
@@ -123,6 +122,42 @@ where
             }
             None => None,
         };
+        self.propose(&subject, command, provenance).await
+    }
+
+    /// Files a subtask of `parent` straight into `Todo` for the agent acting
+    /// in `subject`: one decision on the parent covers the card and its move.
+    pub async fn delegate(
+        mut self,
+        subject: Subject,
+        parent: CardId,
+        command: CreateCard,
+    ) -> Result<Card, CoreError> {
+        require(
+            self.authorizer,
+            AccessRequest::new(
+                subject.clone(),
+                Action::CardDelegate,
+                ResourceKind::Card,
+                Some(parent.0),
+            )
+            .in_run(command.run_id),
+        )
+        .await?;
+        let run_id = command.run_id;
+        let mut card = self.propose(&subject, command, None).await?;
+        self.relocate(&mut card, Column::Todo, &subject, run_id)
+            .await?;
+        Ok(card)
+    }
+
+    async fn propose(
+        &mut self,
+        subject: &Subject,
+        command: CreateCard,
+        provenance: Option<Provenance>,
+    ) -> Result<Card, CoreError> {
+        let organization_id = subject.organization_id;
         let now = Utc::now();
         let card = Card {
             id: CardId::new(),
@@ -137,7 +172,7 @@ where
             column: Column::Proposed,
             provenance,
             created_by_run: command.run_id,
-            created_by: author(&subject),
+            created_by: author(subject),
             version: 1,
             created_at: now,
             updated_at: now,
@@ -156,6 +191,29 @@ where
             author: CardAuthor::from(&card.created_by),
         })?;
         Ok(card)
+    }
+
+    async fn relocate(
+        &mut self,
+        card: &mut Card,
+        to: Column,
+        subject: &Subject,
+        run_id: Option<RunId>,
+    ) -> Result<(), CoreError> {
+        let from = card.column;
+        card.column = to;
+        card.touch(Utc::now());
+
+        self.cards.update(card).await?;
+        self.emitter.emit(&CardMoved {
+            card_id: card.id.0,
+            organization_id: card.organization_id.0,
+            from: from.as_str().to_owned(),
+            to: card.column.as_str().to_owned(),
+            version: card.version,
+            run_id: run_id.map(|id| id.0),
+            author: CardAuthor::from(&author(subject)),
+        })
     }
 
     pub async fn update(
@@ -273,19 +331,8 @@ where
                 from.as_str()
             )));
         }
-        card.column = command.to;
-        card.touch(Utc::now());
-
-        self.cards.update(&card).await?;
-        self.emitter.emit(&CardMoved {
-            card_id: card.id.0,
-            organization_id: card.organization_id.0,
-            from: from.as_str().to_owned(),
-            to: card.column.as_str().to_owned(),
-            version: card.version,
-            run_id: command.run_id.map(|id| id.0),
-            author: CardAuthor::from(&author(&subject)),
-        })?;
+        self.relocate(&mut card, command.to, &subject, command.run_id)
+            .await?;
         Ok(card)
     }
 
@@ -615,5 +662,98 @@ mod tests {
         .unwrap_err();
 
         assert!(matches!(error, CoreError::Forbidden { .. }));
+    }
+
+    fn delegating(organization_id: OrganizationId) -> Subject {
+        Subject {
+            id: "user-1".into(),
+            organization_id,
+            actor: Some("agent:lead".into()),
+            is_admin: false,
+        }
+    }
+
+    fn subtask() -> CreateCard {
+        CreateCard {
+            title: "Corriger le test".into(),
+            description: "Détails".into(),
+            ..CreateCard::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn delegating_asks_one_decision_on_the_parent_and_files_a_todo_card() {
+        let organization_id = OrganizationId::new();
+        let parent = CardId::new();
+        let mut authorizer = MockAuthorizer::new();
+        authorizer
+            .expect_evaluate()
+            .times(1)
+            .withf(move |request| {
+                request.action == Action::CardDelegate
+                    && request.resource.id == Some(parent.0)
+                    && request.subject.actor.as_deref() == Some("agent:lead")
+            })
+            .returning(|_| Box::pin(async { Ok(Decision::Allow) }));
+        let mut cards = MockCardRepository::new();
+        cards
+            .expect_insert()
+            .times(1)
+            .withf(|card| card.column == Column::Proposed && card.version == 1)
+            .returning(|_| Box::pin(async { Ok(()) }));
+        cards
+            .expect_update()
+            .times(1)
+            .withf(|card| card.column == Column::Todo && card.version == 2)
+            .returning(|_| Box::pin(async { Ok(()) }));
+        let emitter = RecordingEmitter::default();
+
+        let card = CardService::new(
+            cards,
+            MockCardCommentRepository::new(),
+            MockTranscriptRepository::new(),
+            &emitter,
+            &authorizer,
+        )
+        .delegate(delegating(organization_id), parent, subtask())
+        .await
+        .unwrap();
+
+        assert_eq!(card.column, Column::Todo);
+        assert_eq!(card.version, 2);
+        assert_eq!(card.created_by.subject, "user-1");
+        assert_eq!(card.created_by.actor.as_deref(), Some("agent:lead"));
+        assert_eq!(
+            *emitter.0.lock().unwrap(),
+            vec![CardProposed::KIND.to_owned(), CardMoved::KIND.to_owned()]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_delegation_writes_nothing() {
+        let organization_id = OrganizationId::new();
+        let mut authorizer = MockAuthorizer::new();
+        authorizer.expect_evaluate().times(1).returning(|_| {
+            Box::pin(async {
+                Ok(Decision::Deny {
+                    reason: "registry agents only".into(),
+                })
+            })
+        });
+        let emitter = RecordingEmitter::default();
+
+        let error = CardService::new(
+            MockCardRepository::new(),
+            MockCardCommentRepository::new(),
+            MockTranscriptRepository::new(),
+            &emitter,
+            &authorizer,
+        )
+        .delegate(delegating(organization_id), CardId::new(), subtask())
+        .await
+        .unwrap_err();
+
+        assert!(matches!(error, CoreError::Forbidden { .. }));
+        assert!(emitter.0.lock().unwrap().is_empty());
     }
 }
