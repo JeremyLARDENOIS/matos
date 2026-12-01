@@ -1,6 +1,6 @@
 use std::fmt;
 
-use clap::Args;
+use clap::{Args, builder::NonEmptyStringValueParser};
 
 fn masked(value: &Option<String>) -> &'static str {
     if value.is_some() { "***" } else { "unset" }
@@ -47,8 +47,7 @@ impl fmt::Debug for DatabaseArgs {
 
 #[derive(Debug, Clone, Args)]
 pub struct AuthArgs {
-    /// Client ids whose tokens the API accepts (`azp`). FerrisKey tokens carry
-    /// no API audience, so the client is what scopes a token to this API.
+    /// Client ids whose tokens the API accepts (`azp`).
     #[arg(
         long = "auth-accepted-clients",
         env = "AUTH_ACCEPTED_CLIENTS",
@@ -58,9 +57,13 @@ pub struct AuthArgs {
     pub accepted_clients: Vec<String>,
 
     /// Required `aud`: the API's resource indicator (RFC 8707), which the
-    /// console requests at login. Unset, the audience is not checked.
-    #[arg(long = "auth-audience", env = "AUTH_AUDIENCE")]
-    pub audience: Option<String>,
+    /// console requests at login.
+    #[arg(
+        long = "auth-audience",
+        env = "AUTH_AUDIENCE",
+        value_parser = NonEmptyStringValueParser::new()
+    )]
+    pub audience: String,
 }
 
 #[derive(Clone, Args)]
@@ -404,9 +407,41 @@ pub struct EgressProxyArgs {
 
 #[cfg(test)]
 mod tests {
-    use clap::Parser;
+    use clap::{CommandFactory, Parser, builder::Resettable, error::ErrorKind};
 
     use super::*;
+
+    #[derive(Parser)]
+    struct AuthCli {
+        #[command(flatten)]
+        auth: AuthArgs,
+    }
+
+    fn auth_without_environment() -> clap::Command {
+        AuthCli::command().mut_arg("audience", |arg| arg.env(Resettable::Reset))
+    }
+
+    #[test]
+    fn the_audience_is_required() {
+        let refused = auth_without_environment()
+            .try_get_matches_from(["bin"])
+            .unwrap_err();
+        assert_eq!(refused.kind(), ErrorKind::MissingRequiredArgument);
+    }
+
+    #[test]
+    fn an_empty_audience_is_refused() {
+        let refused = auth_without_environment()
+            .try_get_matches_from(["bin", "--auth-audience", ""])
+            .unwrap_err();
+        assert_eq!(refused.kind(), ErrorKind::InvalidValue);
+    }
+
+    #[test]
+    fn a_given_audience_is_kept() {
+        let cli = AuthCli::parse_from(["bin", "--auth-audience", "http://api.test"]);
+        assert_eq!(cli.auth.audience, "http://api.test");
+    }
 
     #[derive(Parser)]
     struct Cli {

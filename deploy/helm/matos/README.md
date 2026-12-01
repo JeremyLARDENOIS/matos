@@ -51,6 +51,8 @@ Les clés listées dans `secrets.optionalKeys` sont marquées `optional`. La lis
 
 `ALLOWED_ORIGINS`, `AUTH_AUDIENCE`, `MCP_PUBLIC_URL` et les URI de redirection OIDC suivent l'hôte : les changer ensemble.
 
+`api.audience` est obligatoire : l'api refuse de démarrer sans `AUTH_AUDIENCE`, et le chart ne se rend pas sans cette valeur. Elle vaut la ressource que la console demande au login (`console.config.oidcResource`).
+
 Le worker n'expose aucun port HTTP, donc aucune sonde. `terminationGracePeriodSeconds` vaut 90 s pour laisser finir le step en cours ; un run interrompu reprend au premier step non terminé.
 
 ## Analytics et exporter

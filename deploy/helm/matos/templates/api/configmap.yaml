@@ -10,9 +10,7 @@ data:
   SERVER_PORT: {{ .Values.api.port | quote }}
   ALLOWED_ORIGINS: {{ join "," .Values.api.allowedOrigins | quote }}
   AUTH_ACCEPTED_CLIENTS: {{ join "," .Values.api.acceptedClients | quote }}
-  {{- with .Values.api.audience }}
-  AUTH_AUDIENCE: {{ . | quote }}
-  {{- end }}
+  AUTH_AUDIENCE: {{ required "api.audience is required: the api refuses to start without AUTH_AUDIENCE" .Values.api.audience | quote }}
   MCP_AUDIENCE: {{ .Values.config.mcpAudience | quote }}
   PIPELINE_AGENTS: {{ join "," .Values.config.pipelineAgents | quote }}
   MCP_URL: {{ include "matos.mcpUrl" . | quote }}

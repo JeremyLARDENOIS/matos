@@ -278,14 +278,7 @@ fn ensure_captain_credentials(exchanger: &FerrisKeyTokenExchange) -> anyhow::Res
 }
 
 fn verifier(auth: AuthArgs) -> FerrisKeyVerifier {
-    let accepted = AcceptedClients::new(auth.accepted_clients);
-    match auth.audience {
-        Some(audience) => FerrisKeyVerifier::with_audience(accepted, audience),
-        None => {
-            tracing::warn!("AUTH_AUDIENCE is unset: tokens are accepted whatever their audience");
-            FerrisKeyVerifier::new(accepted)
-        }
-    }
+    FerrisKeyVerifier::with_audience(AcceptedClients::new(auth.accepted_clients), auth.audience)
 }
 
 #[cfg(test)]

@@ -147,7 +147,8 @@ api:
   # -- Client ids whose tokens are accepted (AUTH_ACCEPTED_CLIENTS, the `azp`).
   acceptedClients:
     - matos-console
-  # -- Required audience (AUTH_AUDIENCE), the API resource indicator the console requests at login.
+  # -- Required. Audience the api checks in every token (AUTH_AUDIENCE): the API resource indicator the console
+  # requests at login, so the same value as console.config.oidcResource. The chart does not render without it.
   audience: ""
   secretEnv:
     - DATABASE_URL
