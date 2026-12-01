@@ -324,10 +324,10 @@ egressProxy:
     cratesStatic: https://static.crates.io/crates
     # -- The npm registry (EGRESS_NPM_BASE), served under /npm/.
     npm: https://registry.npmjs.org
-  # -- Key of the Secret holding the proxy's own DATABASE_URL. Point it at a
-  # connection string for the matos_egress_proxy role (deploy/postgres/egress-proxy-role.sql),
-  # which can only read the three tables the proxy needs. The default is the shared DATABASE_URL.
-  databaseUrlSecretKey: DATABASE_URL
+  # -- Required with executor.enabled. Key of the Secret holding the proxy's own DATABASE_URL: a connection
+  # string of the matos_egress_proxy role (deploy/postgres/egress-proxy-role.sql), which can only read the
+  # seven tables the proxy needs. The shared DATABASE_URL is refused: task pods reach the proxy.
+  databaseUrlSecretKey: ""
   secretEnv:
     - SECRETS_KEY
   extraEnv: []

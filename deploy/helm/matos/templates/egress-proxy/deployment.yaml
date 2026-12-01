@@ -55,7 +55,7 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.secrets.existingSecret | quote }}
-                  key: {{ .Values.egressProxy.databaseUrlSecretKey | quote }}
+                  key: {{ include "matos.egressProxyDatabaseKey" . | quote }}
             {{- include "matos.secretEnv" (dict "root" . "keys" (without .Values.egressProxy.secretEnv "DATABASE_URL")) | nindent 12 }}
             {{- with .Values.egressProxy.extraEnv }}
             {{- toYaml . | nindent 12 }}

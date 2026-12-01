@@ -40,7 +40,7 @@ Les clés listées dans `secrets.optionalKeys` sont marquées `optional`. La lis
 | `config.iggy.{address,stream,partitions}` | `IGGY_ADDRESS`, `IGGY_STREAM`, `IGGY_PARTITIONS` |
 | `worker.llm.{baseUrl,model,timeoutSecs}`, `worker.concurrency` | `LLM_*`, `WORKER_CONCURRENCY` |
 | `executor.{enabled,namespace,maxTurns,deadlineSeconds,concurrency}` | `EXECUTOR_NAMESPACE`, `EXECUTOR_MAX_TURNS`, `EXECUTOR_DEADLINE_SECS`, `EXECUTOR_CONCURRENCY` |
-| `egressProxy.databaseUrlSecretKey` | clé du Secret qui porte la `DATABASE_URL` du proxy ; viser une connexion du rôle `matos_egress_proxy` (`deploy/postgres/egress-proxy-role.sql`, `SELECT` seul sur `task_grants`, `provider_credentials`, `github_installations`, `github_apps`) |
+| `egressProxy.databaseUrlSecretKey` | obligatoire avec `executor.enabled` : clé du Secret qui porte la `DATABASE_URL` du proxy, une connexion du rôle `matos_egress_proxy` (`deploy/postgres/egress-proxy-role.sql`, `SELECT` seul sur `task_grants`, `provider_credentials`, `user_provider_credentials`, `github_installations`, `github_apps`, `github_user_connections`, `github_personal_tokens`). La clé `DATABASE_URL` partagée est refusée au rendu |
 | `s3.{endpoint,bucket,region,attachmentMaxBytes}` | `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `ATTACHMENT_HARD_MAX_BYTES` (api et worker ; `S3_ENDPOINT` aussi sur le proxy de sortie, qui autorise l'hôte S3 pour les pièces jointes des tâches) |
 | `s3.bundled.{enabled,image,persistence.size,resources}` | RustFS fourni par le chart (StatefulSet à un pod, PVC, Service `<fullname>-rustfs:9000`) |
 | `config.{logFilter,logJson,otlpEndpoint}` | `LOG_FILTER`, `LOG_JSON`, `OTLP_ENDPOINT` |

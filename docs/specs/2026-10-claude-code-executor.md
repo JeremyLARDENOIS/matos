@@ -103,7 +103,7 @@ Sur une carte validée par un humain, un membre clique « Confier à Claude Code
   - `/git/<owner>/<repo>.git/*` : vérifie le mot de passe Basic = jeton de tâche et le dépôt de l'exécution, lit les commandes `pkt-line` d'un `git-receive-pack` pour l'invariant 6, puis transmet à `github.com` avec un jeton d'installation.
   - Tout le reste : 403.
   - Une grant lue est gardée 10 s en cache : une révocation peut mettre jusqu'à 10 s à s'appliquer. Un jeton inconnu ou révoqué est refusé 10 s sans relire la base. Au plus 16 requêtes simultanées par exécution (429 au-delà).
-  - Moindre privilège : le proxy ne lit que `task_grants`, `provider_credentials`, `github_installations` et `github_apps` (méthodes système du cœur, aucune décision auditée, aucune écriture). `deploy/postgres/egress-proxy-role.sql` crée le rôle `matos_egress_proxy` en `SELECT` seul ; le chart accepte sa `DATABASE_URL` via `egressProxy.databaseUrlSecretKey`.
+  - Moindre privilège : le proxy ne lit que `task_grants`, `provider_credentials`, `user_provider_credentials`, `github_installations`, `github_apps`, `github_user_connections`, `github_personal_tokens` (méthodes système du cœur, aucune décision auditée, aucune écriture). `deploy/postgres/egress-proxy-role.sql` crée le rôle `matos_egress_proxy` en `SELECT` seul ; le chart exige sa `DATABASE_URL` via `egressProxy.databaseUrlSecretKey` et refuse la clé `DATABASE_URL` partagée.
 - `NetworkPolicy` du namespace des tâches : sortie autorisée vers le proxy seulement (plus de DNS : voir `hostAliases`). L'IP du Service du proxy doit rester stable (Service `ClusterIP`).
 
 ### Image `matos-executor`

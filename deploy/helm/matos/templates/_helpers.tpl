@@ -137,6 +137,14 @@ GITHUB_WEB_BASE: {{ . | quote }}
 {{- end }}
 {{- end }}
 
+{{- define "matos.egressProxyDatabaseKey" -}}
+{{- $key := .Values.egressProxy.databaseUrlSecretKey -}}
+{{- if or (not $key) (eq $key "DATABASE_URL") -}}
+{{- fail "egressProxy.databaseUrlSecretKey is required when executor.enabled: a key of the Secret, other than DATABASE_URL, holding a connection string of the read-only matos_egress_proxy role" -}}
+{{- end -}}
+{{- $key -}}
+{{- end -}}
+
 {{- define "matos.s3Endpoint" -}}
 {{- if .Values.s3.endpoint -}}
 {{- .Values.s3.endpoint -}}
