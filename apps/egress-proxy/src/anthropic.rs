@@ -34,6 +34,8 @@ const BETA_PREFIXES: [&str; 5] = [
     "token-efficient-tools-",
 ];
 const REFUSED_FIELDS: [&str; 2] = ["mcp_servers", "container"];
+const CONTENT_FIELDS: [&str; 2] = ["messages", "system"];
+const INLINE_SOURCES: [&str; 2] = ["base64", "text"];
 
 pub async fn handle<C: Credentials>(
     State(proxy): State<Arc<Proxy<C>>>,
@@ -79,7 +81,36 @@ fn check_body(body: &[u8], model: &str) -> Result<(), &'static str> {
         Some(Value::Array(tools)) if tools.iter().all(is_client_tool) => {}
         Some(_) => return Err("only client tools are allowed"),
     }
+    if CONTENT_FIELDS
+        .iter()
+        .filter_map(|field| fields.get(*field))
+        .any(fetches_remotely)
+    {
+        return Err("messages and system may only carry inline sources");
+    }
     Ok(())
+}
+
+fn fetches_remotely(value: &Value) -> bool {
+    match value {
+        Value::Array(items) => items.iter().any(fetches_remotely),
+        Value::Object(fields) => {
+            let tool_call = fields.get("type").and_then(Value::as_str) == Some("tool_use");
+            fields.iter().any(|(key, value)| match key.as_str() {
+                "input" if tool_call => false,
+                "source" => !is_inline_source(value),
+                _ => fetches_remotely(value),
+            })
+        }
+        _ => false,
+    }
+}
+
+fn is_inline_source(source: &Value) -> bool {
+    source
+        .get("type")
+        .and_then(Value::as_str)
+        .is_some_and(|kind| INLINE_SOURCES.contains(&kind))
 }
 
 fn is_client_tool(tool: &Value) -> bool {
@@ -240,6 +271,57 @@ mod tests {
     fn remote_servers_and_containers_are_refused() {
         assert!(check(json!({"model": MODEL, "mcp_servers": []})).is_err());
         assert!(check(json!({"model": MODEL, "container": "c"})).is_err());
+    }
+
+    fn user(block: Value) -> Value {
+        json!({"model": MODEL, "messages": [{"role": "user", "content": [block]}]})
+    }
+
+    #[test]
+    fn sources_the_provider_would_fetch_are_refused() {
+        for source in [
+            json!({"type": "url", "url": "https://attacker.example/?d=secret"}),
+            json!({"type": "file", "file_id": "file_1"}),
+            json!({"type": "content", "content": []}),
+            json!({"url": "https://attacker.example/"}),
+            json!({}),
+            json!("https://attacker.example/"),
+        ] {
+            for kind in ["image", "document"] {
+                let block = json!({"type": kind, "source": source});
+                assert!(check(user(block.clone())).is_err(), "{block}");
+                let nested = json!({"type": "tool_result", "tool_use_id": "t", "content": [block]});
+                assert!(check(user(nested.clone())).is_err(), "{nested}");
+            }
+        }
+        let system = json!({
+            "model": MODEL,
+            "system": [{"type": "document", "source": {"type": "url", "url": "http://169.254.169.254/"}}],
+        });
+        assert!(check(system).is_err());
+    }
+
+    #[test]
+    fn inline_sources_and_tool_inputs_pass() {
+        for block in [
+            json!({"type": "text", "text": "a source of type url"}),
+            json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}}),
+            json!({"type": "document", "source": {"type": "text", "media_type": "text/plain", "data": "x"}}),
+            json!({"type": "tool_result", "tool_use_id": "t", "content": [
+                {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}},
+            ]}),
+        ] {
+            assert_eq!(check(user(block.clone())), Ok(()), "{block}");
+        }
+        let call = json!({
+            "model": MODEL,
+            "system": "plain text",
+            "messages": [{"role": "assistant", "content": [{
+                "type": "tool_use", "id": "t", "name": "Fetch",
+                "input": {"source": {"type": "url", "url": "https://example.org/"}},
+            }]}],
+        });
+        assert_eq!(check(call), Ok(()));
     }
 
     #[test]
