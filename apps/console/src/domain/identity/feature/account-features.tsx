@@ -24,9 +24,13 @@ export function UserMenuFeature({ compact = false }: Props) {
 			compact={compact}
 			theme={theme.preference}
 			onThemeChange={theme.setPreference}
-			onSignOut={() => {
-				void auth.signoutRedirect()
-			}}
+			onSignOut={
+				auth
+					? () => {
+							void auth.signoutRedirect()
+						}
+					: undefined
+			}
 		/>
 	)
 }

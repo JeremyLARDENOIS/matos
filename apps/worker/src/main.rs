@@ -12,7 +12,7 @@ use anyhow::Context;
 use clap::Parser;
 use matos_args::{
     AttachmentArgs, AuthzArgs, DatabaseArgs, DelegationArgs, ExecutorArgs, GithubArgs,
-    IntegrationsArgs, LogArgs, ObservabilityArgs, SecretsArgs,
+    IntegrationsArgs, LogArgs, ObservabilityArgs, Policies, SecretsArgs,
 };
 use matos_auth::{ExchangeArgs, ProvisionerArgs};
 use matos_bus_iggy::{IggyArgs, IggyEventBus};
@@ -146,9 +146,14 @@ async fn main() -> anyhow::Result<()> {
         args.delegation.key.as_deref().context(
             "DELEGATION_KEY is required: the worker reads the delegations the API sealed",
         )?;
-    let (client_id, client_secret) = args.authz.pdp_client().map_err(anyhow::Error::msg)?;
-    let mut usecase = MatosUseCase::with_policies(pool.clone(), client_id, client_secret)
-        .with_cipher(SecretCipher::from_base64(key)?);
+    let mut usecase = match args.authz.policies().map_err(anyhow::Error::msg)? {
+        Policies::Authzen {
+            client_id,
+            client_secret,
+        } => MatosUseCase::with_policies(pool.clone(), client_id, client_secret),
+        Policies::AllowAll => MatosUseCase::allowing_everything(pool.clone()),
+    }
+    .with_cipher(SecretCipher::from_base64(key)?);
     match &args.secrets.key {
         Some(key) => {
             usecase = usecase.with_secrets_cipher(

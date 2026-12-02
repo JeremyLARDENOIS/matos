@@ -3,7 +3,7 @@ use matos_macros::repository;
 
 use super::model::OrganizationRow;
 use crate::{
-    Organization,
+    Organization, OrganizationSlug,
     domain::organization::ports::OrganizationRepository,
     infrastructure::postgres::{SharedTx, map_sqlx_error},
 };
@@ -39,6 +39,33 @@ impl OrganizationRepository for PgOrganizationRepository<'_> {
         .map_err(map_sqlx_error)?
         .map(Organization::try_from)
         .transpose()
+    }
+
+    async fn ensure(
+        &mut self,
+        slug: &OrganizationSlug,
+        name: &str,
+        issuer_url: &str,
+    ) -> Result<Organization, CoreError> {
+        let mut tx = self.tx.lock().await;
+        // The no-op update makes RETURNING give the existing row back.
+        sqlx::query_as!(
+            OrganizationRow,
+            r#"
+            INSERT INTO organizations (id, slug, name, issuer_url)
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT (issuer_url) DO UPDATE SET issuer_url = EXCLUDED.issuer_url
+            RETURNING id, slug, name, issuer_url, created_at
+            "#,
+            OrganizationId::new().0,
+            slug.as_str(),
+            name,
+            issuer_url,
+        )
+        .fetch_one(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)
+        .and_then(Organization::try_from)
     }
 
     async fn find(&mut self, id: OrganizationId) -> Result<Option<Organization>, CoreError> {

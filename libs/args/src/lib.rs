@@ -8,8 +8,10 @@ fn masked(value: &Option<String>) -> &'static str {
 
 #[derive(Debug, Clone, Args)]
 pub struct ServerArgs {
-    #[arg(long = "server-host", env = "SERVER_HOST", default_value = "0.0.0.0")]
-    pub host: String,
+    /// Unset, the API listens on every interface, or on loopback only when it
+    /// runs without sign-in (`AUTH_PROVIDER=none`).
+    #[arg(long = "server-host", env = "SERVER_HOST")]
+    pub host: Option<String>,
 
     #[arg(long = "server-port", env = "SERVER_PORT", default_value_t = 4100)]
     pub port: u16,
@@ -45,8 +47,41 @@ impl fmt::Debug for DatabaseArgs {
     }
 }
 
+impl ServerArgs {
+    /// The address to listen on: an API without sign-in stays on loopback
+    /// unless a host is set explicitly.
+    pub fn host(&self, sign_in: AuthProvider) -> &str {
+        match (&self.host, sign_in) {
+            (Some(host), _) => host,
+            (None, AuthProvider::Oidc) => "0.0.0.0",
+            (None, AuthProvider::Disabled) => "127.0.0.1",
+        }
+    }
+}
+
+/// How the people using the API sign in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum AuthProvider {
+    /// Tokens from the organization's OpenID Connect realm (FerrisKey).
+    Oidc,
+    /// No sign-in: every request is the single local user's. Local use only.
+    #[value(name = "none")]
+    Disabled,
+}
+
 #[derive(Debug, Clone, Args)]
 pub struct AuthArgs {
+    /// `oidc` verifies the tokens of the organization's realm; `none` signs no
+    /// one in and treats every request as the single local user's.
+    #[arg(
+        id = "auth_provider",
+        long = "auth-provider",
+        env = "AUTH_PROVIDER",
+        value_enum,
+        default_value_t = AuthProvider::Oidc
+    )]
+    pub provider: AuthProvider,
+
     /// Client ids whose tokens the API accepts (`azp`).
     #[arg(
         long = "auth-accepted-clients",
@@ -56,18 +91,98 @@ pub struct AuthArgs {
     )]
     pub accepted_clients: Vec<String>,
 
-    /// Required `aud`: the API's resource indicator (RFC 8707), which the
-    /// console requests at login.
+    /// Required `aud` with `oidc`: the API's resource indicator (RFC 8707),
+    /// which the console requests at login.
     #[arg(
         long = "auth-audience",
         env = "AUTH_AUDIENCE",
         value_parser = NonEmptyStringValueParser::new()
     )]
-    pub audience: String,
+    pub audience: Option<String>,
+}
+
+impl AuthArgs {
+    /// The audience tokens must carry: required with `oidc`, none without
+    /// sign-in. Checked here rather than by clap, whose conditional
+    /// requirements ignore the provider's default value.
+    pub fn audience(&self) -> Result<Option<&str>, String> {
+        match (self.provider, &self.audience) {
+            (AuthProvider::Oidc, Some(audience)) => Ok(Some(audience)),
+            (AuthProvider::Oidc, None) => Err("AUTH_AUDIENCE is required: the API's resource indicator, which tokens must carry (or set AUTH_PROVIDER=none for a single local user)".to_owned()),
+            (AuthProvider::Disabled, _) => Ok(None),
+        }
+    }
+}
+
+/// What carries events between the services.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum EventBus {
+    /// Apache Iggy, fed by the Postgres outbox.
+    Iggy,
+    /// No bus: the service runs alone and gets no events from the others.
+    #[value(name = "none")]
+    Disabled,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct EventBusArgs {
+    /// `iggy` carries events between the services; `none` runs a service alone,
+    /// without the events of the others.
+    #[arg(
+        id = "event_bus",
+        long = "event-bus",
+        env = "EVENT_BUS",
+        value_enum,
+        default_value_t = EventBus::Iggy
+    )]
+    pub bus: EventBus,
+}
+
+/// How a service decides whether a request is allowed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum AuthzEngine {
+    /// Ask the AuthZEN decision point of the organization's FerrisKey realm.
+    Authzen,
+    /// Allow every request without any policy. For a single-user local setup only.
+    AllowAll,
+}
+
+/// The decision point a service is built with, once its settings are checked.
+#[derive(PartialEq, Eq)]
+pub enum Policies<'a> {
+    Authzen {
+        client_id: &'a str,
+        client_secret: &'a str,
+    },
+    AllowAll,
+}
+
+impl fmt::Debug for Policies<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Authzen { client_id, .. } => f
+                .debug_struct("Authzen")
+                .field("client_id", client_id)
+                .field("client_secret", &"***")
+                .finish(),
+            Self::AllowAll => f.write_str("AllowAll"),
+        }
+    }
 }
 
 #[derive(Clone, Args)]
 pub struct AuthzArgs {
+    /// `authzen` asks the organization's FerrisKey decision point; `allow-all`
+    /// allows every request, for a single-user local setup only.
+    #[arg(
+        id = "authz_engine",
+        long = "authz-engine",
+        env = "AUTHZ_ENGINE",
+        value_enum,
+        default_value_t = AuthzEngine::Authzen
+    )]
+    pub engine: AuthzEngine,
+
     /// The client the decision point is asked as: the matos-api client.
     #[arg(
         id = "authz_client_id",
@@ -88,6 +203,7 @@ pub struct AuthzArgs {
 impl fmt::Debug for AuthzArgs {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AuthzArgs")
+            .field("engine", &self.engine)
             .field("client_id", &self.client_id)
             .field("client_secret", &masked(&self.client_secret))
             .finish()
@@ -95,10 +211,24 @@ impl fmt::Debug for AuthzArgs {
 }
 
 impl AuthzArgs {
+    /// The decision point to build: the FerrisKey one needs its client, `allow-all` needs nothing.
+    pub fn policies(&self) -> Result<Policies<'_>, String> {
+        match self.engine {
+            AuthzEngine::Authzen => {
+                self.pdp_client()
+                    .map(|(client_id, client_secret)| Policies::Authzen {
+                        client_id,
+                        client_secret,
+                    })
+            }
+            AuthzEngine::AllowAll => Ok(Policies::AllowAll),
+        }
+    }
+
     pub fn pdp_client(&self) -> Result<(&str, &str), String> {
         match (&self.client_id, &self.client_secret) {
             (Some(id), Some(secret)) => Ok((id, secret)),
-            _ => Err("EXCHANGE_CLIENT_ID and EXCHANGE_CLIENT_SECRET are required: the policy decision point is asked as the matos-api client".to_owned()),
+            _ => Err("EXCHANGE_CLIENT_ID and EXCHANGE_CLIENT_SECRET are required: the policy decision point is asked as the matos-api client (or set AUTHZ_ENGINE=allow-all for a single-user local setup)".to_owned()),
         }
     }
 }
@@ -407,7 +537,7 @@ pub struct EgressProxyArgs {
 
 #[cfg(test)]
 mod tests {
-    use clap::{CommandFactory, Parser, builder::Resettable, error::ErrorKind};
+    use clap::{CommandFactory, FromArgMatches, Parser, builder::Resettable, error::ErrorKind};
 
     use super::*;
 
@@ -421,12 +551,19 @@ mod tests {
         AuthCli::command().mut_arg("audience", |arg| arg.env(Resettable::Reset))
     }
 
+    fn auth_from(args: &[&str]) -> AuthArgs {
+        let matches = auth_without_environment()
+            .mut_arg("auth_provider", |arg| arg.env(Resettable::Reset))
+            .try_get_matches_from(args)
+            .unwrap();
+        AuthArgs::from_arg_matches(&matches).unwrap()
+    }
+
     #[test]
     fn the_audience_is_required() {
-        let refused = auth_without_environment()
-            .try_get_matches_from(["bin"])
-            .unwrap_err();
-        assert_eq!(refused.kind(), ErrorKind::MissingRequiredArgument);
+        let refused = auth_from(&["bin"]).audience().unwrap_err();
+        assert!(refused.contains("AUTH_AUDIENCE"));
+        assert!(refused.contains("AUTH_PROVIDER=none"));
     }
 
     #[test]
@@ -440,7 +577,34 @@ mod tests {
     #[test]
     fn a_given_audience_is_kept() {
         let cli = AuthCli::parse_from(["bin", "--auth-audience", "http://api.test"]);
-        assert_eq!(cli.auth.audience, "http://api.test");
+        assert_eq!(cli.auth.audience.as_deref(), Some("http://api.test"));
+    }
+
+    #[test]
+    fn without_sign_in_no_audience_is_needed() {
+        let auth = auth_from(&["bin", "--auth-provider", "none"]);
+        assert_eq!(auth.provider, AuthProvider::Disabled);
+        assert_eq!(auth.audience(), Ok(None));
+    }
+
+    #[derive(Parser)]
+    struct ServerCli {
+        #[command(flatten)]
+        server: ServerArgs,
+    }
+
+    #[test]
+    fn without_sign_in_the_api_stays_on_loopback_unless_told_otherwise() {
+        let unset = ServerCli::command()
+            .mut_arg("host", |arg| arg.env(Resettable::Reset))
+            .try_get_matches_from(["bin"])
+            .unwrap();
+        let unset = ServerArgs::from_arg_matches(&unset).unwrap();
+        assert_eq!(unset.host(AuthProvider::Disabled), "127.0.0.1");
+        assert_eq!(unset.host(AuthProvider::Oidc), "0.0.0.0");
+
+        let set = ServerCli::parse_from(["bin", "--server-host", "0.0.0.0"]);
+        assert_eq!(set.server.host(AuthProvider::Disabled), "0.0.0.0");
     }
 
     #[derive(Parser)]
@@ -514,6 +678,75 @@ mod tests {
     fn a_missing_client_id_is_refused() {
         let cli = AuthzCli::parse_from(["bin", "--authz-client-secret", "s"]);
         assert!(cli.authz.pdp_client().is_err());
+    }
+
+    #[test]
+    fn the_ferriskey_decision_point_is_the_default_and_needs_its_client() {
+        let unset = AuthzCli::parse_from(["bin"]);
+        assert_eq!(unset.authz.engine, AuthzEngine::Authzen);
+        assert!(
+            unset
+                .authz
+                .policies()
+                .unwrap_err()
+                .contains("AUTHZ_ENGINE=allow-all")
+        );
+
+        let set = AuthzCli::parse_from([
+            "bin",
+            "--authz-client-id",
+            "matos-api",
+            "--authz-client-secret",
+            "s",
+        ]);
+        assert_eq!(
+            set.authz.policies(),
+            Ok(Policies::Authzen {
+                client_id: "matos-api",
+                client_secret: "s",
+            })
+        );
+    }
+
+    #[test]
+    fn allow_all_needs_no_decision_point_client() {
+        let cli = AuthzCli::parse_from(["bin", "--authz-engine", "allow-all"]);
+        assert_eq!(cli.authz.policies(), Ok(Policies::AllowAll));
+    }
+
+    #[derive(Parser)]
+    struct EventBusCli {
+        #[command(flatten)]
+        event_bus: EventBusArgs,
+    }
+
+    #[test]
+    fn iggy_is_the_default_event_bus_and_none_turns_it_off() {
+        assert_eq!(
+            EventBusCli::parse_from(["bin"]).event_bus.bus,
+            EventBus::Iggy
+        );
+        assert_eq!(
+            EventBusCli::parse_from(["bin", "--event-bus", "none"])
+                .event_bus
+                .bus,
+            EventBus::Disabled
+        );
+        assert!(EventBusCli::try_parse_from(["bin", "--event-bus", "kafka"]).is_err());
+    }
+
+    #[test]
+    fn an_unknown_engine_is_refused() {
+        assert!(AuthzCli::try_parse_from(["bin", "--authz-engine", "cedar"]).is_err());
+    }
+
+    #[test]
+    fn the_decision_point_secret_is_masked_in_the_policies() {
+        let policies = Policies::Authzen {
+            client_id: "matos-api",
+            client_secret: "secret-leak",
+        };
+        assert!(!format!("{policies:?}").contains("secret-leak"));
     }
 
     #[derive(Parser)]

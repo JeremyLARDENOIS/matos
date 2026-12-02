@@ -4,13 +4,18 @@ import { useAuth } from 'react-oidc-context'
 import { FullscreenMessage } from '#/components/layout/fullscreen-message'
 import { Button } from '#/components/ui/button'
 import { returnToState } from '#/lib/return-to'
-import { getOidcConfiguration } from '#/lib/runtime-config'
+import { getOidcConfiguration, isSignInDisabled } from '#/lib/runtime-config'
 
 interface Props {
 	children: React.ReactNode
 }
 
 export function AuthGate({ children }: Props) {
+	if (isSignInDisabled()) return <>{children}</>
+	return <SignedInGate>{children}</SignedInGate>
+}
+
+function SignedInGate({ children }: Props) {
 	const auth = useAuth()
 	const isConfigured = Boolean(getOidcConfiguration())
 

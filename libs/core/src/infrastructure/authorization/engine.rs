@@ -10,6 +10,8 @@ pub const NO_DECISION_POINT: &str = "no policy decision point in this service";
 #[derive(Clone)]
 pub enum PolicyEngine {
     Authzen(AuthzenAuthorizer<PgIssuers>),
+    /// Every request is allowed, with no policy: a single-user local setup only.
+    AllowAll,
     DenyAll,
     #[cfg(feature = "test-policies")]
     Cedar(CedarPolicyEngine),
@@ -19,6 +21,7 @@ impl Authorizer for PolicyEngine {
     async fn evaluate(&self, request: &AccessRequest) -> Result<Decision, CoreError> {
         match self {
             Self::Authzen(engine) => engine.evaluate(request).await,
+            Self::AllowAll => Ok(Decision::Allow),
             Self::DenyAll => Ok(denied()),
             #[cfg(feature = "test-policies")]
             Self::Cedar(engine) => engine.evaluate(request).await,
@@ -28,6 +31,7 @@ impl Authorizer for PolicyEngine {
     async fn evaluate_all(&self, requests: &[AccessRequest]) -> Result<Vec<Decision>, CoreError> {
         match self {
             Self::Authzen(engine) => engine.evaluate_all(requests).await,
+            Self::AllowAll => Ok(requests.iter().map(|_| Decision::Allow).collect()),
             Self::DenyAll => Ok(requests.iter().map(|_| denied()).collect()),
             #[cfg(feature = "test-policies")]
             Self::Cedar(engine) => engine.evaluate_all(requests).await,
@@ -81,6 +85,24 @@ mod tests {
                 .await
                 .unwrap(),
             vec![denied.clone(), denied]
+        );
+    }
+
+    #[tokio::test]
+    async fn allow_all_allows_every_request() {
+        assert_eq!(
+            PolicyEngine::AllowAll
+                .evaluate(&request(false))
+                .await
+                .unwrap(),
+            Decision::Allow
+        );
+        assert_eq!(
+            PolicyEngine::AllowAll
+                .evaluate_all(&[request(true), request(false)])
+                .await
+                .unwrap(),
+            vec![Decision::Allow, Decision::Allow]
         );
     }
 

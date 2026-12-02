@@ -5,7 +5,10 @@ use chrono::{DateTime, Utc};
 use matos_auth::{TokenVerifier, unverified_issuer};
 use matos_common::{OrganizationId, RunId};
 use matos_core::domain::authorization::Subject;
-use matos_handlers::{AppState, auth::ADMIN_ROLE};
+use matos_handlers::{
+    AppState,
+    auth::{ADMIN_ROLE, LOCAL_SUBJECT, LocalUser},
+};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -25,6 +28,36 @@ pub trait Authenticate: Clone + Send + Sync + 'static {
     fn authenticate(&self, token: &str) -> impl Future<Output = Result<Session, Denied>> + Send;
 
     fn authorize_run(&self, session: &Session, run: Uuid) -> impl Future<Output = bool> + Send;
+}
+
+/// The realtime sessions of an API without sign-in: every connection is the
+/// local user's, whatever token it sends, and never expires.
+#[derive(Clone)]
+pub struct LocalSessions {
+    state: AppState,
+    user: LocalUser,
+}
+
+impl LocalSessions {
+    pub fn new(state: AppState, user: LocalUser) -> Self {
+        Self { state, user }
+    }
+}
+
+impl Authenticate for LocalSessions {
+    async fn authenticate(&self, _token: &str) -> Result<Session, Denied> {
+        Ok(Session {
+            subject: LOCAL_SUBJECT.to_owned(),
+            actor: None,
+            is_admin: true,
+            organization_id: self.user.organization().id.0,
+            expires_at: None,
+        })
+    }
+
+    async fn authorize_run(&self, session: &Session, run: Uuid) -> bool {
+        self.state.authorize_run(session, run).await
+    }
 }
 
 impl Authenticate for AppState {

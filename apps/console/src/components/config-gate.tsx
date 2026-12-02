@@ -5,7 +5,8 @@ import { AuthProvider } from 'react-oidc-context'
 import { syncApiBaseUrl } from '#/api'
 import { AuthTokenSync } from '#/components/auth-token-sync'
 import { getUserManager, isSigninCallback } from '#/lib/oidc'
-import { loadRuntimeConfig } from '#/lib/runtime-config'
+import { isSignInDisabled, loadRuntimeConfig } from '#/lib/runtime-config'
+import { signInLocally } from '#/store/auth.store'
 
 interface Props {
 	children: React.ReactNode
@@ -21,6 +22,7 @@ export function ConfigGate({ children }: Props) {
 	useEffect(() => {
 		void loadRuntimeConfig().finally(() => {
 			syncApiBaseUrl()
+			if (isSignInDisabled()) signInLocally()
 			setReady(true)
 		})
 	}, [])

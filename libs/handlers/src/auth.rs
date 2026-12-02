@@ -41,6 +41,55 @@ impl Caller {
     }
 }
 
+/// The single user of an API running without sign-in (`AUTH_PROVIDER=none`):
+/// an administrator of the local organization, whatever the request carries.
+#[derive(Debug, Clone)]
+pub struct LocalUser {
+    organization: Organization,
+}
+
+/// The subject every request of an API without sign-in acts as.
+pub const LOCAL_SUBJECT: &str = "local";
+
+impl LocalUser {
+    pub fn new(organization: Organization) -> Self {
+        Self { organization }
+    }
+
+    pub fn organization(&self) -> &Organization {
+        &self.organization
+    }
+
+    /// The caller every request becomes. It carries no token, so nothing can
+    /// be exchanged for an agent on its behalf.
+    pub fn caller(&self) -> Caller {
+        Caller {
+            identity: Identity {
+                subject: LOCAL_SUBJECT.to_owned(),
+                issuer: self.organization.issuer_url.clone(),
+                client_id: "matos-console".to_owned(),
+                username: Some(LOCAL_SUBJECT.to_owned()),
+                email: None,
+                display_name: Some("Local".to_owned()),
+                actor: None,
+                roles: vec![ADMIN_ROLE.to_owned()],
+            },
+            organization: self.organization.clone(),
+            token: SecretToken::new(String::new()),
+        }
+    }
+}
+
+/// Without sign-in every request is the local user's, token or not.
+pub async fn authenticate_locally(
+    State(user): State<LocalUser>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    request.extensions_mut().insert(user.caller());
+    next.run(request).await
+}
+
 /// The realm that issued the token must belong to an organization before its
 /// signature is even checked: no key is ever fetched from an unknown issuer.
 pub async fn authenticate(
@@ -85,6 +134,24 @@ mod tests {
     use axum::http::HeaderValue;
 
     use super::*;
+
+    #[test]
+    fn the_local_user_is_an_administrator_of_the_local_organization() {
+        let organization = Organization {
+            id: matos_common::OrganizationId::new(),
+            slug: matos_core::OrganizationSlug::try_from("local".to_owned()).unwrap(),
+            name: "Local".into(),
+            issuer_url: "matos:local".into(),
+            created_at: chrono::Utc::now(),
+        };
+        let caller = LocalUser::new(organization.clone()).caller();
+        let subject = caller.subject();
+
+        assert_eq!(subject.id, LOCAL_SUBJECT);
+        assert_eq!(subject.organization_id, organization.id);
+        assert!(subject.is_admin);
+        assert!(subject.actor.is_none());
+    }
 
     #[test]
     fn reads_the_bearer_token() {

@@ -1,5 +1,6 @@
 {
 	"api_url": "${API_URL}",
+	"auth_mode": "${AUTH_MODE}",
 	"issuer_url": "${OIDC_ISSUER_URL}",
 	"client_id": "${OIDC_CLIENT_ID}",
 	"resource": "${OIDC_RESOURCE}",

@@ -1,6 +1,6 @@
 use matos_common::{AgentId, CoreError, OrganizationId};
 
-use super::Organization;
+use super::{Organization, OrganizationSlug};
 
 #[cfg_attr(any(test, feature = "mock"), mockall::automock)]
 pub trait OrganizationRepository: Send {
@@ -8,6 +8,15 @@ pub trait OrganizationRepository: Send {
         &mut self,
         issuer_url: &str,
     ) -> impl Future<Output = Result<Option<Organization>, CoreError>> + Send;
+
+    /// The organization of `issuer_url`, created with `slug` and `name` when
+    /// none exists yet. An existing one is returned unchanged.
+    fn ensure(
+        &mut self,
+        slug: &OrganizationSlug,
+        name: &str,
+        issuer_url: &str,
+    ) -> impl Future<Output = Result<Organization, CoreError>> + Send;
 
     fn find(
         &mut self,

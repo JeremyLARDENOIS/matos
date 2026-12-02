@@ -69,6 +69,22 @@ describe('UserMenu', () => {
 		expect(onSignOut).toHaveBeenCalledOnce()
 	})
 
+	it('offers no sign-out without a session to close', async () => {
+		render(
+			<UserMenu
+				displayName="Ada Lovelace"
+				organizationName="Local"
+				theme="system"
+				onThemeChange={vi.fn()}
+			/>,
+		)
+		await open(userEvent.setup())
+
+		expect(
+			screen.queryByRole('menuitem', { name: 'Se déconnecter' }),
+		).toBeNull()
+	})
+
 	it('marks the current theme and changes it', async () => {
 		const { onThemeChange, user } = renderMenu()
 		await open(user)

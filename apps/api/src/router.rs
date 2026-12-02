@@ -6,10 +6,13 @@ use matos_core::domain::{
     document::ports::DocumentReaderFactory, provider::ports::ModelCatalog,
     transcription::ports::TranscriberFactory,
 };
-use matos_handlers::{AppState, auth::authenticate, health};
+use matos_handlers::{
+    AppState,
+    auth::{LocalUser, authenticate, authenticate_locally},
+    health,
+};
 use matos_handlers_conversations::ConversationsState;
 use matos_handlers_integrations::GithubIntegration;
-use matos_handlers_realtime::Gateway;
 use matos_integrations::{HttpConnector, McpHttp};
 use tower_http::{
     cors::{AllowHeaders, AllowMethods, CorsLayer},
@@ -58,6 +61,13 @@ pub struct Adapters<T, D, R, X> {
     pub attachments: AttachmentAdapters,
 }
 
+/// How requests are signed in: the local user's when the API runs without
+/// sign-in, and the realtime gateway that matches.
+pub struct SignIn {
+    pub local_user: Option<LocalUser>,
+    pub realtime: Router<AppState>,
+}
+
 pub fn router<
     A: Analytics + 'static,
     C: ModelCatalog + 'static,
@@ -67,7 +77,7 @@ pub fn router<
     X: TokenExchanger + 'static,
 >(
     state: AppState,
-    realtime: Gateway<AppState>,
+    sign_in: SignIn,
     analytics: A,
     catalog: C,
     adapters: Adapters<T, D, R, X>,
@@ -129,15 +139,24 @@ pub fn router<
             state.usecase.clone(),
             adapters.mcp.http,
             adapters.mcp.console_url,
-        ))
-        .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
+        ));
+    let SignIn {
+        local_user,
+        realtime,
+    } = sign_in;
+    let protected = match local_user {
+        Some(user) => {
+            protected.route_layer(middleware::from_fn_with_state(user, authenticate_locally))
+        }
+        None => protected.route_layer(middleware::from_fn_with_state(state.clone(), authenticate)),
+    };
 
     Ok(Router::new()
         .merge(protected)
         .merge(health::router())
         .merge(matos_handlers_sources::hooks_router())
         .merge(matos_handlers_routines::hooks_router())
-        .merge(matos_handlers_realtime::router(realtime))
+        .merge(realtime)
         .route(
             "/api-docs/openapi.json",
             get(|| async { Json(ApiDoc::openapi()) }),

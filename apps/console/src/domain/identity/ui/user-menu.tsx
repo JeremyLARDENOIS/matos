@@ -33,7 +33,8 @@ interface Props {
 	compact?: boolean
 	theme: ThemePreference
 	onThemeChange: (theme: ThemePreference) => void
-	onSignOut: () => void
+	/** Absent sans connexion : il n'y a pas de session à fermer. */
+	onSignOut?: () => void
 }
 
 export function initials(name: string): string {
@@ -98,11 +99,15 @@ export function UserMenu({
 						</DropdownMenuRadioItem>
 					))}
 				</DropdownMenuRadioGroup>
-				<DropdownMenuSeparator />
-				<DropdownMenuItem onSelect={onSignOut}>
-					<LogOut aria-hidden="true" />
-					Se déconnecter
-				</DropdownMenuItem>
+				{onSignOut ? (
+					<>
+						<DropdownMenuSeparator />
+						<DropdownMenuItem onSelect={onSignOut}>
+							<LogOut aria-hidden="true" />
+							Se déconnecter
+						</DropdownMenuItem>
+					</>
+				) : null}
 			</DropdownMenuContent>
 		</DropdownMenu>
 	)

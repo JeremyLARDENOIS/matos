@@ -67,6 +67,7 @@ pub use execute_pipeline::{ExecuteConfig, ExecutePipeline, ExecutionContext, Exe
 pub use execution::StartedExecution;
 pub use intervene_pipeline::{InterventionConfig, InterventionPipeline};
 pub use intervention::StartedIntervention;
+pub use organization::LOCAL_ISSUER;
 pub use pipeline::{MeetingPipeline, PipelineConfig, RunContext};
 pub use provider::{ModelListing, ProviderFailure};
 pub use run::{AgentDelegation, RunTimeline, SubmittedTranscript};
@@ -143,6 +144,15 @@ impl MatosUseCase {
                 client_secret: SecretToken::new(client_secret),
             },
         )
+    }
+
+    /// Allows every request with no policy, each decision still audited: for a
+    /// single-user local setup only, never for an organization with members.
+    pub fn allowing_everything(pool: PgPool) -> Self {
+        tracing::warn!(
+            "authorization allows every request: no policy decides, decisions are only audited; use it for a single-user local setup only"
+        );
+        Self::with_engine(pool, PolicyEngine::AllowAll)
     }
 
     pub fn without_policies(pool: PgPool) -> Self {

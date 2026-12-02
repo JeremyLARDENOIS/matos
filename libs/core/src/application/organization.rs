@@ -3,7 +3,7 @@ use matos_macros::transactional;
 
 use super::MatosUseCase;
 use crate::{
-    Organization,
+    Organization, OrganizationSlug,
     domain::{
         authorization::Subject,
         card::relations::check_agent,
@@ -11,7 +11,23 @@ use crate::{
     },
 };
 
+/// The issuer of the organization a service without sign-in acts in. It is
+/// not a URL: no key is ever fetched for it.
+pub const LOCAL_ISSUER: &str = "matos:local";
+
 impl MatosUseCase {
+    /// The organization of a service running without sign-in, created on the
+    /// first start.
+    #[transactional(organization)]
+    pub async fn ensure_local_organization(&self) -> Result<Organization, CoreError> {
+        let mut organization_repository = organization_repository;
+        let slug = OrganizationSlug::try_from("local".to_owned())
+            .map_err(|error| CoreError::Internal(error.to_string()))?;
+        organization_repository
+            .ensure(&slug, "Local", LOCAL_ISSUER)
+            .await
+    }
+
     #[transactional(organization)]
     pub async fn organization_by_issuer(
         &self,

@@ -6,8 +6,9 @@ use anyhow::Context;
 use clap::Parser;
 use matos_analytics::{AnalyticsArgs, DataFusionAnalytics, Dataset};
 use matos_args::{
-    AttachmentArgs, AuthArgs, AuthzArgs, DatabaseArgs, DelegationArgs, GithubArgs,
-    IntegrationsArgs, LogArgs, ObservabilityArgs, SecretsArgs, ServerArgs,
+    AttachmentArgs, AuthArgs, AuthProvider, AuthzArgs, DatabaseArgs, DelegationArgs, EventBus,
+    EventBusArgs, GithubArgs, IntegrationsArgs, LogArgs, ObservabilityArgs, Policies, SecretsArgs,
+    ServerArgs,
 };
 use matos_auth::{AcceptedClients, ExchangeArgs, FerrisKeyTokenExchange, FerrisKeyVerifier};
 use matos_bus_iggy::IggyArgs;
@@ -21,9 +22,9 @@ use matos_core::{
     },
 };
 use matos_github::{GithubApps, GithubBases};
-use matos_handlers::{AppState, Delegation};
+use matos_handlers::{AppState, Delegation, auth::LocalUser};
 use matos_handlers_integrations::{GithubIntegration, signer::StateSigner};
-use matos_handlers_realtime::{Gateway, Hub, StreamHub, consumer, run_stream};
+use matos_handlers_realtime::{Gateway, Hub, StreamHub, auth::LocalSessions, consumer, run_stream};
 use matos_integrations::{HttpConnector, McpHttp, NetworkPolicy};
 use matos_runtime_rig::{LlmArgs, RigCaptain};
 use std::sync::Arc;
@@ -64,6 +65,8 @@ struct Args {
     #[arg(id = "public_api_url", long = "public-api-url", env = "PUBLIC_API_URL")]
     public_api_url: Option<String>,
     #[command(flatten)]
+    event_bus: EventBusArgs,
+    #[command(flatten)]
     iggy: IggyArgs,
     #[command(flatten)]
     analytics: AnalyticsArgs,
@@ -78,12 +81,19 @@ async fn main() -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
     let args = Args::parse();
     let _telemetry = matos_telemetry::init("matos-api", &args.log, &args.observability)?;
+    // Checked before anything connects: a missing audience refuses to start.
+    let verifier = verifier(&args.auth)?;
 
     let pool = postgres::connect(&args.database.url, args.database.max_connections)
         .await
         .context("connecting to postgres")?;
-    let (client_id, client_secret) = args.authz.pdp_client().map_err(anyhow::Error::msg)?;
-    let mut usecase = MatosUseCase::with_policies(pool.clone(), client_id, client_secret);
+    let mut usecase = match args.authz.policies().map_err(anyhow::Error::msg)? {
+        Policies::Authzen {
+            client_id,
+            client_secret,
+        } => MatosUseCase::with_policies(pool.clone(), client_id, client_secret),
+        Policies::AllowAll => MatosUseCase::allowing_everything(pool.clone()),
+    };
     match &args.secrets.key {
         Some(key) => {
             usecase = usecase.with_secrets_cipher(
@@ -146,10 +156,25 @@ async fn main() -> anyhow::Result<()> {
     let connector = integrations_connector(&args.integrations)?;
     let mcp_http = McpHttp::new(network_policy(&args.integrations))
         .context("building the MCP connectors client")?;
+    let sign_in = args.auth.provider;
     let state = AppState {
         usecase,
-        verifier: verifier(args.auth),
+        verifier,
         delegation,
+    };
+    let local_user = match sign_in {
+        AuthProvider::Oidc => None,
+        AuthProvider::Disabled => {
+            let organization = state
+                .usecase
+                .ensure_local_organization()
+                .await
+                .context("creating the local organization")?;
+            tracing::warn!(
+                "AUTH_PROVIDER=none: no sign-in, every request is the local user's, an administrator; keep the API on loopback"
+            );
+            Some(LocalUser::new(organization))
+        }
     };
     let (stop, stopped) = tokio::sync::watch::channel(false);
     tokio::spawn(async move {
@@ -157,16 +182,37 @@ async fn main() -> anyhow::Result<()> {
         let _ = stop.send(true);
     });
     let hub = Hub::new(REALTIME_BACKLOG);
-    let realtime_consumer =
-        consumer::spawn_until(args.iggy, hub.clone(), stopped_signal(stopped.clone()));
+    let realtime_consumer = match args.event_bus.bus {
+        EventBus::Iggy => Some(consumer::spawn_until(
+            args.iggy,
+            hub.clone(),
+            stopped_signal(stopped.clone()),
+        )),
+        EventBus::Disabled => {
+            tracing::warn!(
+                "EVENT_BUS=none: the console gets no live card or run updates from the other services; an agent's text still streams"
+            );
+            None
+        }
+    };
     let stream = StreamHub::new(RUN_STREAM_BACKLOG);
     let run_stream_listener =
         run_stream::spawn_until(pool, stream.clone(), stopped_signal(stopped.clone()));
-    let realtime = Gateway::new(state.clone(), hub, stream);
+    let realtime: axum::Router<AppState> = match &local_user {
+        None => matos_handlers_realtime::router(Gateway::new(state.clone(), hub, stream)),
+        Some(user) => matos_handlers_realtime::router(Gateway::new(
+            LocalSessions::new(state.clone(), user.clone()),
+            hub,
+            stream,
+        )),
+    };
     let analytics = DataFusionAnalytics::new(Dataset::parse(&args.analytics.uri)?);
     let app = router::router(
         state,
-        realtime,
+        router::SignIn {
+            local_user,
+            realtime,
+        },
         analytics,
         catalog::build()?,
         router::Adapters {
@@ -194,7 +240,7 @@ async fn main() -> anyhow::Result<()> {
         &args.server.allowed_origins,
     )?;
 
-    let addr = format!("{}:{}", args.server.host, args.server.port);
+    let addr = format!("{}:{}", args.server.host(sign_in), args.server.port);
     let listener = TcpListener::bind(&addr)
         .await
         .with_context(|| format!("binding {addr}"))?;
@@ -202,7 +248,9 @@ async fn main() -> anyhow::Result<()> {
     axum::serve(listener, app)
         .with_graceful_shutdown(stopped_signal(stopped))
         .await?;
-    if let Err(error) = realtime_consumer.await {
+    if let Some(consumer) = realtime_consumer
+        && let Err(error) = consumer.await
+    {
         tracing::error!(%error, "the realtime consumer did not stop cleanly");
     }
     if let Err(error) = run_stream_listener.await {
@@ -277,8 +325,13 @@ fn ensure_captain_credentials(exchanger: &FerrisKeyTokenExchange) -> anyhow::Res
     Ok(())
 }
 
-fn verifier(auth: AuthArgs) -> FerrisKeyVerifier {
-    FerrisKeyVerifier::with_audience(AcceptedClients::new(auth.accepted_clients), auth.audience)
+/// Without sign-in the verifier is never asked, so it needs no audience.
+fn verifier(auth: &AuthArgs) -> anyhow::Result<FerrisKeyVerifier> {
+    let accepted = AcceptedClients::new(auth.accepted_clients.clone());
+    Ok(match auth.audience().map_err(anyhow::Error::msg)? {
+        Some(audience) => FerrisKeyVerifier::with_audience(accepted, audience),
+        None => FerrisKeyVerifier::new(accepted),
+    })
 }
 
 #[cfg(test)]
