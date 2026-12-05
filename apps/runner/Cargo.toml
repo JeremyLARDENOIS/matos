@@ -1,0 +1,31 @@
+[package]
+name = "matos-runner"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "matos_runner"
+path = "src/lib.rs"
+
+[[bin]]
+name = "matos-runner"
+path = "src/main.rs"
+
+[dependencies]
+matos-args.workspace = true
+matos-runner-protocol.workspace = true
+matos-telemetry.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+clap.workspace = true
+iggy.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["process", "io-util", "time", "sync"] }
+tracing.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

@@ -5772,6 +5772,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "matos-runner"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "iggy",
+ "matos-args",
+ "matos-runner-protocol",
+ "matos-telemetry",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "matos-runner-kube"
 version = "0.1.0"
 dependencies = [

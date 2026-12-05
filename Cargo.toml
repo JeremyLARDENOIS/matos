@@ -4,6 +4,7 @@ members = [
     "apps/egress-proxy",
     "apps/exporter",
     "apps/mcp-kanban",
+    "apps/runner",
     "apps/worker",
     "libs/analytics",
     "libs/args",
