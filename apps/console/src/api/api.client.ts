@@ -50,6 +50,7 @@ export namespace Schemas {
   export type ActiveRunListResponse = { items: Array<ActiveRunResponse> };
   export type ActorKindDto = "member" | "agent" | "system";
   export type TriggerKindDto = "planning" | "webhook";
+  export type IntegrationModeRequest = "pull_request" | "direct";
   export type FrequencyDto = "every_hours" | "daily" | "weekly" | "monthly" | "cron";
   export type ScheduleDto = {
     cron?: (string | null) | undefined;
@@ -836,6 +837,15 @@ export namespace Schemas {
   export type SaveBudgetsRequest = Partial<{ agents: Array<AgentLimitRequest>; organization: null | LimitRequest }>;
   export type SendMessageRequest = Partial<{ message: string | null }>;
   export type SessionId = string;
+  export type SessionIntegrationResponse = {
+    integrated_at?: (string | null) | undefined;
+    mode?: (string | null) | undefined;
+    ok?: (boolean | null) | undefined;
+    pending: boolean;
+    reason?: (string | null) | undefined;
+    target_branch?: (string | null) | undefined;
+    url?: (string | null) | undefined;
+  };
   export type SessionResponse = {
     agent_id: AgentId;
     branch: string;
@@ -844,11 +854,13 @@ export namespace Schemas {
     created_at: string;
     harness: string;
     id: SessionId;
+    integration: SessionIntegrationResponse;
     last_turn_at?: (string | null) | undefined;
     runner_id: string;
     status: string;
   };
   export type SessionListResponse = { items: Array<SessionResponse> };
+  export type IntegrateSessionRequest = Partial<{ mode: null | IntegrationModeRequest; target_branch: string | null }>;
   export type SetAttachmentLimitRequest = { max_bytes: number };
   export type SetDefaultAgentRequest = Partial<{ agent_id: null | AgentId }>;
   export type SetGithubPersonalTokenActiveRequest = { active: boolean };
@@ -1537,6 +1549,25 @@ export namespace Endpoints {
       403: Schemas.ApiErrorResponse;
       404: Schemas.ApiErrorResponse;
       409: Schemas.ApiErrorResponse;
+    };
+  };
+  export type post_IntegrateCardSession = {
+    method: "POST";
+    path: "/api/v1/cards/{card_id}/sessions/{session_id}/integrate";
+    requestFormat: "json";
+    parameters: {
+      path: { card_id: string; session_id: string };
+
+      body: Schemas.IntegrateSessionRequest;
+    };
+    responses: {
+      202: Schemas.SessionResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
+      409: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
+      503: Schemas.ApiErrorResponse;
     };
   };
   export type get_ListClients = {
@@ -3085,6 +3116,7 @@ export type EndpointByMethod = {
     "/api/v1/cards/{card_id}/interventions": Endpoints.post_InterveneCard;
     "/api/v1/cards/{card_id}/move": Endpoints.post_MoveCard;
     "/api/v1/cards/{card_id}/sessions/{session_id}/close": Endpoints.post_CloseCardSession;
+    "/api/v1/cards/{card_id}/sessions/{session_id}/integrate": Endpoints.post_IntegrateCardSession;
     "/api/v1/clients": Endpoints.post_CreateClient;
     "/api/v1/clients/{client_id}/integrations": Endpoints.post_CreateIntegrationInstance;
     "/api/v1/conversations": Endpoints.post_CreateConversation;

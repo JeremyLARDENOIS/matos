@@ -3,9 +3,15 @@ import { ConfirmDialog } from '#/domain/routines/ui/confirm-dialog'
 import { activeSessionOf } from '#/domain/runners/runner-model'
 import {
 	closeSessionError,
+	integrateSessionError,
 	useCardSessions,
 	useCloseSession,
+	useIntegrateSession,
 } from '#/domain/tasks/hooks/use-card-sessions'
+import {
+	type IntegrateChoice,
+	IntegrateDialog,
+} from '#/domain/tasks/ui/integrate-dialog'
 import { SessionBlock } from '#/domain/tasks/ui/session-block'
 
 interface Props {
@@ -28,9 +34,23 @@ export function TaskSession({
 }: Props) {
 	const sessions = useCardSessions(cardId)
 	const close = useCloseSession()
+	const integrate = useIntegrateSession()
 	const [confirm, setConfirm] = useState(false)
+	const [choosing, setChoosing] = useState(false)
 	const session = activeSessionOf(sessions.data?.items ?? [], agentId)
 	if (!session) return null
+
+	const integrateWith = ({ mode, targetBranch }: IntegrateChoice) =>
+		integrate.mutate(
+			{ cardId, sessionId: session.id, mode, targetBranch },
+			{
+				onSuccess: () =>
+					notify(
+						'Intégration demandée : le runner répond dans la tâche, par un commentaire',
+					),
+				onError: (error) => notify(integrateSessionError(error)),
+			},
+		)
 
 	const startOver = () =>
 		close.mutate(
@@ -52,6 +72,20 @@ export function TaskSession({
 				locked={running}
 				busy={close.isPending}
 				onStartOver={() => setConfirm(true)}
+				integrating={integrate.isPending}
+				onIntegrate={() => setChoosing(true)}
+			/>
+			<IntegrateDialog
+				open={choosing}
+				branch={session.branch}
+				runnerId={session.runner_id}
+				initial={{
+					mode:
+						session.integration.mode === 'direct' ? 'direct' : 'pull_request',
+					targetBranch: session.integration.target_branch ?? '',
+				}}
+				onOpenChange={setChoosing}
+				onConfirm={integrateWith}
 			/>
 			<ConfirmDialog
 				open={confirm}

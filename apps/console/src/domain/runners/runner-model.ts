@@ -34,6 +34,28 @@ export function sessionStatusLabel(status: string): string {
 }
 
 /**
+ * Où en est l'intégration de la branche de la session ; `undefined` avant
+ * la première. La raison d'un échec est dite en entier.
+ */
+export function integrationLabel(
+	integration: Schemas.SessionIntegrationResponse,
+): string | undefined {
+	const target = integration.target_branch
+		? ` dans ${integration.target_branch}`
+		: ''
+	if (integration.pending) return `en cours${target}…`
+	if (integration.ok === false) {
+		return `échec${target} : ${integration.reason ?? 'raison inconnue'}`
+	}
+	if (integration.ok === true) {
+		return integration.mode === 'direct'
+			? `intégrée${target}`
+			: `pull request ouverte${target ? ` vers ${integration.target_branch}` : ''}`
+	}
+	return undefined
+}
+
+/**
  * La session active de la tâche : celle de l'agent assigné s'il en a une,
  * sinon la plus récente des sessions actives.
  */

@@ -1,8 +1,9 @@
-import { RotateCcw } from 'lucide-react'
+import { GitMerge, RotateCcw } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Button } from '#/components/ui/button'
 import {
 	cliLabel,
+	integrationLabel,
 	type RunnerSession,
 	sessionStatusLabel,
 } from '#/domain/runners/runner-model'
@@ -10,10 +11,12 @@ import {
 interface Props {
 	session: RunnerSession
 	agentName: string
-	/** Un tour est en cours : la session ne peut pas être close. */
+	/** Un tour est en cours : la session ne peut être ni close ni intégrée. */
 	locked: boolean
 	busy: boolean
 	onStartOver: () => void
+	integrating: boolean
+	onIntegrate: () => void
 }
 
 function Item({ label, children }: { label: string; children: ReactNode }) {
@@ -35,7 +38,12 @@ export function SessionBlock({
 	locked,
 	busy,
 	onStartOver,
+	integrating,
+	onIntegrate,
 }: Props) {
+	const integration = session.integration
+	const status = integrationLabel(integration)
+	const waiting = integration.pending || integrating
 	return (
 		<section
 			aria-label="Session"
@@ -50,11 +58,46 @@ export function SessionBlock({
 			<Item label="Branche">
 				<span className="font-mono text-[12px]">{session.branch}</span>
 			</Item>
+			{status && (
+				<Item label="Intégration">
+					<span title={integration.reason ?? undefined}>{status}</span>
+					{integration.url && (
+						<>
+							{' '}
+							<a
+								href={integration.url}
+								target="_blank"
+								rel="noreferrer"
+								className="text-primary underline-offset-2 hover:underline"
+							>
+								Voir la pull request
+							</a>
+						</>
+					)}
+				</Item>
+			)}
 			<Button
 				type="button"
 				variant="outline"
 				size="sm"
 				className="ml-auto"
+				disabled={locked || waiting}
+				title={
+					locked
+						? 'Un tour est en cours : attends sa fin pour intégrer'
+						: waiting
+							? 'Une intégration attend la réponse du runner'
+							: 'Intégrer la branche : pull request ou push direct'
+				}
+				onClick={onIntegrate}
+			>
+				<GitMerge aria-hidden="true" />
+				Intégrer
+			</Button>
+			<Button
+				type="button"
+				variant="outline"
+				size="sm"
 				disabled={locked || busy}
 				title={
 					locked

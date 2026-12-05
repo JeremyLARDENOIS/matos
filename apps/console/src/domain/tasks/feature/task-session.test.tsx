@@ -27,6 +27,7 @@ function session(
 		cli_session_id: 'thread-1',
 		created_at: '2026-12-05T10:00:00Z',
 		last_turn_at: null,
+		integration: { pending: false },
 		...extra,
 	}
 }
@@ -52,6 +53,12 @@ async function open(
 		'/',
 	)
 	return { fetchMock, notify }
+}
+
+function bodies(fetchMock: ReturnType<typeof mockApi>) {
+	return fetchMock.mock.calls
+		.filter(([, init]) => init?.method === 'POST')
+		.map(([, init]) => JSON.parse(String(init?.body ?? 'null')))
 }
 
 function posts(fetchMock: ReturnType<typeof mockApi>) {
@@ -155,5 +162,157 @@ describe('TaskSession', () => {
 			name: 'Repartir de zéro',
 		})
 		expect((button as HTMLButtonElement).disabled).toBe(true)
+	})
+
+	it('integrates by the chosen mode into the chosen branch and says so', async () => {
+		const user = userEvent.setup()
+		const { fetchMock, notify } = await open({
+			[SESSIONS]: { items: [session('s2', 'dev', 'active')] },
+			[`POST /api/v1/cards/${CARD}/sessions/s2/integrate`]: {
+				status: 202,
+				body: session('s2', 'dev', 'active', {
+					integration: {
+						pending: true,
+						mode: 'direct',
+						target_branch: 'release',
+					},
+				}),
+			},
+		})
+		await user.click(await screen.findByRole('button', { name: 'Intégrer' }))
+		const dialog = await screen.findByRole('dialog')
+		await user.click(within(dialog).getByRole('radio', { name: /Push direct/ }))
+		await user.type(within(dialog).getByRole('textbox'), 'release')
+		expect(posts(fetchMock)).toEqual([])
+		await user.click(within(dialog).getByRole('button', { name: 'Intégrer' }))
+		await waitFor(() =>
+			expect(posts(fetchMock)).toEqual([
+				`/api/v1/cards/${CARD}/sessions/s2/integrate`,
+			]),
+		)
+		expect(bodies(fetchMock)).toEqual([
+			{ mode: 'direct', target_branch: 'release' },
+		])
+		await waitFor(() =>
+			expect(notify).toHaveBeenCalledWith(
+				expect.stringMatching(/^Intégration demandée/),
+			),
+		)
+	})
+
+	it('sends no target branch when left empty, for the default one', async () => {
+		const user = userEvent.setup()
+		const { fetchMock } = await open({
+			[SESSIONS]: { items: [session('s2', 'dev', 'active')] },
+			[`POST /api/v1/cards/${CARD}/sessions/s2/integrate`]: {
+				status: 202,
+				body: session('s2', 'dev', 'active'),
+			},
+		})
+		await user.click(await screen.findByRole('button', { name: 'Intégrer' }))
+		const dialog = await screen.findByRole('dialog')
+		await user.click(within(dialog).getByRole('button', { name: 'Intégrer' }))
+		await waitFor(() =>
+			expect(bodies(fetchMock)).toEqual([
+				{ mode: 'pull_request', target_branch: null },
+			]),
+		)
+	})
+
+	it('shows the pull request of the last integration', async () => {
+		await open({
+			[SESSIONS]: {
+				items: [
+					session('s2', 'dev', 'active', {
+						integration: {
+							pending: false,
+							ok: true,
+							mode: 'pull_request',
+							target_branch: 'main',
+							url: 'https://forge.example/pr/7',
+						},
+					}),
+				],
+			},
+		})
+		const block = await screen.findByRole('region', { name: 'Session' })
+		expect(
+			within(block).getByText('pull request ouverte vers main'),
+		).toBeTruthy()
+		const link = within(block).getByRole('link', {
+			name: 'Voir la pull request',
+		})
+		expect(link.getAttribute('href')).toBe('https://forge.example/pr/7')
+	})
+
+	it('shows why the last integration failed', async () => {
+		await open({
+			[SESSIONS]: {
+				items: [
+					session('s2', 'dev', 'active', {
+						integration: {
+							pending: false,
+							ok: false,
+							mode: 'direct',
+							target_branch: 'main',
+							reason: 'conflit avec main sur : README.md',
+						},
+					}),
+				],
+			},
+		})
+		const block = await screen.findByRole('region', { name: 'Session' })
+		expect(
+			within(block).getByText(
+				'échec dans main : conflit avec main sur : README.md',
+			),
+		).toBeTruthy()
+	})
+
+	it('cannot integrate while a turn is going or an integration waits', async () => {
+		await open(
+			{ [SESSIONS]: { items: [session('s2', 'dev', 'active')] } },
+			{ running: true },
+		)
+		const button = await screen.findByRole('button', { name: 'Intégrer' })
+		expect((button as HTMLButtonElement).disabled).toBe(true)
+	})
+
+	it('waits for the runner once an integration is asked', async () => {
+		await open({
+			[SESSIONS]: {
+				items: [
+					session('s2', 'dev', 'active', {
+						integration: { pending: true, target_branch: 'main' },
+					}),
+				],
+			},
+		})
+		const button = await screen.findByRole('button', { name: 'Intégrer' })
+		expect((button as HTMLButtonElement).disabled).toBe(true)
+		expect(screen.getByText('en cours dans main…')).toBeTruthy()
+	})
+
+	it('explains a refused integration', async () => {
+		const user = userEvent.setup()
+		const { notify } = await open({
+			[SESSIONS]: { items: [session('s2', 'dev', 'active')] },
+			[`POST /api/v1/cards/${CARD}/sessions/s2/integrate`]: {
+				status: 409,
+				body: {
+					code: 'conflict',
+					message: "la session n'a pas encore travaillé : rien à intégrer",
+					status: 409,
+				},
+			},
+		})
+		await user.click(await screen.findByRole('button', { name: 'Intégrer' }))
+		const dialog = await screen.findByRole('dialog')
+		await user.click(within(dialog).getByRole('button', { name: 'Intégrer' }))
+		await waitFor(() =>
+			expect(notify).toHaveBeenCalledWith(
+				"Intégration impossible : la session n'a pas encore travaillé : rien à intégrer.",
+			),
+		)
 	})
 })

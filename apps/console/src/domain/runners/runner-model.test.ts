@@ -3,6 +3,7 @@ import {
 	AUTOMATIC_RUNNER,
 	activeSessionOf,
 	cliLabel,
+	integrationLabel,
 	type Runner,
 	type RunnerSession,
 	runnerOptions,
@@ -35,6 +36,7 @@ const session = (
 	cli_session_id: null,
 	created_at: '2026-12-05T10:00:00Z',
 	last_turn_at: null,
+	integration: { pending: false },
 })
 
 describe('runner labels', () => {
@@ -48,6 +50,40 @@ describe('runner labels', () => {
 		expect(sessionStatusLabel('active')).toBe('Active')
 		expect(sessionStatusLabel('closed')).toBe('Close')
 		expect(sessionStatusLabel('lost')).toBe('Perdue')
+	})
+})
+
+describe('integrationLabel', () => {
+	it('says where the last integration stands, and nothing before one', () => {
+		expect(integrationLabel({ pending: false })).toBeUndefined()
+		expect(integrationLabel({ pending: true, target_branch: 'main' })).toBe(
+			'en cours dans main…',
+		)
+		expect(
+			integrationLabel({
+				pending: false,
+				ok: true,
+				mode: 'pull_request',
+				target_branch: 'main',
+			}),
+		).toBe('pull request ouverte vers main')
+		expect(
+			integrationLabel({
+				pending: false,
+				ok: true,
+				mode: 'direct',
+				target_branch: 'main',
+			}),
+		).toBe('intégrée dans main')
+		expect(
+			integrationLabel({
+				pending: false,
+				ok: false,
+				mode: 'direct',
+				target_branch: 'main',
+				reason: 'conflit',
+			}),
+		).toBe('échec dans main : conflit')
 	})
 })
 
