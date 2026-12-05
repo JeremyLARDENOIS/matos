@@ -237,7 +237,11 @@ async fn an_announcement_is_kept_and_refreshed() {
     announce(&world, &name).await;
     announce(&world, &name).await;
 
-    let runners = world.usecase.list_runners().await.unwrap();
+    let runners = world
+        .usecase
+        .list_runners(member(world.organization_id))
+        .await
+        .unwrap();
     let runner = runners
         .iter()
         .find(|runner| runner.id.as_str() == name)
@@ -439,6 +443,80 @@ async fn the_runners_reports_run_the_turn_and_the_next_one_resumes_the_session()
     assert_eq!(second.turn.workspace.branch, first.turn.workspace.branch);
     assert_eq!(second.turn.cli_session_id.as_deref(), Some("cli-42"));
     assert_eq!(second.turn.prompt, "Ajoute des tests");
+}
+
+#[tokio::test]
+async fn starting_over_closes_the_session_and_the_next_turn_opens_a_new_one() {
+    let Some(world) = world().await else {
+        return;
+    };
+    announce(&world, &runner_name()).await;
+    let first = start(&world).await.unwrap();
+    let session_id = matos_common::SessionId(first.turn.session_id);
+    let member = member(world.organization_id);
+
+    let busy = world
+        .usecase
+        .close_card_session(member.clone(), world.card_id, session_id)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(busy, matos_common::CoreError::Conflict(_)),
+        "{busy:?}"
+    );
+
+    world
+        .usecase
+        .accept_runner_turn(&TurnAccepted {
+            run_id: first.turn.run_id,
+            session_id: first.turn.session_id,
+            runner_id: first.turn.runner_id.clone(),
+        })
+        .await
+        .unwrap();
+    world
+        .usecase
+        .finish_runner_turn(&finished(&first, Outcome::Completed))
+        .await
+        .unwrap();
+    let elsewhere = world
+        .usecase
+        .close_card_session(member.clone(), CardId::new(), session_id)
+        .await
+        .unwrap_err();
+    assert!(matches!(elsewhere, matos_common::CoreError::NotFound));
+
+    let closed = world
+        .usecase
+        .close_card_session(member.clone(), world.card_id, session_id)
+        .await
+        .unwrap();
+    assert_eq!(closed.status, SessionStatus::Closed);
+    let again = world
+        .usecase
+        .close_card_session(member.clone(), world.card_id, session_id)
+        .await
+        .unwrap_err();
+    assert!(matches!(again, matos_common::CoreError::Conflict(_)));
+
+    let second = start(&world).await.unwrap();
+    assert_ne!(second.turn.session_id, first.turn.session_id);
+    assert_ne!(second.turn.workspace.branch, first.turn.workspace.branch);
+    assert_eq!(second.turn.cli_session_id, None);
+    assert!(second.turn.prompt.contains("Title: Implémente le parser"));
+    let sessions = world
+        .usecase
+        .list_card_sessions(member, world.card_id)
+        .await
+        .unwrap();
+    let statuses: Vec<_> = sessions.iter().map(|s| (s.id.0, s.status)).collect();
+    assert_eq!(
+        statuses,
+        [
+            (second.turn.session_id, SessionStatus::Active),
+            (first.turn.session_id, SessionStatus::Closed),
+        ]
+    );
 }
 
 #[tokio::test]

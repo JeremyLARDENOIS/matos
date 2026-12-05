@@ -138,6 +138,47 @@ impl SessionRepository for PgSessionRepository<'_> {
         .transpose()
     }
 
+    async fn list_of_card(
+        &mut self,
+        organization_id: OrganizationId,
+        card_id: CardId,
+    ) -> Result<Vec<Session>, CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query_as!(
+            SessionRow,
+            r#"
+            SELECT id, organization_id, card_id, agent_id, runner_id, harness, cli_session_id,
+                   branch, status, created_at, last_turn_at
+            FROM sessions
+            WHERE organization_id = $1 AND card_id = $2
+            ORDER BY created_at DESC, id DESC
+            "#,
+            organization_id.0,
+            card_id.0,
+        )
+        .fetch_all(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?
+        .into_iter()
+        .map(Session::try_from)
+        .collect()
+    }
+
+    async fn has_unfinished_turn(&mut self, id: SessionId) -> Result<bool, CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query_scalar!(
+            r#"
+            SELECT EXISTS (
+                SELECT 1 FROM runs WHERE session_id = $1 AND status IN ('queued', 'running')
+            ) AS "unfinished!"
+            "#,
+            id.0,
+        )
+        .fetch_one(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)
+    }
+
     async fn of_run(&mut self, run_id: RunId) -> Result<Option<Session>, CoreError> {
         let mut tx = self.tx.lock().await;
         sqlx::query_as!(

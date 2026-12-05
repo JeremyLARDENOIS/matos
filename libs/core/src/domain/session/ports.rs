@@ -28,6 +28,19 @@ pub trait SessionRepository: Send {
         agent_id: AgentId,
     ) -> impl Future<Output = Result<Option<Session>, CoreError>> + Send;
 
+    /// The card's sessions, every agent and status, newest first.
+    fn list_of_card(
+        &mut self,
+        organization_id: OrganizationId,
+        card_id: CardId,
+    ) -> impl Future<Output = Result<Vec<Session>, CoreError>> + Send;
+
+    /// Whether one of the session's turns is still queued or running.
+    fn has_unfinished_turn(
+        &mut self,
+        id: SessionId,
+    ) -> impl Future<Output = Result<bool, CoreError>> + Send;
+
     /// The session a run is a turn of; `None` for the runs of other paths.
     fn of_run(
         &mut self,

@@ -97,10 +97,46 @@ impl MatosUseCase {
         Ok(runner)
     }
 
-    #[transactional(runner)]
-    pub async fn list_runners(&self) -> Result<Vec<Runner>, CoreError> {
+    /// The runners that ever announced themselves, by id. Whoever may read
+    /// the agents may read them: they choose where an agent runs.
+    #[transactional(runner, authz)]
+    pub async fn list_runners(&self, subject: Subject) -> Result<Vec<Runner>, CoreError> {
+        require(
+            authz,
+            AccessRequest::new(subject, Action::AgentRead, ResourceKind::Agent, None),
+        )
+        .await?;
         let mut runner_repository = runner_repository;
         runner_repository.list().await
+    }
+
+    /// The card's sessions, newest first.
+    #[transactional(card, session, authz)]
+    pub async fn list_card_sessions(
+        &self,
+        subject: Subject,
+        card_id: CardId,
+    ) -> Result<Vec<Session>, CoreError> {
+        let organization_id = subject.organization_id;
+        require(
+            authz,
+            AccessRequest::new(
+                subject,
+                Action::CardRead,
+                ResourceKind::Card,
+                Some(card_id.0),
+            ),
+        )
+        .await?;
+        let mut card_repository = card_repository;
+        let mut session_repository = session_repository;
+        card_repository
+            .find(organization_id, card_id)
+            .await?
+            .ok_or(CoreError::NotFound)?;
+        session_repository
+            .list_of_card(organization_id, card_id)
+            .await
     }
 
     #[transactional(session)]
@@ -109,14 +145,54 @@ impl MatosUseCase {
         session_repository.of_run(run_id).await
     }
 
-    /// Ends a session on purpose: the card's next turn opens a new one, with
-    /// a new workspace and branch.
-    #[transactional(session)]
-    pub async fn close_session(&self, id: SessionId) -> Result<(), CoreError> {
+    /// Ends an active session of the card on purpose ("start over"): the
+    /// card's next turn opens a new one, with a new workspace and branch.
+    /// Whoever may start the card's agent may do it, once no turn of the
+    /// session is queued or running.
+    #[transactional(card, session, authz)]
+    pub async fn close_card_session(
+        &self,
+        subject: Subject,
+        card_id: CardId,
+        id: SessionId,
+    ) -> Result<Session, CoreError> {
+        let organization_id = subject.organization_id;
+        require(
+            authz,
+            AccessRequest::new(
+                subject,
+                Action::AgentRun,
+                ResourceKind::Card,
+                Some(card_id.0),
+            ),
+        )
+        .await?;
+        let mut card_repository = card_repository;
         let mut session_repository = session_repository;
+        card_repository
+            .find(organization_id, card_id)
+            .await?
+            .ok_or(CoreError::NotFound)?;
+        let mut session = session_repository
+            .find(id)
+            .await?
+            .filter(|session| {
+                session.organization_id == organization_id && session.card_id == card_id
+            })
+            .ok_or(CoreError::NotFound)?;
+        if session.status != SessionStatus::Active {
+            return Err(CoreError::Conflict("la session est déjà close".into()));
+        }
+        if session_repository.has_unfinished_turn(id).await? {
+            return Err(CoreError::Conflict(
+                "un tour de la session est en cours : interrompez-le d'abord".into(),
+            ));
+        }
         session_repository
             .set_status(id, SessionStatus::Closed)
-            .await
+            .await?;
+        session.status = SessionStatus::Closed;
+        Ok(session)
     }
 
     /// Records that the runner lost the session's workspace.
