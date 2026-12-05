@@ -39,6 +39,7 @@ import {
 	RunDetails,
 	RunStatusPanel,
 } from '#/domain/tasks/feature/run-status-panel'
+import { TaskSession } from '#/domain/tasks/feature/task-session'
 import { useAgentOf } from '#/domain/tasks/feature/use-agent-of'
 import {
 	type AgentRunOutcome,
@@ -511,6 +512,13 @@ export function TaskPage({ pathId }: Props) {
 										).name
 									}
 									subtasks={kids}
+								/>
+								<TaskSession
+									cardId={task.id}
+									agentId={task.agentId}
+									agentName={(agentId) => agentOf(agentId).name}
+									running={running}
+									notify={notify}
 								/>
 							</header>
 							{task.parentId ? (
