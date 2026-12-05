@@ -1,0 +1,4 @@
+DROP INDEX IF EXISTS runs_session;
+ALTER TABLE runs DROP COLUMN IF EXISTS session_id;
+DROP TABLE IF EXISTS sessions;
+DROP TABLE IF EXISTS runners;
