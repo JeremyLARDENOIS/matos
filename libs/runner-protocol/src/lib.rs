@@ -20,12 +20,19 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
 pub use event::{
-    CommitRef, HarnessInfo, LimitKind, Outcome, RunnerAnnounced, RunnerEvent, SessionStarted,
-    TurnAccepted, TurnEvent, TurnEventKind, TurnFinished, TurnLimited,
+    CommitRef, HarnessInfo, LimitKind, Outcome, PushReport, RunnerAnnounced, RunnerEvent,
+    SessionIntegrated, SessionStarted, TurnAccepted, TurnEvent, TurnEventKind, TurnFinished,
+    TurnLimited,
 };
-pub use job::{Job, Limits, TurnCancel, TurnStart, Workspace};
+pub use job::{IntegrationMode, Job, Limits, SessionIntegrate, TurnCancel, TurnStart, Workspace};
 
 /// The version this crate writes, and the only one it reads.
+///
+/// A field added with a default (`turn.start.push`, `turn.finished.push`)
+/// keeps the version: both sides still read the other's messages. A new
+/// message type (`session.integrate`, `session.integrated`) keeps it too: a
+/// side that does not know it drops it as malformed, and matos lets an
+/// unanswered integration be asked again after a while.
 pub const VERSION: u16 = 1;
 
 /// matos → runners.

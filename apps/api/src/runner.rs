@@ -128,6 +128,8 @@ impl Consumer {
                     Err(error) => Err(error),
                 }
             }
+            // Integrations are not asked for yet.
+            RunnerEvent::SessionIntegrated(_) => Ok(()),
             RunnerEvent::TurnFinished(finished) => {
                 self.positions.remove(&RunId(finished.run_id));
                 match self.usecase.finish_runner_turn(finished).await {

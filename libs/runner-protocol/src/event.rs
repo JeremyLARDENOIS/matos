@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::{Harness, RunnerId};
+use crate::{Harness, RunnerId, job::IntegrationMode};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -22,6 +22,8 @@ pub enum RunnerEvent {
     TurnFinished(TurnFinished),
     #[serde(rename = "turn.limited")]
     TurnLimited(TurnLimited),
+    #[serde(rename = "session.integrated")]
+    SessionIntegrated(SessionIntegrated),
 }
 
 impl RunnerEvent {
@@ -35,6 +37,7 @@ impl RunnerEvent {
             Self::TurnEvent(event) => Some(event.session_id),
             Self::TurnFinished(event) => Some(event.session_id),
             Self::TurnLimited(event) => Some(event.session_id),
+            Self::SessionIntegrated(event) => Some(event.session_id),
         }
     }
 }
@@ -134,6 +137,19 @@ pub struct TurnFinished {
     pub head: Option<String>,
     /// The commits this turn added to the session branch, oldest first.
     pub commits: Vec<CommitRef>,
+    /// What became of the push the turn asked for; `None` when it asked for
+    /// none or added no commit. Absent from a message of an older runner.
+    #[serde(default)]
+    pub push: Option<PushReport>,
+}
+
+/// The session branch pushed to the forge after a turn, or why not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushReport {
+    pub branch: String,
+    pub pushed: bool,
+    /// Why it was not pushed: the guard's reasons, or git's refusal.
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,6 +187,22 @@ pub enum LimitKind {
     Credits,
     /// The CLI is not signed in, or its sign-in was refused.
     Auth,
+}
+
+/// The answer to `session.integrate`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionIntegrated {
+    pub integration_id: Uuid,
+    pub session_id: Uuid,
+    pub ok: bool,
+    pub mode: IntegrationMode,
+    /// The pull request, opened or found open, in `pull_request` mode.
+    pub url: Option<String>,
+    /// Why it failed, or a note on what was done.
+    pub reason: Option<String>,
+    /// What the target (direct) or the session branch (pull request) points
+    /// to once integrated.
+    pub head: Option<String>,
 }
 
 #[cfg(test)]
@@ -229,12 +261,26 @@ mod tests {
                     sha: "abc123".into(),
                     subject: "feat(parser): parse the header".into(),
                 }],
+                push: Some(PushReport {
+                    branch: "matos/12-parser".into(),
+                    pushed: false,
+                    reason: Some("chemin sensible : deploy/x".into()),
+                }),
             }),
             RunnerEvent::TurnLimited(TurnLimited {
                 run_id,
                 session_id,
                 kind: LimitKind::Quota,
                 resets_at: Some("2026-12-05T15:00:00Z".parse().unwrap()),
+            }),
+            RunnerEvent::SessionIntegrated(SessionIntegrated {
+                integration_id: Uuid::now_v7(),
+                session_id,
+                ok: true,
+                mode: IntegrationMode::PullRequest,
+                url: Some("https://forge.example/jerem/matos/pull/3".into()),
+                reason: None,
+                head: Some("abc123".into()),
             }),
         ]
     }
@@ -254,6 +300,69 @@ mod tests {
             let announced = matches!(event, RunnerEvent::RunnerAnnounced(_));
             assert_eq!(event.session_id().is_none(), announced);
         }
+    }
+
+    /// The wire format is the contract: this test freezes a turn's end.
+    #[test]
+    fn a_turn_finished_has_a_stable_wire_format() {
+        let event = RunnerEvent::TurnFinished(TurnFinished {
+            run_id: Uuid::nil(),
+            session_id: Uuid::nil(),
+            outcome: Outcome::Completed,
+            summary: None,
+            head: Some("abc".into()),
+            commits: vec![],
+            push: Some(PushReport {
+                branch: "matos/x".into(),
+                pushed: true,
+                reason: None,
+            }),
+        });
+        let wire = json!({
+            "type": "turn.finished",
+            "run_id": "00000000-0000-0000-0000-000000000000",
+            "session_id": "00000000-0000-0000-0000-000000000000",
+            "outcome": "completed",
+            "summary": null,
+            "head": "abc",
+            "commits": [],
+            "push": { "branch": "matos/x", "pushed": true, "reason": null },
+        });
+        assert_eq!(serde_json::to_value(&event).unwrap(), wire);
+
+        let mut older = wire;
+        older.as_object_mut().unwrap().remove("push");
+        let RunnerEvent::TurnFinished(read) = serde_json::from_value(older).unwrap() else {
+            panic!("a turn's end");
+        };
+        assert_eq!(read.push, None, "an older runner pushes nothing");
+    }
+
+    /// The wire format is the contract: this test freezes it.
+    #[test]
+    fn a_session_integrated_has_a_stable_wire_format() {
+        let event = RunnerEvent::SessionIntegrated(SessionIntegrated {
+            integration_id: Uuid::nil(),
+            session_id: Uuid::nil(),
+            ok: false,
+            mode: IntegrationMode::Direct,
+            url: None,
+            reason: Some("conflit".into()),
+            head: None,
+        });
+        assert_eq!(
+            serde_json::to_value(&event).unwrap(),
+            json!({
+                "type": "session.integrated",
+                "integration_id": "00000000-0000-0000-0000-000000000000",
+                "session_id": "00000000-0000-0000-0000-000000000000",
+                "ok": false,
+                "mode": "direct",
+                "url": null,
+                "reason": "conflit",
+                "head": null,
+            })
+        );
     }
 
     /// The wire format is the contract: this test freezes a turn event.

@@ -225,6 +225,7 @@ fn finished(turn: &matos_core::QueuedTurn, outcome: Outcome) -> TurnFinished {
             sha: "abcdef0123".into(),
             subject: "feat(parser): parse the header".into(),
         }],
+        push: None,
     }
 }
 

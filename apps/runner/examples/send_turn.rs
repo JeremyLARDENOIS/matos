@@ -112,6 +112,7 @@ async fn main() -> anyhow::Result<()> {
         limits: Limits {
             deadline_secs: args.deadline_secs,
         },
+        push: false,
     }));
     let message = IggyMessage::builder()
         .id(job.message_id.as_u128())

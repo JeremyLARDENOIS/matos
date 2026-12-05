@@ -15,6 +15,8 @@ pub enum Job {
     TurnStart(TurnStart),
     #[serde(rename = "turn.cancel")]
     TurnCancel(TurnCancel),
+    #[serde(rename = "session.integrate")]
+    SessionIntegrate(SessionIntegrate),
 }
 
 impl Job {
@@ -22,6 +24,7 @@ impl Job {
         match self {
             Self::TurnStart(start) => &start.runner_id,
             Self::TurnCancel(cancel) => &cancel.runner_id,
+            Self::SessionIntegrate(integrate) => &integrate.runner_id,
         }
     }
 
@@ -30,6 +33,7 @@ impl Job {
         match self {
             Self::TurnStart(start) => start.session_id,
             Self::TurnCancel(cancel) => cancel.session_id,
+            Self::SessionIntegrate(integrate) => integrate.session_id,
         }
     }
 }
@@ -55,6 +59,11 @@ pub struct TurnStart {
     /// prompt so the runner can give them to the CLI as such.
     pub instructions: Option<String>,
     pub limits: Limits,
+    /// Push the session branch to the forge once the turn added commits,
+    /// after the runner's guard checked the branch's changes. Absent from a
+    /// message of an older matos: nothing is pushed.
+    #[serde(default)]
+    pub push: bool,
 }
 
 /// Where the session works. The runner clones `repository` on the
@@ -79,6 +88,39 @@ pub struct TurnCancel {
     pub run_id: Uuid,
     pub session_id: Uuid,
     pub runner_id: RunnerId,
+}
+
+/// Integrates a session's branch into a target branch of the forge, with
+/// the runner's own credentials. Not a turn: no CLI runs, and matos matches
+/// the answer, `session.integrated`, by `integration_id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionIntegrate {
+    /// Chosen by matos for this request: an answer with another id is stale.
+    pub integration_id: Uuid,
+    pub session_id: Uuid,
+    pub runner_id: RunnerId,
+    /// The URL the runner fetches from and pushes to: the session's
+    /// repository, as `turn.start` sent it. The working copy's own remote is
+    /// not trusted, since the agent can change it.
+    pub repository: String,
+    /// The session's branch.
+    pub branch: String,
+    pub mode: IntegrationMode,
+    /// The branch the work lands on, such as `main`.
+    pub target_branch: String,
+    /// The pull request's title and body; unused by a direct push.
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IntegrationMode {
+    /// Push the session branch and open a pull request into the target.
+    PullRequest,
+    /// Rebase the session branch on the target and push it there, fast
+    /// forward only.
+    Direct,
 }
 
 #[cfg(test)]
@@ -106,6 +148,7 @@ mod tests {
             limits: Limits {
                 deadline_secs: 3600,
             },
+            push: true,
         }
     }
 
@@ -139,7 +182,59 @@ mod tests {
                 "prompt": "Implémente le parser",
                 "instructions": null,
                 "limits": { "deadline_secs": 3600 },
+                "push": true,
             })
+        );
+    }
+
+    #[test]
+    fn a_turn_start_of_an_older_matos_pushes_nothing() {
+        let mut wire = serde_json::to_value(Envelope::new(Job::TurnStart(start()))).unwrap();
+        wire.as_object_mut().unwrap().remove("push");
+
+        let decoded = Envelope::<Job>::decode(&serde_json::to_vec(&wire).unwrap()).unwrap();
+
+        let Job::TurnStart(decoded) = decoded.body else {
+            panic!("a turn start");
+        };
+        assert!(!decoded.push);
+    }
+
+    fn integrate() -> SessionIntegrate {
+        SessionIntegrate {
+            integration_id: Uuid::nil(),
+            session_id: Uuid::max(),
+            runner_id: RunnerId::try_from("poste-local".to_owned()).unwrap(),
+            repository: "git@forge.example:jerem/matos.git".into(),
+            branch: "matos/12-parser".into(),
+            mode: IntegrationMode::PullRequest,
+            target_branch: "main".into(),
+            title: "Implémente le parser".into(),
+            body: "Tâche matos".into(),
+        }
+    }
+
+    /// The wire format is the contract: this test freezes it.
+    #[test]
+    fn a_session_integrate_has_a_stable_wire_format() {
+        assert_eq!(
+            serde_json::to_value(Job::SessionIntegrate(integrate())).unwrap(),
+            json!({
+                "type": "session.integrate",
+                "integration_id": "00000000-0000-0000-0000-000000000000",
+                "session_id": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+                "runner_id": "poste-local",
+                "repository": "git@forge.example:jerem/matos.git",
+                "branch": "matos/12-parser",
+                "mode": "pull_request",
+                "target_branch": "main",
+                "title": "Implémente le parser",
+                "body": "Tâche matos",
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(IntegrationMode::Direct).unwrap(),
+            json!("direct")
         );
     }
 
@@ -150,7 +245,11 @@ mod tests {
             session_id: Uuid::now_v7(),
             runner_id: RunnerId::try_from("vm2".to_owned()).unwrap(),
         });
-        for job in [Job::TurnStart(start()), cancel] {
+        for job in [
+            Job::TurnStart(start()),
+            cancel,
+            Job::SessionIntegrate(integrate()),
+        ] {
             let envelope = Envelope::new(job.clone());
             let decoded = Envelope::<Job>::decode(&envelope.encode().unwrap()).unwrap();
             assert_eq!(decoded, envelope);
