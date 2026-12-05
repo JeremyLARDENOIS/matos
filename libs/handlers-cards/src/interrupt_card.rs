@@ -1,7 +1,7 @@
 use axum::{Extension, Json, extract::State, http::StatusCode};
 use axum_extra::routing::TypedPath;
 use matos_common::CardId;
-use matos_handlers::{ApiError, AppState, Caller};
+use matos_handlers::{ApiError, AppState, Caller, RunnerHandle};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -42,14 +42,26 @@ pub async fn handler(
     State(state): State<AppState>,
     Extension(caller): Extension<Caller>,
     Extension(CodeHostHandle(github)): Extension<CodeHostHandle>,
+    runner: Option<Extension<RunnerHandle>>,
 ) -> Result<(StatusCode, Json<InterruptCardResponse>), ApiError> {
+    let runner = runner.map(|Extension(runner)| runner);
     if caller.subject().actor.is_some() {
         return Err(ApiError::Forbidden(Some(
             "agents cannot interrupt a run".into(),
         )));
     }
-    let agent_run = match cancel_active_runs(&state, &caller, card_id).await {
-        Ok(()) => hand_off(&state, &github, &caller, card_id, Handoff::Replied).await,
+    let agent_run = match cancel_active_runs(&state, runner.as_ref(), &caller, card_id).await {
+        Ok(()) => {
+            hand_off(
+                &state,
+                &github,
+                runner.as_ref(),
+                &caller,
+                card_id,
+                Handoff::Replied,
+            )
+            .await
+        }
         Err(outcome) => Some(outcome),
     };
     Ok((StatusCode::OK, Json(InterruptCardResponse { agent_run })))

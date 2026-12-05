@@ -8,8 +8,10 @@ license.workspace = true
 [dependencies]
 axum.workspace = true
 matos-auth.workspace = true
+matos-bus-iggy.workspace = true
 matos-common.workspace = true
 matos-core.workspace = true
+matos-runner-protocol.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

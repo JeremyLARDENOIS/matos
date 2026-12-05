@@ -2,7 +2,7 @@ use axum::{Extension, Json, extract::State};
 use axum_extra::routing::TypedPath;
 use matos_common::RunId;
 use matos_core::RunCancellation;
-use matos_handlers::{ApiError, AppState, Caller};
+use matos_handlers::{ApiError, AppState, Caller, RunnerHandle};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -48,7 +48,18 @@ pub async fn handler(
     CancelRunPath { run_id }: CancelRunPath,
     State(state): State<AppState>,
     Extension(caller): Extension<Caller>,
+    runner: Option<Extension<RunnerHandle>>,
 ) -> Result<Json<CancelRunResponse>, ApiError> {
-    let outcome = state.usecase.cancel_run(caller.subject(), run_id).await?;
+    let subject = caller.subject();
+    let organization_id = subject.organization_id;
+    let outcome = state.usecase.cancel_run(subject, run_id).await?;
+    // A turn of a session also stops on its runner.
+    if let Some(Extension(RunnerHandle(runners))) = runner
+        && outcome == RunCancellation::Cancelled
+    {
+        runners
+            .cancel(&state.usecase, organization_id, run_id)
+            .await;
+    }
     Ok(Json(outcome.into()))
 }

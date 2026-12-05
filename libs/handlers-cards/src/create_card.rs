@@ -5,7 +5,7 @@ use matos_core::domain::{
     card::{attributes::Priority, service::CreateTask},
     execution::RepositoryRef,
 };
-use matos_handlers::{ApiError, AppState, Caller};
+use matos_handlers::{ApiError, AppState, Caller, RunnerHandle};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -69,8 +69,10 @@ pub async fn handler(
     State(state): State<AppState>,
     Extension(caller): Extension<Caller>,
     Extension(CodeHostHandle(github)): Extension<CodeHostHandle>,
+    runner: Option<Extension<RunnerHandle>>,
     Json(request): Json<CreateCardRequest>,
 ) -> Result<(StatusCode, Json<CreatedCardResponse>), ApiError> {
+    let runner = runner.map(|Extension(runner)| runner);
     let repository = request
         .repository
         .as_deref()
@@ -117,6 +119,7 @@ pub async fn handler(
             hand_off(
                 &state,
                 &github,
+                runner.as_ref(),
                 &caller,
                 card.id,
                 Handoff::Created {

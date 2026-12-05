@@ -10,7 +10,7 @@ use matos_core::domain::{
     run::{RunStatus, RunSubject},
 };
 use matos_github::GithubApps;
-use matos_handlers::{ApiError, AppState, Caller};
+use matos_handlers::{ApiError, AppState, Caller, RunnerHandle};
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -61,6 +61,7 @@ impl AgentRunOutcome {
 
 pub async fn cancel_active_runs(
     state: &AppState,
+    runner: Option<&RunnerHandle>,
     caller: &Caller,
     card_id: CardId,
 ) -> Result<(), AgentRunOutcome> {
@@ -80,6 +81,11 @@ pub async fn cancel_active_runs(
             .cancel_run(subject.clone(), overview.run.id)
             .await
             .map_err(|error| cancel_failure(card_id, &error))?;
+        if let Some(RunnerHandle(runners)) = runner {
+            runners
+                .cancel(&state.usecase, subject.organization_id, overview.run.id)
+                .await;
+        }
     }
     Ok(())
 }
@@ -111,11 +117,12 @@ enum Plan {
 pub async fn hand_off(
     state: &AppState,
     github: &GithubApps,
+    runner: Option<&RunnerHandle>,
     caller: &Caller,
     card_id: CardId,
     handoff: Handoff,
 ) -> Option<AgentRunOutcome> {
-    match try_hand_off(state, github, caller, card_id, handoff).await {
+    match try_hand_off(state, github, runner, caller, card_id, handoff).await {
         Ok(outcome) => outcome,
         Err(error) => {
             tracing::warn!(%card_id, ?error, "the agent was not started");
@@ -130,6 +137,7 @@ pub async fn hand_off(
 async fn try_hand_off(
     state: &AppState,
     github: &GithubApps,
+    runner: Option<&RunnerHandle>,
     caller: &Caller,
     card_id: CardId,
     handoff: Handoff,
@@ -228,7 +236,7 @@ async fn try_hand_off(
             .await
             .map_err(RunAgentError::from),
         Plan::Repository(target) => {
-            start_on_repository(state, github, subject, card_id, command, target).await
+            start_on_repository(state, github, runner, subject, card_id, command, target).await
         }
     };
     Ok(Some(match started {

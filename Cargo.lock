@@ -5414,6 +5414,7 @@ dependencies = [
  "matos-handlers",
  "matos-handlers-attachments",
  "matos-handlers-runs",
+ "matos-runner-protocol",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

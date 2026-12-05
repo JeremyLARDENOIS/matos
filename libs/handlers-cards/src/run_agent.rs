@@ -16,10 +16,12 @@ use matos_core::{
         card::edit::EditCard,
         client::links::Change,
         execution::{RepositoryRef, ports::CodeHost},
+        session::ports::StaleTurn,
     },
 };
 use matos_github::GithubApps;
-use matos_handlers::{ApiError, AppState, Caller, errors::ApiErrorResponse};
+use matos_handlers::{ApiError, AppState, Caller, RunnerHandle, errors::ApiErrorResponse};
+use matos_runner_protocol::Job;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -115,7 +117,8 @@ impl IntoResponse for RunAgentError {
                     | AgentRunRefusal::IdentityNotActive
                     | AgentRunRefusal::NoProvider
                     | AgentRunRefusal::GithubNotConnected
-                    | AgentRunRefusal::ExecutorDisabled(_) => StatusCode::CONFLICT,
+                    | AgentRunRefusal::ExecutorDisabled(_)
+                    | AgentRunRefusal::NoRunner(_) => StatusCode::CONFLICT,
                     _ => StatusCode::UNPROCESSABLE_ENTITY,
                 };
                 let body = ApiErrorResponse {
@@ -151,8 +154,10 @@ pub async fn handler(
     State(state): State<AppState>,
     Extension(caller): Extension<Caller>,
     Extension(CodeHostHandle(github)): Extension<CodeHostHandle>,
+    runner: Option<Extension<RunnerHandle>>,
     Json(request): Json<RunAgentRequest>,
 ) -> Result<(StatusCode, Json<RunAgentResponse>), RunAgentError> {
+    let runner = runner.map(|Extension(runner)| runner);
     let mut command = StartAgentRun {
         expected_version: request.expected_version,
         allow_writes: request.allow_writes,
@@ -178,7 +183,16 @@ pub async fn handler(
                 RepositoryTarget::new(repository.parse()?, request.base_branch)?,
                 &request.extra_repositories,
             )?;
-            start_on_repository(&state, &github, caller.subject(), card_id, command, target).await?
+            start_on_repository(
+                &state,
+                &github,
+                runner.as_ref(),
+                caller.subject(),
+                card_id,
+                command,
+                target,
+            )
+            .await?
         }
     };
     Ok((
@@ -247,14 +261,20 @@ pub(crate) async fn start_with_connectors(
 
 /// Refuses what the agent and the organization lack before it asks GitHub
 /// whether the installation reaches the repository and which branch to use.
+/// With runners, the work goes to a runner instead, as a turn of the card's
+/// session for its agent.
 pub(crate) async fn start_on_repository(
     state: &AppState,
     github: &GithubApps,
+    runner: Option<&RunnerHandle>,
     subject: Subject,
     card_id: CardId,
     command: StartAgentRun,
     mut target: RepositoryTarget,
 ) -> Result<matos_core::StartedAgentRun, RunAgentError> {
+    if let Some(runner) = runner {
+        return start_on_runner(state, runner, subject, card_id, command, target).await;
+    }
     state
         .usecase
         .check_agent_repository_run(subject.clone(), card_id, command, &target)
@@ -297,6 +317,41 @@ pub(crate) async fn start_on_repository(
         .start_agent_repository_run(subject, card_id, command, target)
         .await?)
 }
+
+/// Queues the turn, then sends it to its runner once the run is stored. A
+/// turn that cannot be sent fails at once rather than wait for the
+/// liveness check.
+async fn start_on_runner(
+    state: &AppState,
+    RunnerHandle(runners): &RunnerHandle,
+    subject: Subject,
+    card_id: CardId,
+    command: StartAgentRun,
+    target: RepositoryTarget,
+) -> Result<matos_core::StartedAgentRun, RunAgentError> {
+    let organization_id = subject.organization_id;
+    let queued = state
+        .usecase
+        .start_runner_turn(subject, card_id, command, target, &runners.settings)
+        .await?;
+    if let Err(error) = runners.jobs.send(Job::TurnStart(queued.turn)).await {
+        tracing::error!(run_id = %queued.run_id, %error, "the turn did not reach its runner");
+        let unsent = StaleTurn {
+            run_id: queued.run_id,
+            organization_id,
+            reason: UNSENT_REASON.to_owned(),
+        };
+        if let Err(error) = state.usecase.fail_runner_turn(&unsent).await {
+            tracing::warn!(run_id = %queued.run_id, %error, "failing the unsent turn failed");
+        }
+        return Err(RunAgentError::Api(ApiError::Busy(UNSENT_REASON.to_owned())));
+    }
+    Ok(matos_core::StartedAgentRun {
+        run_id: queued.run_id,
+    })
+}
+
+const UNSENT_REASON: &str = "matos n'a pas pu envoyer le tour au runner : Iggy est-il joignable ?";
 
 /// GitHub names are case-insensitive.
 fn reaches(reachable: &[RepositoryRef], repository: &RepositoryRef) -> bool {
@@ -361,6 +416,16 @@ mod tests {
                 AgentRunRefusal::ExecutorDisabled("EXECUTOR_NAMESPACE".into()),
                 StatusCode::CONFLICT,
                 "executor_disabled",
+            ),
+            (
+                AgentRunRefusal::NoRunner("aucun runner n'est en ligne".into()),
+                StatusCode::CONFLICT,
+                "no_runner",
+            ),
+            (
+                AgentRunRefusal::HarnessNotSupported("devstral".into()),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "harness_not_supported",
             ),
         ];
         for (refusal, expected, code) in cases {

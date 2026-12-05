@@ -3,7 +3,7 @@ use axum_extra::routing::TypedPath;
 use chrono::NaiveDate;
 use matos_common::{AgentId, CardId, ClientId, ProjectId};
 use matos_core::domain::{card::edit::EditCard, client::links::Change};
-use matos_handlers::{ApiError, AppState, Caller, Patch};
+use matos_handlers::{ApiError, AppState, Caller, Patch, RunnerHandle};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -93,8 +93,10 @@ pub async fn handler(
     State(state): State<AppState>,
     Extension(caller): Extension<Caller>,
     Extension(CodeHostHandle(github)): Extension<CodeHostHandle>,
+    runner: Option<Extension<RunnerHandle>>,
     Json(request): Json<PatchCardRequest>,
 ) -> Result<Json<PatchedCardResponse>, ApiError> {
+    let runner = runner.map(|Extension(runner)| runner);
     let assigned = matches!(request.assignee_agent_id, Patch::Value(_));
     let card = state
         .usecase
@@ -126,7 +128,15 @@ pub async fn handler(
         )
         .await?;
     let agent_run = if assigned {
-        hand_off(&state, &github, &caller, card.id, Handoff::Assigned).await
+        hand_off(
+            &state,
+            &github,
+            runner.as_ref(),
+            &caller,
+            card.id,
+            Handoff::Assigned,
+        )
+        .await
     } else {
         None
     };

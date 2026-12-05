@@ -2,7 +2,7 @@ use axum::{Extension, Json, extract::State, http::StatusCode};
 use axum_extra::routing::TypedPath;
 use matos_common::CardId;
 use matos_core::domain::attachment::AttachmentId;
-use matos_handlers::{ApiError, AppState, Caller};
+use matos_handlers::{ApiError, AppState, Caller, RunnerHandle};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -61,8 +61,10 @@ pub async fn handler(
     State(state): State<AppState>,
     Extension(caller): Extension<Caller>,
     Extension(CodeHostHandle(github)): Extension<CodeHostHandle>,
+    runner: Option<Extension<RunnerHandle>>,
     Json(request): Json<CommentCardRequest>,
 ) -> Result<(StatusCode, Json<PostedCommentResponse>), ApiError> {
+    let runner = runner.map(|Extension(runner)| runner);
     let subject = caller.subject();
     if subject.actor.is_some() {
         return Err(ApiError::Forbidden(Some(
@@ -84,12 +86,30 @@ pub async fn handler(
         .withdraw_pending_plans(subject.organization_id, card_id)
         .await?;
     let agent_run = if request.interrupt {
-        match cancel_active_runs(&state, &caller, card_id).await {
-            Ok(()) => hand_off(&state, &github, &caller, card_id, Handoff::Replied).await,
+        match cancel_active_runs(&state, runner.as_ref(), &caller, card_id).await {
+            Ok(()) => {
+                hand_off(
+                    &state,
+                    &github,
+                    runner.as_ref(),
+                    &caller,
+                    card_id,
+                    Handoff::Replied,
+                )
+                .await
+            }
             Err(outcome) => Some(outcome),
         }
     } else {
-        hand_off(&state, &github, &caller, card_id, Handoff::Replied).await
+        hand_off(
+            &state,
+            &github,
+            runner.as_ref(),
+            &caller,
+            card_id,
+            Handoff::Replied,
+        )
+        .await
     };
     Ok((
         StatusCode::CREATED,
