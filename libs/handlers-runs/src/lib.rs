@@ -8,6 +8,7 @@ pub mod list_runners;
 pub mod list_runs;
 pub mod list_sessions;
 pub mod response;
+pub mod review_session;
 pub mod submit_transcript;
 pub mod timeline;
 
@@ -31,4 +32,5 @@ pub fn router() -> Router<AppState> {
         .typed_get(list_sessions::handler)
         .typed_post(close_session::handler)
         .typed_post(integrate_session::handler)
+        .typed_post(review_session::handler)
 }

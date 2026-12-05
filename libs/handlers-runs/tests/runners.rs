@@ -19,7 +19,7 @@ use matos_core::{
     infrastructure::postgres,
 };
 use matos_handlers::{AppState, Caller, RunnerHandle, Runners};
-use matos_runner_protocol::{Envelope, IntegrationMode, JOBS_TOPIC, Job};
+use matos_runner_protocol::{Envelope, Harness, IntegrationMode, JOBS_TOPIC, Job, TurnRole};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::net::TcpListener;
@@ -306,6 +306,19 @@ impl Fixture {
         (status, response.json().await.unwrap())
     }
 
+    async fn review(&self, card: CardId, session: Uuid) -> (reqwest::StatusCode, Value) {
+        let response = reqwest::Client::new()
+            .post(format!(
+                "{}/api/v1/cards/{}/sessions/{session}/review",
+                self.base, card.0
+            ))
+            .send()
+            .await
+            .unwrap();
+        let status = response.status();
+        (status, response.json().await.unwrap())
+    }
+
     async fn get(&self, path: &str) -> (reqwest::StatusCode, Value) {
         let response = reqwest::get(format!("{}{path}", self.base)).await.unwrap();
         let status = response.status();
@@ -523,6 +536,127 @@ async fn integrating_a_session_asks_its_runner_once_no_turn_is_going() {
     assert_eq!(job.mode, IntegrationMode::Direct);
     assert_eq!(job.target_branch, "release");
     assert_eq!(job.repository, "git@forge.test:acme/web.git");
+
+    drop_stream(&args).await;
+}
+
+#[tokio::test]
+async fn reviewing_needs_the_runners() {
+    let Some(f) = fixture().await else {
+        return;
+    };
+    let runner = unique("r");
+    f.runner(&runner, 5, json!([])).await;
+    let (card, agent) = f.card_with_agent().await;
+    let session = f.session(card, agent, &runner, "active", 5).await;
+    f.card_turn(card, session).await;
+
+    let (status, body) = f.review(card, session).await;
+
+    assert_eq!(status, 409, "{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap()
+            .contains("AGENT_EXECUTOR=runner")
+    );
+}
+
+#[tokio::test]
+async fn reviewing_a_session_asks_the_other_cli_once_no_turn_is_going() {
+    let Some(args) = iggy_args() else {
+        eprintln!("skipped: IGGY_ADDRESS is unset");
+        return;
+    };
+    let jobs = RunnerJobs::connect(&args).await.unwrap();
+    let raw = RawBus::connect(&args, &[]).await.unwrap();
+    let mut job_reader = raw.subscribe(JOBS_TOPIC, "a-runner").await.unwrap();
+    let runners = Arc::new(Runners {
+        jobs,
+        settings: matos_core::domain::runner::RunnerSettings {
+            git_url_template: "git@forge.test:{repository}.git".into(),
+            default_base_branch: "main".into(),
+            deadline_secs: 600,
+            push: true,
+            integration_mode: IntegrationMode::PullRequest,
+            target_branch: None,
+            review: Default::default(),
+        },
+    });
+    let Some(f) = fixture_with(Some(runners)).await else {
+        drop_stream(&args).await;
+        return;
+    };
+    let alone = unique("r");
+    f.runner(
+        &alone,
+        5,
+        json!([{"harness": "codex", "version": "0.174.0", "signed_in": true}]),
+    )
+    .await;
+    let (card, agent) = f.card_with_agent().await;
+    let lonely = f.session(card, agent, &alone, "active", 10).await;
+    f.card_turn(card, lonely).await;
+    let (status, body) = f.review(card, lonely).await;
+    assert_eq!(status, 409, "Codex alone cannot review Codex: {body}");
+    assert!(body["message"].as_str().unwrap().contains("relecteur"));
+
+    let runner = unique("r");
+    f.runner(
+        &runner,
+        5,
+        json!([
+            {"harness": "codex", "version": "0.174.0", "signed_in": true},
+            {"harness": "claude", "version": "2.1.336", "signed_in": true},
+        ]),
+    )
+    .await;
+    let (card, agent) = f.card_with_agent().await;
+    let session = f.session(card, agent, &runner, "active", 5).await;
+    let (status, body) = f.review(card, session).await;
+    assert_eq!(status, 409, "nothing to review before a turn: {body}");
+    let going = f.turn(session).await;
+    f.card_turn(card, session).await;
+    let (status, body) = f.review(card, session).await;
+    assert_eq!(status, 409, "a turn is going: {body}");
+    sqlx::query("UPDATE runs SET status = 'succeeded' WHERE id = $1")
+        .bind(going)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+
+    let (status, body) = f.review(card, session).await;
+
+    assert_eq!(status, 202, "{body}");
+    assert_eq!(body["review"]["state"], "reviewing");
+    let (status, body) = f.review(card, session).await;
+    assert_eq!(status, 409, "the review is going: {body}");
+    let (_, sessions) = f.get(&format!("/api/v1/cards/{}/sessions", card.0)).await;
+    let listed = &sessions["items"][0]["review"];
+    assert_eq!(listed["state"], "reviewing");
+    assert_eq!(listed["last"]["harness"], "claude");
+    assert_eq!(listed["last"]["reduced_independence"], false);
+    assert_eq!(listed["last"]["automatic"], false);
+    assert_eq!(listed["last"]["verdict"], Value::Null);
+
+    let mut read = Vec::new();
+    for _ in 0..20 {
+        read = job_reader.poll(10).await.unwrap();
+        if !read.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let job = Envelope::<Job>::decode(&read[0].messages[0].payload).unwrap();
+    let Job::TurnStart(turn) = job.body else {
+        panic!("a reviewer's turn, got {:?}", job.body);
+    };
+    assert_eq!(turn.session_id, session);
+    assert_eq!(turn.role, TurnRole::Reviewer);
+    assert_eq!(turn.harness, Harness::Claude);
+    assert_eq!(turn.cli_session_id, None);
+    assert!(!turn.push);
+    assert_eq!(turn.run_id.to_string(), listed["last"]["run_id"]);
 
     drop_stream(&args).await;
 }

@@ -122,7 +122,10 @@ use matos_handlers_runs::{
     list_active_runs::{ActiveRunListResponse, ActiveRunResponse, ActiveStepResponse},
     list_runners::{RunnerHarnessResponse, RunnerListResponse, RunnerResponse},
     list_runs::RunListResponse,
-    list_sessions::{SessionIntegrationResponse, SessionListResponse, SessionResponse},
+    list_sessions::{
+        CriterionResponse, ObjectionResponse, ReviewResponse, SessionIntegrationResponse,
+        SessionListResponse, SessionResponse, SessionReviewResponse,
+    },
     response::{ClientRefResponse, ProjectRefResponse, RunResponse, RunStatusResponse},
     submit_transcript::{SubmitTranscriptRequest, SubmitTranscriptResponse},
     timeline::{
@@ -189,6 +192,7 @@ use utoipa::{
         runs::list_sessions::handler,
         runs::close_session::handler,
         runs::integrate_session::handler,
+        runs::review_session::handler,
         cards::list_cards::handler,
         cards::create_card::handler,
         cards::get_card::handler,
@@ -339,6 +343,10 @@ use utoipa::{
         SessionListResponse,
         SessionResponse,
         SessionIntegrationResponse,
+        SessionReviewResponse,
+        ReviewResponse,
+        ObjectionResponse,
+        CriterionResponse,
         IntegrateSessionRequest,
         IntegrationModeRequest,
         RunResponse,
@@ -626,6 +634,7 @@ mod tests {
         assert!(
             paths["/api/v1/cards/{card_id}/sessions/{session_id}/integrate"]["post"].is_object()
         );
+        assert!(paths["/api/v1/cards/{card_id}/sessions/{session_id}/review"]["post"].is_object());
         let runner = &spec["components"]["schemas"]["RunnerResponse"]["properties"];
         for field in [
             "id",
@@ -645,6 +654,7 @@ mod tests {
             "status",
             "cli_session_id",
             "integration",
+            "review",
         ] {
             assert!(session[field].is_object(), "{field}");
         }
