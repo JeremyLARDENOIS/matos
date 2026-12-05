@@ -5082,6 +5082,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "chrono",
  "clap",
  "dotenvy",
  "matos-analytics",
@@ -5113,6 +5114,7 @@ dependencies = [
  "matos-handlers-team",
  "matos-handlers-transcriptions",
  "matos-integrations",
+ "matos-runner-protocol",
  "matos-runtime-rig",
  "matos-telemetry",
  "serde_json",
@@ -5121,6 +5123,7 @@ dependencies = [
  "tracing",
  "utoipa",
  "utoipa-scalar",
+ "uuid",
 ]
 
 [[package]]

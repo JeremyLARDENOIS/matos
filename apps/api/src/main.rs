@@ -1,20 +1,21 @@
 mod catalog;
 mod openapi;
 mod router;
+mod runner;
 
 use anyhow::Context;
 use clap::Parser;
 use matos_analytics::{AnalyticsArgs, DataFusionAnalytics, Dataset};
 use matos_args::{
-    AttachmentArgs, AuthArgs, AuthProvider, AuthzArgs, DatabaseArgs, DelegationArgs, EventBus,
-    EventBusArgs, GithubArgs, IntegrationsArgs, LogArgs, ObservabilityArgs, Policies, SecretsArgs,
-    ServerArgs,
+    AgentExecutor, AgentExecutorArgs, AttachmentArgs, AuthArgs, AuthProvider, AuthzArgs,
+    DatabaseArgs, DelegationArgs, EventBus, EventBusArgs, GithubArgs, IntegrationsArgs, LogArgs,
+    ObservabilityArgs, Policies, SecretsArgs, ServerArgs,
 };
 use matos_auth::{AcceptedClients, ExchangeArgs, FerrisKeyTokenExchange, FerrisKeyVerifier};
-use matos_bus_iggy::IggyArgs;
+use matos_bus_iggy::{IggyArgs, runner::RunnerJobs};
 use matos_core::{
     MatosUseCase,
-    domain::conversation::CAPTAIN_AGENT,
+    domain::{conversation::CAPTAIN_AGENT, runner::RunnerSettings},
     infrastructure::{
         attachment::{AttachmentStorage, S3AttachmentStore, S3Config},
         crypto::SecretCipher,
@@ -22,7 +23,7 @@ use matos_core::{
     },
 };
 use matos_github::{GithubApps, GithubBases};
-use matos_handlers::{AppState, Delegation, auth::LocalUser};
+use matos_handlers::{AppState, Delegation, RunnerHandle, Runners, auth::LocalUser};
 use matos_handlers_integrations::{GithubIntegration, signer::StateSigner};
 use matos_handlers_realtime::{Gateway, Hub, StreamHub, auth::LocalSessions, consumer, run_stream};
 use matos_integrations::{HttpConnector, McpHttp, NetworkPolicy};
@@ -68,6 +69,8 @@ struct Args {
     event_bus: EventBusArgs,
     #[command(flatten)]
     iggy: IggyArgs,
+    #[command(flatten)]
+    executor: AgentExecutorArgs,
     #[command(flatten)]
     analytics: AnalyticsArgs,
     #[command(flatten)]
@@ -181,6 +184,35 @@ async fn main() -> anyhow::Result<()> {
         matos_telemetry::shutdown_signal().await;
         let _ = stop.send(true);
     });
+    let runners = match args.executor.executor {
+        AgentExecutor::Kubernetes => None,
+        AgentExecutor::Runner => {
+            let jobs = RunnerJobs::connect(&args.iggy)
+                .await
+                .context("connecting to iggy for the runners")?;
+            tracing::info!("AGENT_EXECUTOR=runner: repository work goes to the runners");
+            Some(Arc::new(Runners {
+                jobs,
+                settings: runner_settings(&args.executor),
+            }))
+        }
+    };
+    let runner_consumer = match &runners {
+        Some(runners) => {
+            let events = runners
+                .jobs
+                .events(runner::CONSUMER_GROUP)
+                .await
+                .context("subscribing to the runners' events")?;
+            Some(runner::spawn_until(
+                state.usecase.clone(),
+                Arc::clone(runners),
+                events,
+                stopped_signal(stopped.clone()),
+            ))
+        }
+        None => None,
+    };
     let hub = Hub::new(REALTIME_BACKLOG);
     let realtime_consumer = match args.event_bus.bus {
         EventBus::Iggy => Some(consumer::spawn_until(
@@ -240,6 +272,11 @@ async fn main() -> anyhow::Result<()> {
         &args.server.allowed_origins,
     )?;
 
+    let app = match runners {
+        Some(runners) => app.layer(axum::Extension(RunnerHandle(runners))),
+        None => app,
+    };
+
     let addr = format!("{}:{}", args.server.host(sign_in), args.server.port);
     let listener = TcpListener::bind(&addr)
         .await
@@ -253,6 +290,11 @@ async fn main() -> anyhow::Result<()> {
     {
         tracing::error!(%error, "the realtime consumer did not stop cleanly");
     }
+    if let Some(consumer) = runner_consumer
+        && let Err(error) = consumer.await
+    {
+        tracing::error!(%error, "the runner events consumer did not stop cleanly");
+    }
     if let Err(error) = run_stream_listener.await {
         tracing::error!(%error, "the run stream listener did not stop cleanly");
     }
@@ -263,6 +305,14 @@ async fn main() -> anyhow::Result<()> {
 /// the consumer deletes its Iggy groups before the process exits.
 async fn stopped_signal(mut stopped: tokio::sync::watch::Receiver<bool>) {
     let _ = stopped.wait_for(|stop| *stop).await;
+}
+
+fn runner_settings(args: &AgentExecutorArgs) -> RunnerSettings {
+    RunnerSettings {
+        git_url_template: args.git_url_template.clone(),
+        default_base_branch: args.default_base_branch.clone(),
+        deadline_secs: args.turn_deadline_secs,
+    }
 }
 
 fn github_integration(
