@@ -2,6 +2,7 @@ pub mod cancel;
 pub mod close_session;
 pub mod events;
 pub mod get_run;
+pub mod integrate_session;
 pub mod list_active_runs;
 pub mod list_runners;
 pub mod list_runs;
@@ -29,4 +30,5 @@ pub fn router() -> Router<AppState> {
         .typed_get(list_runners::handler)
         .typed_get(list_sessions::handler)
         .typed_post(close_session::handler)
+        .typed_post(integrate_session::handler)
 }

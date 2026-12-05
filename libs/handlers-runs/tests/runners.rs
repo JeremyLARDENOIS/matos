@@ -3,9 +3,12 @@
 //! The runners and the sessions of a card, through the API. `runners` is
 //! global, so each test first sends the runners of earlier tests offline.
 
+use std::sync::Arc;
+
 use axum::{Extension, Router};
 use chrono::{Duration, Utc};
 use matos_auth::{AcceptedClients, FerrisKeyVerifier, Identity};
+use matos_bus_iggy::{IggyArgs, raw::RawBus, runner::RunnerJobs};
 use matos_common::{AgentId, CardId, OrganizationId};
 use matos_core::{
     MatosUseCase, Organization, OrganizationSlug,
@@ -15,7 +18,8 @@ use matos_core::{
     },
     infrastructure::postgres,
 };
-use matos_handlers::{AppState, Caller};
+use matos_handlers::{AppState, Caller, RunnerHandle, Runners};
+use matos_runner_protocol::{Envelope, IntegrationMode, JOBS_TOPIC, Job};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::net::TcpListener;
@@ -61,6 +65,46 @@ async fn organization(pool: &PgPool) -> Organization {
 }
 
 async fn fixture() -> Option<Fixture> {
+    fixture_with(None).await
+}
+
+fn iggy_args() -> Option<IggyArgs> {
+    let Ok(address) = std::env::var("IGGY_ADDRESS") else {
+        if std::env::var("REQUIRE_IGGY").as_deref() == Ok("1") {
+            panic!("IGGY_ADDRESS is required when REQUIRE_IGGY=1")
+        }
+        return None;
+    };
+    Some(IggyArgs {
+        address,
+        username: "iggy".into(),
+        password: "iggy".into(),
+        stream: format!("test-{}", Uuid::now_v7().simple()),
+        partitions: 1,
+    })
+}
+
+async fn drop_stream(args: &IggyArgs) {
+    use iggy::prelude::*;
+    let Ok(client) = IggyClient::builder()
+        .with_tcp()
+        .with_server_address(args.address.clone())
+        .build()
+    else {
+        return;
+    };
+    if client.connect().await.is_ok()
+        && client
+            .login_user(&args.username, &args.password)
+            .await
+            .is_ok()
+        && let Ok(stream) = Identifier::from_str_value(&args.stream)
+    {
+        let _ = client.delete_stream(&stream).await;
+    }
+}
+
+async fn fixture_with(runners: Option<Arc<Runners>>) -> Option<Fixture> {
     let Some(url) = database_url() else {
         eprintln!("skipped: DATABASE_URL is unset");
         return None;
@@ -91,9 +135,12 @@ async fn fixture() -> Option<Fixture> {
         organization: organization.clone(),
         token: SecretToken::new("user-token"),
     };
-    let app: Router = matos_handlers_runs::router()
+    let mut app: Router = matos_handlers_runs::router()
         .layer(Extension(caller))
         .with_state(state);
+    if let Some(runners) = runners {
+        app = app.layer(Extension(RunnerHandle(runners)));
+    }
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await });
@@ -221,6 +268,44 @@ impl Fixture {
         run.0
     }
 
+    /// A finished turn of the session on the card, on `acme/web` from
+    /// `main`.
+    async fn card_turn(&self, card: CardId, session: Uuid) -> Uuid {
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO runs (id, organization_id, initiated_by, status, pipeline, created_at,
+                               card_id, repository, base_branch, session_id)
+             VALUES ($1, $2, 'user-1', 'succeeded', '{execute}', now(), $3, 'acme/web', 'main', $4)",
+        )
+        .bind(id)
+        .bind(self.organization.id.0)
+        .bind(card.0)
+        .bind(session)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        id
+    }
+
+    async fn integrate(
+        &self,
+        card: CardId,
+        session: Uuid,
+        body: Value,
+    ) -> (reqwest::StatusCode, Value) {
+        let response = reqwest::Client::new()
+            .post(format!(
+                "{}/api/v1/cards/{}/sessions/{session}/integrate",
+                self.base, card.0
+            ))
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        let status = response.status();
+        (status, response.json().await.unwrap())
+    }
+
     async fn get(&self, path: &str) -> (reqwest::StatusCode, Value) {
         let response = reqwest::get(format!("{}{path}", self.base)).await.unwrap();
         let status = response.status();
@@ -336,4 +421,107 @@ async fn closing_a_session_ends_it_once_no_turn_is_going() {
     assert_eq!(status, 409);
     let (_, sessions) = f.get(&format!("/api/v1/cards/{}/sessions", card.0)).await;
     assert_eq!(sessions["items"][0]["status"], "closed");
+}
+
+#[tokio::test]
+async fn integrating_needs_the_runners() {
+    let Some(f) = fixture().await else { return };
+    let runner = unique("r");
+    f.runner(&runner, 5, json!([])).await;
+    let (card, agent) = f.card_with_agent().await;
+    let session = f.session(card, agent, &runner, "active", 5).await;
+    f.card_turn(card, session).await;
+
+    let (status, body) = f.integrate(card, session, json!({})).await;
+
+    assert_eq!(status, 409, "{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap()
+            .contains("AGENT_EXECUTOR=runner")
+    );
+}
+
+#[tokio::test]
+async fn integrating_a_session_asks_its_runner_once_no_turn_is_going() {
+    let Some(args) = iggy_args() else {
+        eprintln!("skipped: IGGY_ADDRESS is unset");
+        return;
+    };
+    let jobs = RunnerJobs::connect(&args).await.unwrap();
+    let raw = RawBus::connect(&args, &[]).await.unwrap();
+    let mut job_reader = raw.subscribe(JOBS_TOPIC, "a-runner").await.unwrap();
+    let runners = Arc::new(Runners {
+        jobs,
+        settings: matos_core::domain::runner::RunnerSettings {
+            git_url_template: "git@forge.test:{repository}.git".into(),
+            default_base_branch: "main".into(),
+            deadline_secs: 600,
+            push: true,
+            integration_mode: IntegrationMode::PullRequest,
+            target_branch: None,
+        },
+    });
+    let Some(f) = fixture_with(Some(runners)).await else {
+        drop_stream(&args).await;
+        return;
+    };
+    let runner = unique("r");
+    f.runner(&runner, 5, json!([])).await;
+    let (card, agent) = f.card_with_agent().await;
+    let session = f.session(card, agent, &runner, "active", 5).await;
+
+    let (status, body) = f.integrate(card, session, json!({})).await;
+    assert_eq!(status, 409, "nothing to integrate before a turn: {body}");
+    let going = f.turn(session).await;
+    f.card_turn(card, session).await;
+    let (status, body) = f.integrate(card, session, json!({})).await;
+    assert_eq!(status, 409, "a turn is going: {body}");
+    sqlx::query("UPDATE runs SET status = 'succeeded' WHERE id = $1")
+        .bind(going)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let (status, body) = f
+        .integrate(card, session, json!({"target_branch": "a b"}))
+        .await;
+    assert_eq!(status, 422, "{body}");
+
+    let (status, body) = f
+        .integrate(
+            card,
+            session,
+            json!({"mode": "direct", "target_branch": "release"}),
+        )
+        .await;
+
+    assert_eq!(status, 202, "{body}");
+    assert_eq!(body["integration"]["pending"], true);
+    assert_eq!(body["integration"]["mode"], "direct");
+    assert_eq!(body["integration"]["target_branch"], "release");
+    let (status, _) = f.integrate(card, session, json!({})).await;
+    assert_eq!(status, 409, "an integration already waits");
+    let (_, sessions) = f.get(&format!("/api/v1/cards/{}/sessions", card.0)).await;
+    assert_eq!(sessions["items"][0]["integration"]["pending"], true);
+
+    let mut read = Vec::new();
+    for _ in 0..20 {
+        read = job_reader.poll(10).await.unwrap();
+        if !read.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let job = Envelope::<Job>::decode(&read[0].messages[0].payload).unwrap();
+    let Job::SessionIntegrate(job) = job.body else {
+        panic!("an integration job, got {:?}", job.body);
+    };
+    assert_eq!(job.session_id, session);
+    assert_eq!(job.runner_id.as_str(), runner);
+    assert_eq!(job.mode, IntegrationMode::Direct);
+    assert_eq!(job.target_branch, "release");
+    assert_eq!(job.repository, "git@forge.test:acme/web.git");
+
+    drop_stream(&args).await;
 }

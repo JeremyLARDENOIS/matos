@@ -11,15 +11,19 @@ axum-extra.workspace = true
 matos-common.workspace = true
 matos-core.workspace = true
 matos-handlers.workspace = true
+matos-runner-protocol.workspace = true
 chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tracing.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
 matos-core = { workspace = true, features = ["test-policies"] }
 matos-auth.workspace = true
+matos-bus-iggy.workspace = true
+iggy.workspace = true
 reqwest.workspace = true
 sqlx.workspace = true
 tokio.workspace = true

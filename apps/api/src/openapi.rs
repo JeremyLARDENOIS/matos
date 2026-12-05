@@ -118,10 +118,11 @@ use matos_handlers_runs::{
     self as runs,
     cancel::CancelRunResponse,
     events::{RunEventResponse, RunEventsResponse},
+    integrate_session::{IntegrateSessionRequest, IntegrationModeRequest},
     list_active_runs::{ActiveRunListResponse, ActiveRunResponse, ActiveStepResponse},
     list_runners::{RunnerHarnessResponse, RunnerListResponse, RunnerResponse},
     list_runs::RunListResponse,
-    list_sessions::{SessionListResponse, SessionResponse},
+    list_sessions::{SessionIntegrationResponse, SessionListResponse, SessionResponse},
     response::{ClientRefResponse, ProjectRefResponse, RunResponse, RunStatusResponse},
     submit_transcript::{SubmitTranscriptRequest, SubmitTranscriptResponse},
     timeline::{
@@ -187,6 +188,7 @@ use utoipa::{
         runs::list_runners::handler,
         runs::list_sessions::handler,
         runs::close_session::handler,
+        runs::integrate_session::handler,
         cards::list_cards::handler,
         cards::create_card::handler,
         cards::get_card::handler,
@@ -336,6 +338,9 @@ use utoipa::{
         RunnerHarnessResponse,
         SessionListResponse,
         SessionResponse,
+        SessionIntegrationResponse,
+        IntegrateSessionRequest,
+        IntegrationModeRequest,
         RunResponse,
         RunStatusResponse,
         RunTimelineResponse,
@@ -618,6 +623,9 @@ mod tests {
         assert!(paths["/api/v1/runners"]["get"].is_object());
         assert!(paths["/api/v1/cards/{card_id}/sessions"]["get"].is_object());
         assert!(paths["/api/v1/cards/{card_id}/sessions/{session_id}/close"]["post"].is_object());
+        assert!(
+            paths["/api/v1/cards/{card_id}/sessions/{session_id}/integrate"]["post"].is_object()
+        );
         let runner = &spec["components"]["schemas"]["RunnerResponse"]["properties"];
         for field in [
             "id",
@@ -630,7 +638,14 @@ mod tests {
             assert!(runner[field].is_object(), "{field}");
         }
         let session = &spec["components"]["schemas"]["SessionResponse"]["properties"];
-        for field in ["runner_id", "harness", "branch", "status", "cli_session_id"] {
+        for field in [
+            "runner_id",
+            "harness",
+            "branch",
+            "status",
+            "cli_session_id",
+            "integration",
+        ] {
             assert!(session[field].is_object(), "{field}");
         }
     }

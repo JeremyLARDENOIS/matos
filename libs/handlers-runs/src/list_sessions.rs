@@ -2,7 +2,10 @@ use axum::{Extension, Json, extract::State};
 use axum_extra::routing::TypedPath;
 use chrono::{DateTime, Utc};
 use matos_common::{AgentId, CardId, SessionId};
-use matos_core::domain::{runner::harness_name, session::Session};
+use matos_core::domain::{
+    runner::harness_name,
+    session::{Integration, Session, integration_mode_name},
+};
 use matos_handlers::{ApiError, AppState, Caller};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -38,6 +41,42 @@ pub struct SessionResponse {
     pub cli_session_id: Option<String>,
     pub created_at: DateTime<Utc>,
     pub last_turn_at: Option<DateTime<Utc>>,
+    pub integration: SessionIntegrationResponse,
+}
+
+/// The latest integration of the session's branch.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SessionIntegrationResponse {
+    /// An integration waits for the runner's answer.
+    pub pending: bool,
+    /// `pull_request` or `direct`, as last asked.
+    pub mode: Option<String>,
+    /// The branch it lands on, as last asked.
+    pub target_branch: Option<String>,
+    /// Whether the last answered integration succeeded; absent before any.
+    pub ok: Option<bool>,
+    /// When an integration last succeeded.
+    pub integrated_at: Option<DateTime<Utc>>,
+    /// The pull request of the last successful integration in that mode.
+    pub url: Option<String>,
+    /// Why the last integration failed, or the runner's note on it.
+    pub reason: Option<String>,
+}
+
+impl SessionIntegrationResponse {
+    fn of(integration: Integration, now: DateTime<Utc>) -> Self {
+        Self {
+            pending: integration.is_waiting(now),
+            mode: integration
+                .mode
+                .map(|mode| integration_mode_name(mode).to_owned()),
+            target_branch: integration.target,
+            ok: integration.ok,
+            integrated_at: integration.integrated_at,
+            url: integration.url,
+            reason: integration.reason,
+        }
+    }
 }
 
 impl From<Session> for SessionResponse {
@@ -53,6 +92,7 @@ impl From<Session> for SessionResponse {
             cli_session_id: session.cli_session_id,
             created_at: session.created_at,
             last_turn_at: session.last_turn_at,
+            integration: SessionIntegrationResponse::of(session.integration, Utc::now()),
         }
     }
 }
