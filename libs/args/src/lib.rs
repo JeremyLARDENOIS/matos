@@ -545,6 +545,17 @@ pub enum AgentExecutor {
     Runner,
 }
 
+/// How a runner integrates a session's branch when the person names no
+/// mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+#[value(rename_all = "snake_case")]
+pub enum RunnerIntegrationMode {
+    /// Push the branch and open a pull request with `gh` on the runner.
+    PullRequest,
+    /// Rebase on the target branch and push there, fast forward only.
+    Direct,
+}
+
 #[derive(Debug, Clone, Args)]
 pub struct AgentExecutorArgs {
     /// `kubernetes` runs repository work in the worker's pods; `runner` sends
@@ -595,6 +606,24 @@ pub struct AgentExecutorArgs {
         action = clap::ArgAction::Set
     )]
     pub push: bool,
+
+    /// How a session's branch is integrated when the person names no mode.
+    #[arg(
+        long = "runner-integration-mode",
+        env = "RUNNER_INTEGRATION_MODE",
+        value_enum,
+        default_value_t = RunnerIntegrationMode::PullRequest
+    )]
+    pub integration_mode: RunnerIntegrationMode,
+
+    /// The branch a session is integrated into when the person names none.
+    /// Unset, the session's base branch.
+    #[arg(
+        long = "runner-target-branch",
+        env = "RUNNER_TARGET_BRANCH",
+        value_parser = NonEmptyStringValueParser::new()
+    )]
+    pub target_branch: Option<String>,
 }
 
 #[cfg(test)]
@@ -634,6 +663,8 @@ mod tests {
             "default_base_branch",
             "turn_deadline_secs",
             "push",
+            "integration_mode",
+            "target_branch",
         ]
         .into_iter()
         .fold(AgentExecutorCli::command(), |command, id| {
@@ -653,6 +684,17 @@ mod tests {
         let runner = executor_from(&["bin", "--agent-executor", "runner"]);
         assert_eq!(runner.executor, AgentExecutor::Runner);
         assert!(!executor_from(&["bin", "--runner-push", "false"]).push);
+        assert_eq!(default.integration_mode, RunnerIntegrationMode::PullRequest);
+        assert_eq!(default.target_branch, None);
+        let direct = executor_from(&[
+            "bin",
+            "--runner-integration-mode",
+            "direct",
+            "--runner-target-branch",
+            "develop",
+        ]);
+        assert_eq!(direct.integration_mode, RunnerIntegrationMode::Direct);
+        assert_eq!(direct.target_branch.as_deref(), Some("develop"));
     }
 
     #[test]

@@ -1,0 +1,130 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT id, organization_id, card_id, agent_id, runner_id, harness, cli_session_id,\n                   branch, status, created_at, last_turn_at, integration_id,\n                   integration_requested_at, integration_mode, integration_target,\n                   integration_ok, integrated_at, integration_url, integration_reason\n            FROM sessions\n            WHERE id = $1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "organization_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "card_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 3,
+        "name": "agent_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 4,
+        "name": "runner_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "harness",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "cli_session_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "branch",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 10,
+        "name": "last_turn_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 11,
+        "name": "integration_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 12,
+        "name": "integration_requested_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 13,
+        "name": "integration_mode",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 14,
+        "name": "integration_target",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 15,
+        "name": "integration_ok",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 16,
+        "name": "integrated_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 17,
+        "name": "integration_url",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 18,
+        "name": "integration_reason",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "b2df1a5f95320cab3f10704c6df2aaa92e3a08bb043cf3a922eaffdfdb5c42c7"
+}

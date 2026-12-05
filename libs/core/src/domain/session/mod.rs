@@ -5,10 +5,16 @@
 pub mod ports;
 pub mod service;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use matos_common::{AgentId, CardId, CoreError, OrganizationId, SessionId};
+pub use matos_runner_protocol::IntegrationMode;
+use uuid::Uuid;
 
 use crate::domain::runner::{RunnerHarness, RunnerId};
+
+/// An integration the runner has not answered for this long is taken for
+/// lost: it may be asked again.
+pub const INTEGRATION_ANSWER_WITHIN_MINUTES: i64 = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionStatus {
@@ -60,6 +66,71 @@ pub struct Session {
     pub status: SessionStatus,
     pub created_at: DateTime<Utc>,
     pub last_turn_at: Option<DateTime<Utc>>,
+    pub integration: Integration,
+}
+
+/// The latest integration of the session's branch: asked, then answered by
+/// the runner.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Integration {
+    /// The request the runner has not answered yet.
+    pub pending: Option<Uuid>,
+    pub requested_at: Option<DateTime<Utc>>,
+    pub mode: Option<IntegrationMode>,
+    /// The branch it lands on.
+    pub target: Option<String>,
+    /// Whether the last answered integration succeeded.
+    pub ok: Option<bool>,
+    /// When an integration last succeeded.
+    pub integrated_at: Option<DateTime<Utc>>,
+    /// The pull request of the last successful integration in that mode.
+    pub url: Option<String>,
+    /// Why the last integration failed, or the runner's note on it.
+    pub reason: Option<String>,
+}
+
+impl Integration {
+    /// A request is waiting for its runner, and not for so long that it is
+    /// taken for lost.
+    pub fn is_waiting(&self, now: DateTime<Utc>) -> bool {
+        self.pending.is_some()
+            && self
+                .requested_at
+                .is_some_and(|at| now - at < Duration::minutes(INTEGRATION_ANSWER_WITHIN_MINUTES))
+    }
+}
+
+pub fn integration_mode_name(mode: IntegrationMode) -> &'static str {
+    match mode {
+        IntegrationMode::PullRequest => "pull_request",
+        IntegrationMode::Direct => "direct",
+    }
+}
+
+pub fn integration_mode_from_name(name: &str) -> Result<IntegrationMode, CoreError> {
+    match name {
+        "pull_request" => Ok(IntegrationMode::PullRequest),
+        "direct" => Ok(IntegrationMode::Direct),
+        other => Err(CoreError::Invalid(format!(
+            "unknown integration mode {other}: pull_request or direct"
+        ))),
+    }
+}
+
+/// A branch name a target may take: what git accepts, without the forms an
+/// option or a range could hide in.
+pub fn valid_branch_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 200
+        && !name.starts_with(['-', '/', '.'])
+        && !name.ends_with(['/', '.'])
+        && !name.ends_with(".lock")
+        && !name.contains("..")
+        && !name.contains("//")
+        && !name.contains("@{")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
 }
 
 /// Where a session opens: its card and agent, on a runner, with a CLI.
@@ -90,6 +161,7 @@ impl Session {
             status: SessionStatus::Active,
             created_at: now,
             last_turn_at: None,
+            integration: Integration::default(),
         }
     }
 
@@ -130,6 +202,50 @@ mod tests {
         assert!(first.branch.starts_with("matos/"));
         assert_eq!(first.branch.len(), "matos/".len() + 10);
         assert_ne!(first.branch, second.branch);
+    }
+
+    #[test]
+    fn an_integration_waits_for_its_runner_ten_minutes_at_most() {
+        let now = Utc::now();
+        let mut integration = Integration::default();
+        assert!(!integration.is_waiting(now));
+        integration.pending = Some(Uuid::now_v7());
+        integration.requested_at = Some(now - Duration::minutes(9));
+        assert!(integration.is_waiting(now));
+        integration.requested_at = Some(now - Duration::minutes(10));
+        assert!(!integration.is_waiting(now));
+    }
+
+    #[test]
+    fn a_target_branch_is_a_plain_branch_name() {
+        for valid in ["main", "release/1.2", "feat_x-y"] {
+            assert!(valid_branch_name(valid), "{valid}");
+        }
+        for invalid in [
+            "",
+            "-f",
+            "/main",
+            "main/",
+            "a..b",
+            "a b",
+            "main.lock",
+            "a@{1}",
+            ".hidden",
+            "a//b",
+        ] {
+            assert!(!valid_branch_name(invalid), "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn a_mode_round_trips() {
+        for mode in [IntegrationMode::PullRequest, IntegrationMode::Direct] {
+            assert_eq!(
+                integration_mode_from_name(integration_mode_name(mode)).unwrap(),
+                mode
+            );
+        }
+        assert!(integration_mode_from_name("merge").is_err());
     }
 
     #[test]

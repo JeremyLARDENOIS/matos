@@ -1,7 +1,25 @@
 use chrono::{DateTime, Utc};
 use matos_common::{AgentId, CardId, CoreError, OrganizationId, RunId, SessionId};
 
-use super::{Session, SessionStatus};
+use super::{IntegrationMode, Session, SessionStatus};
+
+/// An integration asked of the session's runner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IntegrationRequest {
+    pub id: uuid::Uuid,
+    pub at: DateTime<Utc>,
+    pub mode: IntegrationMode,
+    pub target: String,
+}
+
+/// The runner's answer to an integration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IntegrationOutcome {
+    pub ok: bool,
+    pub at: DateTime<Utc>,
+    pub url: Option<String>,
+    pub reason: Option<String>,
+}
 
 /// A turn the API gave up on: its runner never took it, or went silent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +89,28 @@ pub trait SessionRepository: Send {
         id: SessionId,
         status: SessionStatus,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// Records an integration asked of the runner; it waits for its answer.
+    fn request_integration(
+        &mut self,
+        id: SessionId,
+        request: &IntegrationRequest,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// Records the runner's answer to the integration `integration_id`;
+    /// `false` when it is not the one waiting (a duplicate, or stale).
+    fn finish_integration(
+        &mut self,
+        id: SessionId,
+        integration_id: uuid::Uuid,
+        outcome: &IntegrationOutcome,
+    ) -> impl Future<Output = Result<bool, CoreError>> + Send;
+
+    /// The session's latest turn; `None` before its first.
+    fn latest_turn(
+        &mut self,
+        id: SessionId,
+    ) -> impl Future<Output = Result<Option<RunId>, CoreError>> + Send;
 
     /// Locks a turn until the transaction ends, so its runner's reports and
     /// the liveness check change it one at a time. `None` when the run does

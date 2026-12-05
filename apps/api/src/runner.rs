@@ -128,8 +128,18 @@ impl Consumer {
                     Err(error) => Err(error),
                 }
             }
-            // Integrations are not asked for yet.
-            RunnerEvent::SessionIntegrated(_) => Ok(()),
+            RunnerEvent::SessionIntegrated(integrated) => {
+                match self.usecase.finish_session_integration(integrated).await {
+                    Ok(Some(done)) => {
+                        if let Err(error) = self.usecase.comment_integration(&done).await {
+                            tracing::warn!(session_id = %done.session.id, %error, "the integration's comment was not posted");
+                        }
+                        Ok(())
+                    }
+                    Ok(None) => Ok(()),
+                    Err(error) => Err(error),
+                }
+            }
             RunnerEvent::TurnFinished(finished) => {
                 self.positions.remove(&RunId(finished.run_id));
                 match self.usecase.finish_runner_turn(finished).await {

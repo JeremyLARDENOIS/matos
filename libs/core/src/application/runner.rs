@@ -7,8 +7,9 @@ use matos_common::{CardCommentId, CardId, CoreError, OrganizationId, RunId, Sess
 use matos_events::run::{RunFinished, RunStarted};
 use matos_macros::transactional;
 use matos_runner_protocol::{
-    Limits, Outcome, RunnerAnnounced, SessionStarted, TurnAccepted, TurnCancel, TurnEvent,
-    TurnFinished, TurnLimited, TurnStart, Workspace,
+    IntegrationMode, Limits, Outcome, RunnerAnnounced, SessionIntegrate, SessionIntegrated,
+    SessionStarted, TurnAccepted, TurnCancel, TurnEvent, TurnFinished, TurnLimited, TurnStart,
+    Workspace,
 };
 
 use super::{MatosUseCase, agent_run::delegating_parents, execute_pipeline::card_block};
@@ -41,8 +42,9 @@ use crate::{
         },
         session::{
             Session, SessionOwner, SessionStatus,
-            ports::{SessionRepository, StaleTurn},
+            ports::{IntegrationOutcome, IntegrationRequest, SessionRepository, StaleTurn},
             service::SessionService,
+            valid_branch_name,
         },
     },
     infrastructure::{
@@ -77,6 +79,31 @@ pub struct FinishedTurn {
     pub comment: Option<String>,
     /// The push's note in the run's thread, to show live.
     pub notice: Option<RunStreamNotice>,
+}
+
+/// What the person asks of an integration; unset fields take the API's
+/// settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IntegrateSession {
+    pub mode: Option<IntegrationMode>,
+    pub target_branch: Option<String>,
+}
+
+/// An integration asked, and the job that asks it of the session's runner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuedIntegration {
+    pub session: Session,
+    pub job: SessionIntegrate,
+}
+
+/// What an answered integration leaves to do: the comment on its card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IntegratedSession {
+    pub session: Session,
+    /// The session's latest turn, which the comment is posted under.
+    pub run_id: RunId,
+    pub actor: Option<String>,
+    pub comment: String,
 }
 
 /// Where a turn's thread stands: live text goes after `last_seq`.
@@ -195,6 +222,192 @@ impl MatosUseCase {
             .await?;
         session.status = SessionStatus::Closed;
         Ok(session)
+    }
+
+    /// Asks the session's runner to integrate its branch: by pull request or
+    /// by a direct push, into the target branch. Whoever may start the
+    /// card's agent may do it, once no turn of the session is going and no
+    /// other integration waits for its answer. The caller sends the job once
+    /// this has committed.
+    #[transactional(card, session, run, authz)]
+    pub async fn integrate_card_session(
+        &self,
+        subject: Subject,
+        card_id: CardId,
+        id: SessionId,
+        request: IntegrateSession,
+        settings: &RunnerSettings,
+    ) -> Result<QueuedIntegration, CoreError> {
+        let organization_id = subject.organization_id;
+        require(
+            authz,
+            AccessRequest::new(
+                subject,
+                Action::AgentRun,
+                ResourceKind::Card,
+                Some(card_id.0),
+            ),
+        )
+        .await?;
+        let mut card_repository = card_repository;
+        let mut session_repository = session_repository;
+        let mut run_repository = run_repository;
+        let card = card_repository
+            .find(organization_id, card_id)
+            .await?
+            .ok_or(CoreError::NotFound)?;
+        let mut session = session_repository
+            .find(id)
+            .await?
+            .filter(|session| {
+                session.organization_id == organization_id && session.card_id == card_id
+            })
+            .ok_or(CoreError::NotFound)?;
+        if session.status != SessionStatus::Active {
+            return Err(CoreError::Conflict("la session est close".into()));
+        }
+        if session_repository.has_unfinished_turn(id).await? {
+            return Err(CoreError::Conflict(
+                "un tour de la session est en cours : attendez sa fin pour intégrer".into(),
+            ));
+        }
+        let now = Utc::now().trunc_subsecs(6);
+        if session.integration.is_waiting(now) {
+            return Err(CoreError::Conflict(
+                "une intégration de la session attend déjà la réponse du runner".into(),
+            ));
+        }
+        let Some(turn) = session_repository.latest_turn(id).await? else {
+            return Err(CoreError::Conflict(
+                "la session n'a pas encore travaillé : rien à intégrer".into(),
+            ));
+        };
+        let Some(RunSubject::Card {
+            repository,
+            base_branch,
+            ..
+        }) = run_repository
+            .find(organization_id, turn)
+            .await?
+            .map(|overview| overview.run.subject)
+        else {
+            return Err(CoreError::Internal(format!(
+                "the turn {turn} of session {id} has no repository"
+            )));
+        };
+        let target = request
+            .target_branch
+            .map(|target| target.trim().to_owned())
+            .filter(|target| !target.is_empty())
+            .or_else(|| settings.target_branch.clone())
+            .unwrap_or(base_branch);
+        if !valid_branch_name(&target) {
+            return Err(CoreError::Invalid(format!(
+                "« {target} » n'est pas un nom de branche valide"
+            )));
+        }
+        if target == session.branch {
+            return Err(CoreError::Invalid(
+                "la branche cible est la branche de la session".into(),
+            ));
+        }
+        let mode = request.mode.unwrap_or(settings.integration_mode);
+        let integration = IntegrationRequest {
+            id: uuid::Uuid::now_v7(),
+            at: now,
+            mode,
+            target: target.clone(),
+        };
+        session_repository
+            .request_integration(id, &integration)
+            .await?;
+        session.integration.pending = Some(integration.id);
+        session.integration.requested_at = Some(now);
+        session.integration.mode = Some(mode);
+        session.integration.target = Some(target.clone());
+        let title = card.title.as_str().to_owned();
+        let body = format!(
+            "Travail de la tâche matos « {title} », fait par un agent sur la branche `{}`.",
+            session.branch
+        );
+        Ok(QueuedIntegration {
+            job: SessionIntegrate {
+                integration_id: integration.id,
+                session_id: id.0,
+                runner_id: session.runner_id.clone(),
+                repository: settings.clone_url(&repository.to_string()),
+                branch: session.branch.clone(),
+                mode,
+                target_branch: target,
+                title,
+                body,
+            },
+            session,
+        })
+    }
+
+    /// Records the runner's answer to an integration. `None` when it is not
+    /// the one the session waits for: a duplicate, or an answer that came
+    /// after the request was given up and asked again.
+    #[transactional(session, crew_agent)]
+    pub async fn finish_session_integration(
+        &self,
+        integrated: &SessionIntegrated,
+    ) -> Result<Option<IntegratedSession>, CoreError> {
+        let mut session_repository = session_repository;
+        let mut crew_agent_repository = crew_agent_repository;
+        let id = SessionId(integrated.session_id);
+        let reason = integrated
+            .reason
+            .as_deref()
+            .map(str::trim)
+            .filter(|reason| !reason.is_empty())
+            .map(str::to_owned);
+        let outcome = IntegrationOutcome {
+            ok: integrated.ok,
+            at: Utc::now().trunc_subsecs(6),
+            url: integrated.url.clone().filter(|_| integrated.ok),
+            reason: reason.clone(),
+        };
+        if !session_repository
+            .finish_integration(id, integrated.integration_id, &outcome)
+            .await?
+        {
+            return Ok(None);
+        }
+        let session = session_repository
+            .find(id)
+            .await?
+            .ok_or_else(|| CoreError::Internal(format!("session {id} vanished")))?;
+        let Some(run_id) = session_repository.latest_turn(id).await? else {
+            return Ok(None);
+        };
+        let actor = crew_agent_repository
+            .find(session.organization_id, session.agent_id)
+            .await?
+            .map(|agent| actor_of(agent.slug.as_str()));
+        let target = session.integration.target.as_deref().unwrap_or("?");
+        let comment = integrated_comment(integrated, &session.branch, target, reason.as_deref());
+        Ok(Some(IntegratedSession {
+            session,
+            run_id,
+            actor,
+            comment,
+        }))
+    }
+
+    /// Posts the comment an answered integration leaves on its card.
+    pub async fn comment_integration(
+        &self,
+        integrated: &IntegratedSession,
+    ) -> Result<CardCommentId, CoreError> {
+        self.comment_card_as_executor(
+            integrated.run_id,
+            integrated.session.card_id,
+            integrated.actor.clone(),
+            integrated.comment.clone(),
+        )
+        .await
     }
 
     /// Records that the runner lost the session's workspace.
@@ -790,6 +1003,33 @@ async fn system_event(
         org: organization_id.0,
         last: seq,
     }))
+}
+
+/// The comment an answered integration leaves on the card.
+fn integrated_comment(
+    integrated: &SessionIntegrated,
+    branch: &str,
+    target: &str,
+    reason: Option<&str>,
+) -> String {
+    let mut text = match (integrated.ok, integrated.mode, &integrated.url) {
+        (true, IntegrationMode::PullRequest, Some(url)) => {
+            format!("Pull request de `{branch}` vers `{target}` : {url}")
+        }
+        (true, IntegrationMode::PullRequest, None) => {
+            format!("Pull request de `{branch}` vers `{target}` ouverte.")
+        }
+        (true, IntegrationMode::Direct, _) => {
+            let head = integrated.head.as_deref().unwrap_or_default();
+            let short = head.get(..12).unwrap_or(head);
+            format!("Branche `{branch}` intégrée dans `{target}` ({short}).")
+        }
+        (false, _, _) => format!("Intégration de `{branch}` dans `{target}` impossible."),
+    };
+    if let Some(reason) = reason {
+        text.push_str(&format!("\n\n{reason}"));
+    }
+    text
 }
 
 /// The turn's prompt. A CLI without context gets the whole card; a resumed

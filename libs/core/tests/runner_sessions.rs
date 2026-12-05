@@ -7,7 +7,7 @@
 use chrono::{Duration, Utc};
 use matos_common::{AgentId, CardId, OrganizationId, RunId};
 use matos_core::{
-    MatosUseCase,
+    IntegrateSession, MatosUseCase,
     domain::{
         agent_task::{AgentRunError, AgentRunRefusal, RepositoryTarget, StartAgentRun},
         authorization::Subject,
@@ -16,13 +16,13 @@ use matos_core::{
         crew::service::CreateAgent,
         run::{RunStatus, event::RunEventKind, stream::RunStreamNotice},
         runner::RunnerSettings,
-        session::SessionStatus,
+        session::{IntegrationMode, SessionStatus},
     },
     infrastructure::postgres,
 };
 use matos_runner_protocol::{
     CommitRef, Harness, HarnessInfo, Outcome, PushReport, RunnerAnnounced, RunnerId,
-    SessionStarted, TurnAccepted, TurnEvent, TurnEventKind, TurnFinished,
+    SessionIntegrated, SessionStarted, TurnAccepted, TurnEvent, TurnEventKind, TurnFinished,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -52,6 +52,8 @@ fn settings() -> RunnerSettings {
         default_base_branch: "main".into(),
         deadline_secs: 600,
         push: true,
+        integration_mode: IntegrationMode::PullRequest,
+        target_branch: None,
     }
 }
 
@@ -694,4 +696,191 @@ async fn a_turn_of_a_session_is_never_a_workers_run_and_can_be_cancelled_on_its_
             .unwrap(),
         None
     );
+}
+
+#[tokio::test]
+async fn an_integration_waits_for_the_turn_then_for_its_runner_and_comments_its_answer() {
+    let Some(world) = world().await else {
+        return;
+    };
+    announce(&world, &runner_name()).await;
+    let first = start(&world).await.unwrap();
+    let session_id = matos_common::SessionId(first.turn.session_id);
+    let member = member(world.organization_id);
+    let settings = settings();
+    let integrate = |request: IntegrateSession| {
+        world.usecase.integrate_card_session(
+            member.clone(),
+            world.card_id,
+            session_id,
+            request,
+            &settings,
+        )
+    };
+
+    let busy = integrate(IntegrateSession::default()).await.unwrap_err();
+    assert!(
+        matches!(busy, matos_common::CoreError::Conflict(_)),
+        "{busy:?}"
+    );
+    world
+        .usecase
+        .finish_runner_turn(&finished(&first, Outcome::Completed))
+        .await
+        .unwrap();
+
+    let invalid = integrate(IntegrateSession {
+        mode: None,
+        target_branch: Some("-f main".into()),
+    })
+    .await
+    .unwrap_err();
+    assert!(matches!(invalid, matos_common::CoreError::Invalid(_)));
+
+    let queued = integrate(IntegrateSession::default()).await.unwrap();
+    let job = queued.job.clone();
+    assert_eq!(job.session_id, first.turn.session_id);
+    assert_eq!(job.runner_id, first.turn.runner_id);
+    assert_eq!(job.mode, IntegrationMode::PullRequest, "the settings' mode");
+    assert_eq!(job.target_branch, "main", "the session's base branch");
+    assert_eq!(job.branch, first.turn.workspace.branch);
+    assert_eq!(job.repository, "git@forge.test:acme/web.git");
+    assert_eq!(job.title, "Implémente le parser");
+    assert_eq!(queued.session.integration.pending, Some(job.integration_id));
+    let waiting = integrate(IntegrateSession::default()).await.unwrap_err();
+    assert!(matches!(waiting, matos_common::CoreError::Conflict(_)));
+
+    let stale = SessionIntegrated {
+        integration_id: Uuid::now_v7(),
+        session_id: job.session_id,
+        ok: true,
+        mode: job.mode,
+        url: Some("https://forge.test/acme/web/pull/1".into()),
+        reason: None,
+        head: Some("abc".into()),
+    };
+    assert_eq!(
+        world
+            .usecase
+            .finish_session_integration(&stale)
+            .await
+            .unwrap(),
+        None
+    );
+    let answer = SessionIntegrated {
+        integration_id: job.integration_id,
+        url: Some("https://forge.test/acme/web/pull/7".into()),
+        ..stale
+    };
+    let done = world
+        .usecase
+        .finish_session_integration(&answer)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(done.run_id.0, first.turn.run_id);
+    assert_eq!(done.actor.as_deref(), Some("agent:dev"));
+    assert!(
+        done.comment
+            .ends_with("vers `main` : https://forge.test/acme/web/pull/7"),
+        "{}",
+        done.comment
+    );
+    let integration = &done.session.integration;
+    assert_eq!(integration.pending, None);
+    assert_eq!(integration.ok, Some(true));
+    assert!(integration.integrated_at.is_some());
+    assert_eq!(
+        integration.url.as_deref(),
+        Some("https://forge.test/acme/web/pull/7")
+    );
+    world.usecase.comment_integration(&done).await.unwrap();
+    assert_eq!(
+        world
+            .usecase
+            .finish_session_integration(&answer)
+            .await
+            .unwrap(),
+        None,
+        "an answer read twice is recorded once"
+    );
+
+    let direct = integrate(IntegrateSession {
+        mode: Some(IntegrationMode::Direct),
+        target_branch: Some("release".into()),
+    })
+    .await
+    .unwrap();
+    assert_eq!(direct.job.mode, IntegrationMode::Direct);
+    assert_eq!(direct.job.target_branch, "release");
+    let failed = world
+        .usecase
+        .finish_session_integration(&SessionIntegrated {
+            integration_id: direct.job.integration_id,
+            session_id: job.session_id,
+            ok: false,
+            mode: IntegrationMode::Direct,
+            url: None,
+            reason: Some("conflit avec release sur : README.md".into()),
+            head: None,
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(failed.comment.starts_with("Intégration de `"));
+    assert!(
+        failed
+            .comment
+            .ends_with("conflit avec release sur : README.md")
+    );
+    let sessions = world
+        .usecase
+        .list_card_sessions(member.clone(), world.card_id)
+        .await
+        .unwrap();
+    let integration = &sessions[0].integration;
+    assert_eq!(integration.ok, Some(false));
+    assert_eq!(
+        integration.url.as_deref(),
+        Some("https://forge.test/acme/web/pull/7"),
+        "the last pull request stays"
+    );
+    assert_eq!(integration.target.as_deref(), Some("release"));
+}
+
+#[tokio::test]
+async fn an_integration_unanswered_for_long_may_be_asked_again() {
+    let Some(world) = world().await else {
+        return;
+    };
+    announce(&world, &runner_name()).await;
+    let first = start(&world).await.unwrap();
+    world
+        .usecase
+        .finish_runner_turn(&finished(&first, Outcome::Completed))
+        .await
+        .unwrap();
+    let session_id = matos_common::SessionId(first.turn.session_id);
+    let settings = settings();
+    let ask = || {
+        world.usecase.integrate_card_session(
+            member(world.organization_id),
+            world.card_id,
+            session_id,
+            IntegrateSession::default(),
+            &settings,
+        )
+    };
+    let lost = ask().await.unwrap();
+    sqlx::query(
+        "UPDATE sessions SET integration_requested_at = now() - interval '11 minutes' WHERE id = $1",
+    )
+    .bind(session_id.0)
+    .execute(&world.pool)
+    .await
+    .unwrap();
+
+    let again = ask().await.unwrap();
+
+    assert_ne!(again.job.integration_id, lost.job.integration_id);
 }

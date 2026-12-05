@@ -7,8 +7,8 @@ use crate::{
     domain::{
         runner::{MISSED_HEARTBEATS, RunnerId, harness_from_name, harness_name},
         session::{
-            Session, SessionStatus,
-            ports::{SessionRepository, StaleTurn},
+            Integration, Session, SessionStatus, integration_mode_from_name, integration_mode_name,
+            ports::{IntegrationOutcome, IntegrationRequest, SessionRepository, StaleTurn},
         },
     },
     infrastructure::postgres::{SharedTx, map_sqlx_error},
@@ -29,6 +29,14 @@ struct SessionRow {
     status: String,
     created_at: DateTime<Utc>,
     last_turn_at: Option<DateTime<Utc>>,
+    integration_id: Option<Uuid>,
+    integration_requested_at: Option<DateTime<Utc>>,
+    integration_mode: Option<String>,
+    integration_target: Option<String>,
+    integration_ok: Option<bool>,
+    integrated_at: Option<DateTime<Utc>>,
+    integration_url: Option<String>,
+    integration_reason: Option<String>,
 }
 
 impl TryFrom<SessionRow> for Session {
@@ -48,6 +56,20 @@ impl TryFrom<SessionRow> for Session {
             status: SessionStatus::try_from(row.status.as_str())?,
             created_at: row.created_at,
             last_turn_at: row.last_turn_at,
+            integration: Integration {
+                pending: row.integration_id,
+                requested_at: row.integration_requested_at,
+                mode: row
+                    .integration_mode
+                    .as_deref()
+                    .map(integration_mode_from_name)
+                    .transpose()?,
+                target: row.integration_target,
+                ok: row.integration_ok,
+                integrated_at: row.integrated_at,
+                url: row.integration_url,
+                reason: row.integration_reason,
+            },
         })
     }
 }
@@ -99,7 +121,9 @@ impl SessionRepository for PgSessionRepository<'_> {
             SessionRow,
             r#"
             SELECT id, organization_id, card_id, agent_id, runner_id, harness, cli_session_id,
-                   branch, status, created_at, last_turn_at
+                   branch, status, created_at, last_turn_at, integration_id,
+                   integration_requested_at, integration_mode, integration_target,
+                   integration_ok, integrated_at, integration_url, integration_reason
             FROM sessions
             WHERE id = $1
             "#,
@@ -123,7 +147,9 @@ impl SessionRepository for PgSessionRepository<'_> {
             SessionRow,
             r#"
             SELECT id, organization_id, card_id, agent_id, runner_id, harness, cli_session_id,
-                   branch, status, created_at, last_turn_at
+                   branch, status, created_at, last_turn_at, integration_id,
+                   integration_requested_at, integration_mode, integration_target,
+                   integration_ok, integrated_at, integration_url, integration_reason
             FROM sessions
             WHERE organization_id = $1 AND card_id = $2 AND agent_id = $3 AND status = 'active'
             "#,
@@ -148,7 +174,9 @@ impl SessionRepository for PgSessionRepository<'_> {
             SessionRow,
             r#"
             SELECT id, organization_id, card_id, agent_id, runner_id, harness, cli_session_id,
-                   branch, status, created_at, last_turn_at
+                   branch, status, created_at, last_turn_at, integration_id,
+                   integration_requested_at, integration_mode, integration_target,
+                   integration_ok, integrated_at, integration_url, integration_reason
             FROM sessions
             WHERE organization_id = $1 AND card_id = $2
             ORDER BY created_at DESC, id DESC
@@ -185,7 +213,10 @@ impl SessionRepository for PgSessionRepository<'_> {
             SessionRow,
             r#"
             SELECT s.id, s.organization_id, s.card_id, s.agent_id, s.runner_id, s.harness,
-                   s.cli_session_id, s.branch, s.status, s.created_at, s.last_turn_at
+                   s.cli_session_id, s.branch, s.status, s.created_at, s.last_turn_at,
+                   s.integration_id, s.integration_requested_at, s.integration_mode,
+                   s.integration_target, s.integration_ok, s.integrated_at, s.integration_url,
+                   s.integration_reason
             FROM sessions s
             JOIN runs r ON r.session_id = s.id
             WHERE r.id = $1
@@ -258,6 +289,77 @@ impl SessionRepository for PgSessionRepository<'_> {
         .execute(&mut ***tx)
         .await
         .map(|_| ())
+        .map_err(map_sqlx_error)
+    }
+
+    async fn request_integration(
+        &mut self,
+        id: SessionId,
+        request: &IntegrationRequest,
+    ) -> Result<(), CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query!(
+            r#"
+            UPDATE sessions
+            SET integration_id = $2, integration_requested_at = $3, integration_mode = $4,
+                integration_target = $5
+            WHERE id = $1
+            "#,
+            id.0,
+            request.id,
+            request.at,
+            integration_mode_name(request.mode),
+            request.target,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map(|_| ())
+        .map_err(map_sqlx_error)
+    }
+
+    async fn finish_integration(
+        &mut self,
+        id: SessionId,
+        integration_id: Uuid,
+        outcome: &IntegrationOutcome,
+    ) -> Result<bool, CoreError> {
+        let mut tx = self.tx.lock().await;
+        let updated = sqlx::query!(
+            r#"
+            UPDATE sessions
+            SET integration_id = NULL,
+                integration_ok = $3,
+                integrated_at = CASE WHEN $3 THEN $4 ELSE integrated_at END,
+                integration_url = CASE WHEN $3 THEN $5 ELSE integration_url END,
+                integration_reason = $6
+            WHERE id = $1 AND integration_id = $2
+            "#,
+            id.0,
+            integration_id,
+            outcome.ok,
+            outcome.at,
+            outcome.url,
+            outcome.reason,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(updated.rows_affected() == 1)
+    }
+
+    async fn latest_turn(&mut self, id: SessionId) -> Result<Option<RunId>, CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query_scalar!(
+            r#"
+            SELECT id FROM runs WHERE session_id = $1
+            ORDER BY created_at DESC, id DESC
+            LIMIT 1
+            "#,
+            id.0
+        )
+        .fetch_optional(&mut ***tx)
+        .await
+        .map(|found| found.map(RunId))
         .map_err(map_sqlx_error)
     }
 
