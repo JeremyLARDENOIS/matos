@@ -818,8 +818,37 @@ export namespace Schemas {
     steps: Array<StepResponse>;
     totals: UsageTotals;
   };
+  export type RunnerHarnessResponse = {
+    cli: string;
+    signed_in?: (boolean | null) | undefined;
+    version?: (string | null) | undefined;
+  };
+  export type RunnerResponse = {
+    harnesses: Array<RunnerHarnessResponse>;
+    heartbeat_secs: number;
+    id: string;
+    labels: Array<string>;
+    last_seen_at: string;
+    name: string;
+    online: boolean;
+  };
+  export type RunnerListResponse = { items: Array<RunnerResponse> };
   export type SaveBudgetsRequest = Partial<{ agents: Array<AgentLimitRequest>; organization: null | LimitRequest }>;
   export type SendMessageRequest = Partial<{ message: string | null }>;
+  export type SessionId = string;
+  export type SessionResponse = {
+    agent_id: AgentId;
+    branch: string;
+    card_id: CardId;
+    cli_session_id?: (string | null) | undefined;
+    created_at: string;
+    harness: string;
+    id: SessionId;
+    last_turn_at?: (string | null) | undefined;
+    runner_id: string;
+    status: string;
+  };
+  export type SessionListResponse = { items: Array<SessionResponse> };
   export type SetAttachmentLimitRequest = { max_bytes: number };
   export type SetDefaultAgentRequest = Partial<{ agent_id: null | AgentId }>;
   export type SetGithubPersonalTokenActiveRequest = { active: boolean };
@@ -1475,6 +1504,35 @@ export namespace Endpoints {
     };
     responses: {
       200: Schemas.CardResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
+      409: Schemas.ApiErrorResponse;
+    };
+  };
+  export type get_ListCardSessions = {
+    method: "GET";
+    path: "/api/v1/cards/{card_id}/sessions";
+    requestFormat: "json";
+    parameters: {
+      path: { card_id: string };
+    };
+    responses: {
+      200: Schemas.SessionListResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
+    };
+  };
+  export type post_CloseCardSession = {
+    method: "POST";
+    path: "/api/v1/cards/{card_id}/sessions/{session_id}/close";
+    requestFormat: "json";
+    parameters: {
+      path: { card_id: string; session_id: string };
+    };
+    responses: {
+      200: Schemas.SessionResponse;
       401: Schemas.ApiErrorResponse;
       403: Schemas.ApiErrorResponse;
       404: Schemas.ApiErrorResponse;
@@ -2496,6 +2554,13 @@ export namespace Endpoints {
       422: Schemas.ApiErrorResponse;
     };
   };
+  export type get_ListRunners = {
+    method: "GET";
+    path: "/api/v1/runners";
+    requestFormat: "json";
+    parameters: never;
+    responses: { 200: Schemas.RunnerListResponse; 401: Schemas.ApiErrorResponse; 403: Schemas.ApiErrorResponse };
+  };
   export type get_ListRuns = {
     method: "GET";
     path: "/api/v1/runs";
@@ -2960,6 +3025,7 @@ export type EndpointByMethod = {
     "/api/v1/cards": Endpoints.get_ListCards;
     "/api/v1/cards/{card_id}": Endpoints.get_GetCard;
     "/api/v1/cards/{card_id}/integration-actions": Endpoints.get_ListCardIntegrationActions;
+    "/api/v1/cards/{card_id}/sessions": Endpoints.get_ListCardSessions;
     "/api/v1/clients": Endpoints.get_ListClients;
     "/api/v1/clients/{client_id}": Endpoints.get_GetClient;
     "/api/v1/clients/{client_id}/integrations": Endpoints.get_ListIntegrationInstances;
@@ -2989,6 +3055,7 @@ export type EndpointByMethod = {
     "/api/v1/routines": Endpoints.get_ListRoutines;
     "/api/v1/routines/{routine_id}": Endpoints.get_GetRoutine;
     "/api/v1/routines/{routine_id}/runs": Endpoints.get_ListRoutineRuns;
+    "/api/v1/runners": Endpoints.get_ListRunners;
     "/api/v1/runs": Endpoints.get_ListRuns;
     "/api/v1/runs/active": Endpoints.get_ListActiveRuns;
     "/api/v1/runs/{run_id}": Endpoints.get_GetRun;
@@ -3017,6 +3084,7 @@ export type EndpointByMethod = {
     "/api/v1/cards/{card_id}/interrupt": Endpoints.post_InterruptCard;
     "/api/v1/cards/{card_id}/interventions": Endpoints.post_InterveneCard;
     "/api/v1/cards/{card_id}/move": Endpoints.post_MoveCard;
+    "/api/v1/cards/{card_id}/sessions/{session_id}/close": Endpoints.post_CloseCardSession;
     "/api/v1/clients": Endpoints.post_CreateClient;
     "/api/v1/clients/{client_id}/integrations": Endpoints.post_CreateIntegrationInstance;
     "/api/v1/conversations": Endpoints.post_CreateConversation;

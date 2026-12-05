@@ -23,6 +23,7 @@ const SECTION_LABELS: Readonly<Record<string, string>> = {
 	routines: 'Routines',
 	artifacts: 'Artifacts',
 	agents: 'Agents',
+	runners: 'Runners',
 	skills: 'Compétences',
 	sources: 'Sources',
 	connectors: 'Connecteurs',

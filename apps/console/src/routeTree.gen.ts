@@ -15,6 +15,7 @@ import { Route as AppIndexRouteImport } from './routes/_app.index'
 import { Route as DevUiRouteImport } from './routes/[_]dev.ui'
 import { Route as AppWorksitesRouteImport } from './routes/_app.worksites'
 import { Route as AppSkillsRouteImport } from './routes/_app.skills'
+import { Route as AppRunnersRouteImport } from './routes/_app.runners'
 import { Route as AppProvidersRouteImport } from './routes/_app.providers'
 import { Route as AppProjectsRouteImport } from './routes/_app.projects'
 import { Route as AppApprovalsRouteImport } from './routes/_app.approvals'
@@ -70,6 +71,11 @@ const AppWorksitesRoute = AppWorksitesRouteImport.update({
 const AppSkillsRoute = AppSkillsRouteImport.update({
   id: '/skills',
   path: '/skills',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppRunnersRoute = AppRunnersRouteImport.update({
+  id: '/runners',
+  path: '/runners',
   getParentRoute: () => AppRoute,
 } as any)
 const AppProvidersRoute = AppProvidersRouteImport.update({
@@ -225,6 +231,7 @@ export interface FileRoutesByFullPath {
   '/approvals': typeof AppApprovalsRoute
   '/projects': typeof AppProjectsRoute
   '/providers': typeof AppProvidersRoute
+  '/runners': typeof AppRunnersRoute
   '/skills': typeof AppSkillsRoute
   '/worksites': typeof AppWorksitesRoute
   '/_dev/ui': typeof DevUiRoute
@@ -258,6 +265,7 @@ export interface FileRoutesByTo {
   '/approvals': typeof AppApprovalsRoute
   '/projects': typeof AppProjectsRoute
   '/providers': typeof AppProvidersRoute
+  '/runners': typeof AppRunnersRoute
   '/skills': typeof AppSkillsRoute
   '/worksites': typeof AppWorksitesRoute
   '/_dev/ui': typeof DevUiRoute
@@ -294,6 +302,7 @@ export interface FileRoutesById {
   '/_app/approvals': typeof AppApprovalsRoute
   '/_app/projects': typeof AppProjectsRoute
   '/_app/providers': typeof AppProvidersRoute
+  '/_app/runners': typeof AppRunnersRoute
   '/_app/skills': typeof AppSkillsRoute
   '/_app/worksites': typeof AppWorksitesRoute
   '/_dev/ui': typeof DevUiRoute
@@ -331,6 +340,7 @@ export interface FileRouteTypes {
     | '/approvals'
     | '/projects'
     | '/providers'
+    | '/runners'
     | '/skills'
     | '/worksites'
     | '/_dev/ui'
@@ -364,6 +374,7 @@ export interface FileRouteTypes {
     | '/approvals'
     | '/projects'
     | '/providers'
+    | '/runners'
     | '/skills'
     | '/worksites'
     | '/_dev/ui'
@@ -399,6 +410,7 @@ export interface FileRouteTypes {
     | '/_app/approvals'
     | '/_app/projects'
     | '/_app/providers'
+    | '/_app/runners'
     | '/_app/skills'
     | '/_app/worksites'
     | '/_dev/ui'
@@ -477,6 +489,13 @@ declare module '@tanstack/react-router' {
       path: '/skills'
       fullPath: '/skills'
       preLoaderRoute: typeof AppSkillsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/runners': {
+      id: '/_app/runners'
+      path: '/runners'
+      fullPath: '/runners'
+      preLoaderRoute: typeof AppRunnersRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/providers': {
@@ -675,6 +694,7 @@ interface AppRouteChildren {
   AppApprovalsRoute: typeof AppApprovalsRoute
   AppProjectsRoute: typeof AppProjectsRoute
   AppProvidersRoute: typeof AppProvidersRoute
+  AppRunnersRoute: typeof AppRunnersRoute
   AppSkillsRoute: typeof AppSkillsRoute
   AppWorksitesRoute: typeof AppWorksitesRoute
   AppIndexRoute: typeof AppIndexRoute
@@ -708,6 +728,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppApprovalsRoute: AppApprovalsRoute,
   AppProjectsRoute: AppProjectsRoute,
   AppProvidersRoute: AppProvidersRoute,
+  AppRunnersRoute: AppRunnersRoute,
   AppSkillsRoute: AppSkillsRoute,
   AppWorksitesRoute: AppWorksitesRoute,
   AppIndexRoute: AppIndexRoute,

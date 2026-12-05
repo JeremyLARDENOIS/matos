@@ -13,6 +13,7 @@ import {
 	Plug,
 	Radio,
 	Repeat,
+	Server,
 	Settings,
 	Shield,
 	Sparkles,
@@ -29,6 +30,7 @@ export interface NavItem {
 		| '/routines'
 		| '/artifacts'
 		| '/agents'
+		| '/runners'
 		| '/skills'
 		| '/sources'
 		| '/connectors/{-$tab}'
@@ -71,6 +73,7 @@ export const NAV_SECTIONS: ReadonlyArray<NavSection> = [
 		label: 'Organisation',
 		items: [
 			{ to: '/agents', label: 'Agents', icon: Users },
+			{ to: '/runners', label: 'Runners', icon: Server },
 			{ to: '/skills', label: 'Compétences', icon: Sparkles },
 			{ to: '/sources', label: 'Sources', icon: Radio },
 			{ to: '/connectors/{-$tab}', label: 'Connecteurs', icon: Plug },
