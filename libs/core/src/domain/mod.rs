@@ -27,6 +27,8 @@ pub mod project;
 pub mod provider;
 pub mod routine;
 pub mod run;
+pub mod runner;
+pub mod session;
 pub mod similarity;
 pub mod skill;
 pub mod source;

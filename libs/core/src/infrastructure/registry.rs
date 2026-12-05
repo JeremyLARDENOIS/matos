@@ -31,6 +31,8 @@ pub mod domain {
     pub struct RoutineRun;
     pub struct Run;
     pub struct RunEvent;
+    pub struct Runner;
+    pub struct Session;
     pub struct Skill;
     pub struct Source;
     pub struct SourceEvent;

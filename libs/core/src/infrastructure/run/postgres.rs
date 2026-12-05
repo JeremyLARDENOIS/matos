@@ -330,8 +330,9 @@ impl RunRepository for PgRunRepository<'_> {
             r#"
             SELECT id
             FROM runs
-            WHERE status = 'queued'
-               OR (status = 'running' AND (heartbeat_at IS NULL OR heartbeat_at < $1))
+            WHERE session_id IS NULL
+              AND (status = 'queued'
+                   OR (status = 'running' AND (heartbeat_at IS NULL OR heartbeat_at < $1)))
             ORDER BY created_at
             LIMIT $2
             "#,

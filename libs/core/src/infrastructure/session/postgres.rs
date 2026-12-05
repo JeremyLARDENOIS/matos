@@ -1,0 +1,300 @@
+use chrono::{DateTime, Utc};
+use matos_common::{AgentId, CardId, CoreError, OrganizationId, RunId, SessionId};
+use matos_macros::repository;
+use uuid::Uuid;
+
+use crate::{
+    domain::{
+        runner::{MISSED_HEARTBEATS, RunnerId, harness_from_name, harness_name},
+        session::{
+            Session, SessionStatus,
+            ports::{SessionRepository, StaleTurn},
+        },
+    },
+    infrastructure::postgres::{SharedTx, map_sqlx_error},
+};
+
+pub const NOT_TAKEN_REASON: &str = "Le runner n'a pas pris le tour.";
+pub const SILENT_REASON: &str = "Le runner ne donne plus signe de vie.";
+
+struct SessionRow {
+    id: Uuid,
+    organization_id: Uuid,
+    card_id: Uuid,
+    agent_id: Uuid,
+    runner_id: String,
+    harness: String,
+    cli_session_id: Option<String>,
+    branch: String,
+    status: String,
+    created_at: DateTime<Utc>,
+    last_turn_at: Option<DateTime<Utc>>,
+}
+
+impl TryFrom<SessionRow> for Session {
+    type Error = CoreError;
+
+    fn try_from(row: SessionRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            id: SessionId(row.id),
+            organization_id: OrganizationId(row.organization_id),
+            card_id: CardId(row.card_id),
+            agent_id: AgentId(row.agent_id),
+            runner_id: RunnerId::try_from(row.runner_id)
+                .map_err(|error| CoreError::Internal(error.to_string()))?,
+            harness: harness_from_name(&row.harness)?,
+            cli_session_id: row.cli_session_id,
+            branch: row.branch,
+            status: SessionStatus::try_from(row.status.as_str())?,
+            created_at: row.created_at,
+            last_turn_at: row.last_turn_at,
+        })
+    }
+}
+
+#[repository(domain = Session, backend = Postgres)]
+pub struct PgSessionRepository<'tx> {
+    tx: SharedTx<'tx>,
+}
+
+impl<'tx> PgSessionRepository<'tx> {
+    pub fn new(tx: &SharedTx<'tx>) -> Self {
+        Self { tx: tx.clone() }
+    }
+}
+
+impl SessionRepository for PgSessionRepository<'_> {
+    async fn insert(&mut self, session: &Session) -> Result<(), CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query!(
+            r#"
+            INSERT INTO sessions (id, organization_id, card_id, agent_id, runner_id, harness,
+                                  cli_session_id, branch, status, created_at, last_turn_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            "#,
+            session.id.0,
+            session.organization_id.0,
+            session.card_id.0,
+            session.agent_id.0,
+            session.runner_id.as_str(),
+            harness_name(session.harness),
+            session.cli_session_id,
+            session.branch,
+            session.status.as_str(),
+            session.created_at,
+            session.last_turn_at,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map(|_| ())
+        .map_err(|error| match map_sqlx_error(error) {
+            CoreError::Conflict(_) => CoreError::Conflict("session_already_active".into()),
+            other => other,
+        })
+    }
+
+    async fn find(&mut self, id: SessionId) -> Result<Option<Session>, CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query_as!(
+            SessionRow,
+            r#"
+            SELECT id, organization_id, card_id, agent_id, runner_id, harness, cli_session_id,
+                   branch, status, created_at, last_turn_at
+            FROM sessions
+            WHERE id = $1
+            "#,
+            id.0,
+        )
+        .fetch_optional(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?
+        .map(Session::try_from)
+        .transpose()
+    }
+
+    async fn find_active(
+        &mut self,
+        organization_id: OrganizationId,
+        card_id: CardId,
+        agent_id: AgentId,
+    ) -> Result<Option<Session>, CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query_as!(
+            SessionRow,
+            r#"
+            SELECT id, organization_id, card_id, agent_id, runner_id, harness, cli_session_id,
+                   branch, status, created_at, last_turn_at
+            FROM sessions
+            WHERE organization_id = $1 AND card_id = $2 AND agent_id = $3 AND status = 'active'
+            "#,
+            organization_id.0,
+            card_id.0,
+            agent_id.0,
+        )
+        .fetch_optional(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?
+        .map(Session::try_from)
+        .transpose()
+    }
+
+    async fn of_run(&mut self, run_id: RunId) -> Result<Option<Session>, CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query_as!(
+            SessionRow,
+            r#"
+            SELECT s.id, s.organization_id, s.card_id, s.agent_id, s.runner_id, s.harness,
+                   s.cli_session_id, s.branch, s.status, s.created_at, s.last_turn_at
+            FROM sessions s
+            JOIN runs r ON r.session_id = s.id
+            WHERE r.id = $1
+            "#,
+            run_id.0,
+        )
+        .fetch_optional(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?
+        .map(Session::try_from)
+        .transpose()
+    }
+
+    async fn attach_run(&mut self, id: SessionId, run_id: RunId) -> Result<(), CoreError> {
+        let mut tx = self.tx.lock().await;
+        let updated = sqlx::query!(
+            "UPDATE runs SET session_id = $1 WHERE id = $2",
+            id.0,
+            run_id.0,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        if updated.rows_affected() == 0 {
+            return Err(CoreError::NotFound);
+        }
+        Ok(())
+    }
+
+    async fn record_cli_session(
+        &mut self,
+        id: SessionId,
+        cli_session_id: &str,
+    ) -> Result<(), CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query!(
+            "UPDATE sessions SET cli_session_id = $2 WHERE id = $1",
+            id.0,
+            cli_session_id,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map(|_| ())
+        .map_err(map_sqlx_error)
+    }
+
+    async fn touch(&mut self, id: SessionId, at: DateTime<Utc>) -> Result<(), CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query!(
+            r#"
+            UPDATE sessions SET last_turn_at = GREATEST(COALESCE(last_turn_at, $2), $2)
+            WHERE id = $1
+            "#,
+            id.0,
+            at,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map(|_| ())
+        .map_err(map_sqlx_error)
+    }
+
+    async fn set_status(&mut self, id: SessionId, status: SessionStatus) -> Result<(), CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query!(
+            "UPDATE sessions SET status = $2 WHERE id = $1",
+            id.0,
+            status.as_str(),
+        )
+        .execute(&mut ***tx)
+        .await
+        .map(|_| ())
+        .map_err(map_sqlx_error)
+    }
+
+    async fn lock_turn(
+        &mut self,
+        run_id: RunId,
+    ) -> Result<Option<(OrganizationId, SessionId)>, CoreError> {
+        let mut tx = self.tx.lock().await;
+        let row = sqlx::query!(
+            r#"
+            SELECT organization_id, session_id AS "session_id!"
+            FROM runs
+            WHERE id = $1 AND session_id IS NOT NULL
+            FOR UPDATE
+            "#,
+            run_id.0,
+        )
+        .fetch_optional(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(row.map(|row| {
+            (
+                OrganizationId(row.organization_id),
+                SessionId(row.session_id),
+            )
+        }))
+    }
+
+    async fn last_turn_queued_at(
+        &mut self,
+        id: SessionId,
+    ) -> Result<Option<DateTime<Utc>>, CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query_scalar!(
+            "SELECT MAX(created_at) FROM runs WHERE session_id = $1",
+            id.0
+        )
+        .fetch_one(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)
+    }
+
+    async fn stale_turns(
+        &mut self,
+        accept_before: DateTime<Utc>,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<StaleTurn>, CoreError> {
+        let mut tx = self.tx.lock().await;
+        let rows = sqlx::query!(
+            r#"
+            SELECT r.id, r.organization_id, r.status
+            FROM runs r
+            JOIN sessions s ON s.id = r.session_id
+            JOIN runners rn ON rn.id = s.runner_id
+            WHERE (r.status = 'queued' AND r.created_at < $1)
+               OR (r.status = 'running'
+                   AND rn.last_seen_at + make_interval(secs => rn.heartbeat_secs * $3::int) < $2)
+            ORDER BY r.created_at
+            "#,
+            accept_before,
+            now,
+            i32::try_from(MISSED_HEARTBEATS).unwrap_or(3),
+        )
+        .fetch_all(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(rows
+            .into_iter()
+            .map(|row| StaleTurn {
+                run_id: RunId(row.id),
+                organization_id: OrganizationId(row.organization_id),
+                reason: if row.status == "queued" {
+                    NOT_TAKEN_REASON
+                } else {
+                    SILENT_REASON
+                }
+                .to_owned(),
+            })
+            .collect())
+    }
+}

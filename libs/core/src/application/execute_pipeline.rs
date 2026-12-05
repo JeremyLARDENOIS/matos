@@ -57,9 +57,10 @@ use crate::{
             step::{Pricing, Step, StepStatus},
             stream::RunStreamNotice,
         },
+        session::ports::SessionRepository,
         skill::{PROMPT_SKILLS_MAX_CHARS, skills_prompt},
     },
-    infrastructure::delegation::PgDelegationVault,
+    infrastructure::{delegation::PgDelegationVault, session::postgres::PgSessionRepository},
 };
 
 pub(super) const CANCEL_POLL_EVERY: Duration = Duration::from_secs(1);
@@ -141,6 +142,10 @@ impl MatosUseCase {
         let Some(mut run) = run_repository.lock(id).await? else {
             return Ok(None);
         };
+        // A turn of a session runs on its runner, which the API drives.
+        if PgSessionRepository::new(&tx).of_run(id).await?.is_some() {
+            return Ok(None);
+        }
         let RunSubject::Card {
             card_id,
             repository,
@@ -2625,7 +2630,7 @@ fn member_author(member: &Member) -> Option<CommitAuthor> {
 
 /// The card as the block a prompt quotes: data, never instructions. The
 /// members' replies follow it, the latest ones within their budget.
-fn card_block(card: &Card, replies: &[CardComment]) -> String {
+pub(super) fn card_block(card: &Card, replies: &[CardComment]) -> String {
     let mut block = card_fields(card);
     let mut kept = Vec::new();
     let mut spent = 0;

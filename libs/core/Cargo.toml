@@ -13,6 +13,7 @@ http.workspace = true
 matos-common.workspace = true
 matos-events.workspace = true
 matos-macros.workspace = true
+matos-runner-protocol.workspace = true
 matos-telemetry.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true

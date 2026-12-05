@@ -76,6 +76,7 @@ id!(RoutineTriggerId);
 id!(RoutineRunId);
 id!(InboxItemId);
 id!(ArtifactId);
+id!(SessionId);
 
 #[cfg(test)]
 mod tests {

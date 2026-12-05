@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT r.id, r.organization_id, r.status\n            FROM runs r\n            JOIN sessions s ON s.id = r.session_id\n            JOIN runners rn ON rn.id = s.runner_id\n            WHERE (r.status = 'queued' AND r.created_at < $1)\n               OR (r.status = 'running'\n                   AND rn.last_seen_at + make_interval(secs => rn.heartbeat_secs * $3::int) < $2)\n            ORDER BY r.created_at\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "organization_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "status",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "654862c161cd5c276357358223b40dc3f2666f05ab342db29b0057091bb448b5"
+}

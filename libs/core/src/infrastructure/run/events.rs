@@ -83,6 +83,17 @@ impl RunEventRepository for PgRunEventRepository<'_> {
         Ok(())
     }
 
+    async fn last_seq(&mut self, run_id: RunId) -> Result<i64, CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query_scalar!(
+            r#"SELECT COALESCE(MAX(seq), 0) AS "last!" FROM run_events WHERE run_id = $1"#,
+            run_id.0
+        )
+        .fetch_one(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)
+    }
+
     async fn list_after(
         &mut self,
         organization_id: OrganizationId,

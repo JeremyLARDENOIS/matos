@@ -142,6 +142,13 @@ pub enum AgentRunRefusal {
     TooManyRepositories,
     #[error("l'identité FerrisKey de l'agent n'est pas encore active : réessayez dans une minute")]
     IdentityNotActive,
+    /// No runner can take the turn; the message says why.
+    #[error("{0}")]
+    NoRunner(String),
+    #[error(
+        "aucun runner ne pilote encore le CLI du modèle {0} : choisissez un modèle Claude ou Codex"
+    )]
+    HarnessNotSupported(String),
 }
 
 impl AgentRunRefusal {
@@ -157,6 +164,8 @@ impl AgentRunRefusal {
             Self::ExecutorDisabled(_) => "executor_disabled",
             Self::TooManyRepositories => "too_many_repositories",
             Self::IdentityNotActive => "agent_identity_not_active",
+            Self::NoRunner(_) => "no_runner",
+            Self::HarnessNotSupported(_) => "harness_not_supported",
         }
     }
 }

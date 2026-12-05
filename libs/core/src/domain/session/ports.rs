@@ -1,0 +1,83 @@
+use chrono::{DateTime, Utc};
+use matos_common::{AgentId, CardId, CoreError, OrganizationId, RunId, SessionId};
+
+use super::{Session, SessionStatus};
+
+/// A turn the API gave up on: its runner never took it, or went silent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StaleTurn {
+    pub run_id: RunId,
+    pub organization_id: OrganizationId,
+    pub reason: String,
+}
+
+#[cfg_attr(any(test, feature = "mock"), mockall::automock)]
+pub trait SessionRepository: Send {
+    /// A second active session for the same card and agent is a conflict.
+    fn insert(&mut self, session: &Session) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    fn find(
+        &mut self,
+        id: SessionId,
+    ) -> impl Future<Output = Result<Option<Session>, CoreError>> + Send;
+
+    fn find_active(
+        &mut self,
+        organization_id: OrganizationId,
+        card_id: CardId,
+        agent_id: AgentId,
+    ) -> impl Future<Output = Result<Option<Session>, CoreError>> + Send;
+
+    /// The session a run is a turn of; `None` for the runs of other paths.
+    fn of_run(
+        &mut self,
+        run_id: RunId,
+    ) -> impl Future<Output = Result<Option<Session>, CoreError>> + Send;
+
+    /// Makes the run a turn of the session.
+    fn attach_run(
+        &mut self,
+        id: SessionId,
+        run_id: RunId,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    fn record_cli_session(
+        &mut self,
+        id: SessionId,
+        cli_session_id: &str,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    fn touch(
+        &mut self,
+        id: SessionId,
+        at: DateTime<Utc>,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    fn set_status(
+        &mut self,
+        id: SessionId,
+        status: SessionStatus,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// Locks a turn until the transaction ends, so its runner's reports and
+    /// the liveness check change it one at a time. `None` when the run does
+    /// not exist or is not a turn of a session.
+    fn lock_turn(
+        &mut self,
+        run_id: RunId,
+    ) -> impl Future<Output = Result<Option<(OrganizationId, SessionId)>, CoreError>> + Send;
+
+    /// When the session's latest turn was queued; `None` before its first.
+    fn last_turn_queued_at(
+        &mut self,
+        id: SessionId,
+    ) -> impl Future<Output = Result<Option<DateTime<Utc>>, CoreError>> + Send;
+
+    /// Turns to fail: queued ones no runner took before `accept_before`, and
+    /// running ones whose runner went silent before `now`.
+    fn stale_turns(
+        &mut self,
+        accept_before: DateTime<Utc>,
+        now: DateTime<Utc>,
+    ) -> impl Future<Output = Result<Vec<StaleTurn>, CoreError>> + Send;
+}

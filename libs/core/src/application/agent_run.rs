@@ -1090,7 +1090,7 @@ impl MatosUseCase {
     /// one, with the card's version: their reply has not been read by an agent
     /// yet. Agent comments never count, so an agent never relaunches itself.
     #[transactional(card, card_comment)]
-    async fn unread_reply(
+    pub(super) async fn unread_reply(
         &self,
         run: &Run,
         card_id: CardId,

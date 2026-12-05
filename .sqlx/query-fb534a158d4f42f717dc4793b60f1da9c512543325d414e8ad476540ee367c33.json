@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE sessions SET last_turn_at = GREATEST(COALESCE(last_turn_at, $2), $2)\n            WHERE id = $1\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fb534a158d4f42f717dc4793b60f1da9c512543325d414e8ad476540ee367c33"
+}

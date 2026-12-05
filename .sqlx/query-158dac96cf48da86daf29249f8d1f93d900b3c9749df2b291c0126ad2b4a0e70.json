@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO runners (id, name, harnesses, labels, heartbeat_secs, last_seen_at)\n            VALUES ($1, $2, $3, $4, $5, $6)\n            ON CONFLICT (id) DO UPDATE\n            SET name = EXCLUDED.name, harnesses = EXCLUDED.harnesses, labels = EXCLUDED.labels,\n                heartbeat_secs = EXCLUDED.heartbeat_secs,\n                last_seen_at = GREATEST(runners.last_seen_at, EXCLUDED.last_seen_at)\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Jsonb",
+        "Jsonb",
+        "Int4",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "158dac96cf48da86daf29249f8d1f93d900b3c9749df2b291c0126ad2b4a0e70"
+}

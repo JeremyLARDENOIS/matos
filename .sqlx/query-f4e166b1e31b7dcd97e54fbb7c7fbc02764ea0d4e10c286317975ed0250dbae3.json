@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT id\n            FROM runs\n            WHERE session_id IS NULL\n              AND (status = 'queued'\n                   OR (status = 'running' AND (heartbeat_at IS NULL OR heartbeat_at < $1)))\n            ORDER BY created_at\n            LIMIT $2\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f4e166b1e31b7dcd97e54fbb7c7fbc02764ea0d4e10c286317975ed0250dbae3"
+}

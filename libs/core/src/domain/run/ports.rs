@@ -48,6 +48,7 @@ pub trait RunRepository: Send {
 
     /// Runs waiting for a worker: queued ones, and running ones whose worker
     /// stopped beating before `stale_before`. Oldest first, all organizations.
+    /// The turns of a session are a runner's, never a worker's.
     fn pending(
         &mut self,
         stale_before: DateTime<Utc>,
@@ -94,6 +95,9 @@ pub trait RunEventRepository: Send {
         run_id: RunId,
         events: &[SequencedRunEvent],
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// The highest `seq` stored for the run; 0 when it has none.
+    fn last_seq(&mut self, run_id: RunId) -> impl Future<Output = Result<i64, CoreError>> + Send;
 
     fn list_after(
         &mut self,
