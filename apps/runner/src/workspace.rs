@@ -138,6 +138,15 @@ async fn git(repository: Option<&Path>, args: &[&str]) -> Result<String, Workspa
     if let Some(repository) = repository {
         command.arg("-C").arg(repository);
     }
+    // Codex's sandbox lets the agent write `.git`, so that it can commit:
+    // what it put there (hooks, an fsmonitor) must not run here, outside
+    // the sandbox.
+    command.args([
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+    ]);
     let output = command
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -246,6 +255,37 @@ mod tests {
         let commits = commits_since(&again, before.as_deref()).await.unwrap();
         assert_eq!(commits.len(), 1);
         assert_eq!(commits[0].subject, "feat: parse");
+    }
+
+    #[tokio::test]
+    async fn the_hooks_of_a_working_copy_never_run_in_the_runner() {
+        let origin = origin().await;
+        let sessions = Sessions::new(origin.parent().unwrap().join("runner"));
+        let session = Uuid::now_v7();
+        let repository = sessions
+            .prepare(session, &workspace(&origin))
+            .await
+            .unwrap();
+        let ran = repository.parent().unwrap().join("hook-ran");
+        let hook = repository.join(".git/hooks/post-checkout");
+        tokio::fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", ran.display()))
+            .await
+            .unwrap();
+        let mut permissions = tokio::fs::metadata(&hook).await.unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+        tokio::fs::set_permissions(&hook, permissions)
+            .await
+            .unwrap();
+        git(Some(&repository), &["switch", "--quiet", "main"])
+            .await
+            .unwrap();
+
+        sessions
+            .prepare(session, &workspace(&origin))
+            .await
+            .unwrap();
+
+        assert!(!ran.exists(), "the post-checkout hook ran");
     }
 
     #[tokio::test]
