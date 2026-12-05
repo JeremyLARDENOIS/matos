@@ -535,6 +535,58 @@ pub struct EgressProxyArgs {
     pub github_base: String,
 }
 
+/// Where an agent's repository work runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum AgentExecutor {
+    /// A disposable Kubernetes pod per run, started by the worker.
+    Kubernetes,
+    /// A runner on a person's machine, which keeps a session per card and
+    /// agent; the API talks to it over Iggy.
+    Runner,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct AgentExecutorArgs {
+    /// `kubernetes` runs repository work in the worker's pods; `runner` sends
+    /// it to the runners over Iggy, as turns of a session.
+    #[arg(
+        id = "agent_executor",
+        long = "agent-executor",
+        env = "AGENT_EXECUTOR",
+        value_enum,
+        default_value_t = AgentExecutor::Kubernetes
+    )]
+    pub executor: AgentExecutor,
+
+    /// The URL a runner clones; `{repository}` becomes the card's `owner/name`.
+    /// The runner's own git credentials must reach it.
+    #[arg(
+        long = "runner-git-url-template",
+        env = "RUNNER_GIT_URL_TEMPLATE",
+        default_value = "git@github.com:{repository}.git",
+        value_parser = NonEmptyStringValueParser::new()
+    )]
+    pub git_url_template: String,
+
+    /// The branch a session starts from when nobody names one.
+    #[arg(
+        long = "runner-default-base-branch",
+        env = "RUNNER_DEFAULT_BASE_BRANCH",
+        default_value = "main",
+        value_parser = NonEmptyStringValueParser::new()
+    )]
+    pub default_base_branch: String,
+
+    /// A turn that runs longer is stopped by its runner.
+    #[arg(
+        long = "runner-turn-deadline-secs",
+        env = "RUNNER_TURN_DEADLINE_SECS",
+        default_value_t = 3600,
+        value_parser = clap::value_parser!(u32).range(1..)
+    )]
+    pub turn_deadline_secs: u32,
+}
+
 #[cfg(test)]
 mod tests {
     use clap::{CommandFactory, FromArgMatches, Parser, builder::Resettable, error::ErrorKind};
@@ -557,6 +609,37 @@ mod tests {
             .try_get_matches_from(args)
             .unwrap();
         AuthArgs::from_arg_matches(&matches).unwrap()
+    }
+
+    #[derive(Parser)]
+    struct AgentExecutorCli {
+        #[command(flatten)]
+        executor: AgentExecutorArgs,
+    }
+
+    fn executor_from(args: &[&str]) -> AgentExecutorArgs {
+        let command = [
+            "agent_executor",
+            "git_url_template",
+            "default_base_branch",
+            "turn_deadline_secs",
+        ]
+        .into_iter()
+        .fold(AgentExecutorCli::command(), |command, id| {
+            command.mut_arg(id, |arg| arg.env(Resettable::Reset))
+        });
+        AgentExecutorArgs::from_arg_matches(&command.try_get_matches_from(args).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn repository_work_stays_on_kubernetes_unless_runners_are_asked_for() {
+        let default = executor_from(&["bin"]);
+        assert_eq!(default.executor, AgentExecutor::Kubernetes);
+        assert_eq!(default.git_url_template, "git@github.com:{repository}.git");
+        assert_eq!(default.default_base_branch, "main");
+        assert_eq!(default.turn_deadline_secs, 3600);
+        let runner = executor_from(&["bin", "--agent-executor", "runner"]);
+        assert_eq!(runner.executor, AgentExecutor::Runner);
     }
 
     #[test]
