@@ -5,8 +5,8 @@
 use std::{future::Future, path::PathBuf, process::Stdio, sync::Arc, time::Duration};
 
 use matos_runner_protocol::{
-    Harness, LimitKind, Outcome, RunnerEvent, RunnerId, SessionStarted, TurnAccepted, TurnEvent,
-    TurnEventKind, TurnFinished, TurnLimited, TurnStart,
+    Harness, LimitKind, Outcome, PushReport, RunnerEvent, RunnerId, SessionIntegrate,
+    SessionStarted, TurnAccepted, TurnEvent, TurnEventKind, TurnFinished, TurnLimited, TurnStart,
 };
 use serde_json::Value;
 use tokio::{
@@ -21,7 +21,7 @@ use crate::{
     claude::{self, ClaudeDriver, ClaudeTurn, CliSession},
     cli::{Driver, Parsed},
     codex::{self, CodexDriver, CodexTurn},
-    process,
+    process, publish,
     workspace::{self, Sessions},
 };
 
@@ -61,6 +61,8 @@ pub struct Context<E = Bus> {
     pub sessions: Sessions,
     pub claude: PathBuf,
     pub codex: PathBuf,
+    /// GitHub's CLI, signed in on this machine, for pull requests.
+    pub gh: PathBuf,
 }
 
 /// Standing instructions for every turn, before matos's own.
@@ -93,6 +95,7 @@ pub async fn run<E: Events>(
         summary: finished.summary,
         head: finished.head,
         commits: finished.commits,
+        push: finished.push,
     };
     if let Err(error) = context
         .bus
@@ -108,6 +111,7 @@ struct Finish {
     summary: Option<String>,
     head: Option<String>,
     commits: Vec<matos_runner_protocol::CommitRef>,
+    push: Option<PushReport>,
 }
 
 impl Finish {
@@ -117,7 +121,30 @@ impl Finish {
             summary: Some(reason.into()),
             head: None,
             commits: Vec::new(),
+            push: None,
         }
+    }
+}
+
+/// Integrates a session's branch as matos asked, once no turn of the session
+/// is running, and reports how it went.
+pub async fn integrate<E: Events>(context: Arc<Context<E>>, job: SessionIntegrate) {
+    let _session = context.sessions.lock(job.session_id).await;
+    let work = context.sessions.repository(job.session_id);
+    let integrated = publish::integrate(&work, &job, &context.gh).await;
+    tracing::info!(
+        integration_id = %job.integration_id,
+        session_id = %job.session_id,
+        ok = integrated.ok,
+        reason = integrated.reason.as_deref().unwrap_or_default(),
+        "integration done"
+    );
+    if let Err(error) = context
+        .bus
+        .publish(RunnerEvent::SessionIntegrated(integrated), &context.runner)
+        .await
+    {
+        tracing::error!(%error, integration_id = %job.integration_id, "the integration's end could not be published");
     }
 }
 
@@ -202,6 +229,7 @@ async fn run_cli<E: Events>(
     mut publisher: Publisher<E>,
     cancel: watch::Receiver<bool>,
 ) -> Finish {
+    let _session = context.sessions.lock(start.session_id).await;
     let repository = match context
         .sessions
         .prepare(start.session_id, &start.workspace)
@@ -306,11 +334,26 @@ async fn run_cli<E: Events>(
             }),
         ),
     };
+    // Whatever the outcome, commits made are worth keeping on the forge.
+    let push = if start.push && !commits.is_empty() {
+        Some(
+            publish::push_session(
+                &repository,
+                &start.workspace.repository,
+                &start.workspace.base_branch,
+                &start.workspace.branch,
+            )
+            .await,
+        )
+    } else {
+        None
+    };
     Finish {
         outcome,
         summary,
         head: after,
         commits,
+        push,
     }
 }
 
@@ -590,6 +633,7 @@ mod tests {
             prompt: "Dis bonjour".into(),
             instructions: Some("Be brief.".into()),
             limits: Limits { deadline_secs: 60 },
+            push: false,
         }
     }
 
@@ -696,6 +740,7 @@ mod tests {
             sessions: Sessions::new(root.join("runner")),
             claude: PathBuf::from("/nonexistent/claude"),
             codex,
+            gh: PathBuf::from("/nonexistent/gh"),
         });
         (context, bin, origin.to_string_lossy().into_owned())
     }
@@ -752,18 +797,37 @@ cat > /dev/null
         let session_id = Uuid::now_v7();
         let (_cancel, cancelled) = watch::channel(false);
 
-        run(
-            Arc::clone(&context),
-            codex_start(&origin, session_id),
-            cancelled.clone(),
-        )
-        .await;
+        let mut first = codex_start(&origin, session_id);
+        first.push = true;
+        run(Arc::clone(&context), first, cancelled.clone()).await;
 
         let finished = last_finish(&context).await;
         assert_eq!(finished.outcome, Outcome::Completed);
         assert_eq!(finished.summary.as_deref(), Some("Je commite."));
         assert_eq!(finished.commits.len(), 1);
         assert_eq!(finished.commits[0].subject, "feat: say hello");
+        assert_eq!(
+            finished.push,
+            Some(PushReport {
+                branch: "matos/12-hello".into(),
+                pushed: true,
+                reason: None,
+            }),
+            "the turn's commit is pushed"
+        );
+        let pushed = std::process::Command::new("git")
+            .args([
+                "--git-dir",
+                &origin,
+                "rev-parse",
+                "refs/heads/matos/12-hello",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&pushed.stdout).trim(),
+            finished.head.as_deref().unwrap()
+        );
         let events = context.bus.events();
         assert!(events.iter().any(|event| matches!(
             event,
@@ -825,7 +889,9 @@ cat > /dev/null
         next.prompt = "Et au revoir".into();
         run(Arc::clone(&context), next, cancelled).await;
 
-        assert_eq!(last_finish(&context).await.outcome, Outcome::Completed);
+        let second = last_finish(&context).await;
+        assert_eq!(second.outcome, Outcome::Completed);
+        assert_eq!(second.push, None, "a turn without commits pushes nothing");
         let sent = tokio::fs::read_to_string(bin.join("stdin")).await.unwrap();
         let thread: Value = serde_json::from_str(sent.lines().nth(2).unwrap()).unwrap();
         assert_eq!(thread["method"], "thread/resume");

@@ -2,11 +2,20 @@
 //! ones, always on the session's branch. Git runs with the runner's own
 //! credentials (SSH keys, credential helper): matos sends none.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    process::Output,
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 
 use matos_runner_protocol::{CommitRef, Workspace};
-use tokio::process::Command;
+use tokio::{process::Command, sync::OwnedMutexGuard};
 use uuid::Uuid;
+
+/// A git command that talks to the forge and takes longer is stopped.
+pub const NETWORK_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Debug, thiserror::Error)]
 pub enum WorkspaceError {
@@ -14,17 +23,37 @@ pub enum WorkspaceError {
     Git { command: String, stderr: String },
     #[error("running git: {0}")]
     Io(#[from] std::io::Error),
+    #[error("git {0} took too long and was stopped")]
+    TimedOut(String),
 }
 
 /// Where every session's working copy lives.
 #[derive(Debug, Clone)]
 pub struct Sessions {
     root: PathBuf,
+    /// One lock per session: its turns and integrations take its working
+    /// copy one at a time.
+    locks: Arc<Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>>,
 }
 
 impl Sessions {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            locks: Arc::default(),
+        }
+    }
+
+    /// Waits until nothing else works on the session's working copy.
+    pub async fn lock(&self, session: Uuid) -> OwnedMutexGuard<()> {
+        let lock = Arc::clone(
+            self.locks
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(session)
+                .or_default(),
+        );
+        lock.lock_owned().await
     }
 
     pub fn repository(&self, session: Uuid) -> PathBuf {
@@ -120,7 +149,7 @@ pub async fn commits_since(
         .collect())
 }
 
-async fn current_branch(repository: &Path) -> Result<Option<String>, WorkspaceError> {
+pub async fn current_branch(repository: &Path) -> Result<Option<String>, WorkspaceError> {
     match git(
         Some(repository),
         &["symbolic-ref", "--quiet", "--short", "HEAD"],
@@ -133,7 +162,23 @@ async fn current_branch(repository: &Path) -> Result<Option<String>, WorkspaceEr
     }
 }
 
-async fn git(repository: Option<&Path>, args: &[&str]) -> Result<String, WorkspaceError> {
+pub async fn git(repository: Option<&Path>, args: &[&str]) -> Result<String, WorkspaceError> {
+    let output = git_output(repository, args, None).await?;
+    if !output.status.success() {
+        return Err(WorkspaceError::Git {
+            command: args.first().copied().unwrap_or_default().to_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// Git's whole output, failed or not; stopped past `timeout`.
+pub async fn git_output(
+    repository: Option<&Path>,
+    args: &[&str],
+    timeout: Option<Duration>,
+) -> Result<Output, WorkspaceError> {
     let mut command = Command::new("git");
     if let Some(repository) = repository {
         command.arg("-C").arg(repository);
@@ -147,19 +192,21 @@ async fn git(repository: Option<&Path>, args: &[&str]) -> Result<String, Workspa
         "-c",
         "core.fsmonitor=false",
     ]);
-    let output = command
+    command
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
-        .kill_on_drop(true)
-        .output()
-        .await?;
-    if !output.status.success() {
-        return Err(WorkspaceError::Git {
-            command: args.first().copied().unwrap_or_default().to_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-        });
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let output = command.output();
+    match timeout {
+        None => Ok(output.await?),
+        Some(timeout) => match tokio::time::timeout(timeout, output).await {
+            Ok(output) => Ok(output?),
+            Err(_) => Err(WorkspaceError::TimedOut(
+                args.first().copied().unwrap_or_default().to_owned(),
+            )),
+        },
     }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
 #[cfg(test)]

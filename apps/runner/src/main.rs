@@ -54,6 +54,10 @@ struct Args {
     claude: PathBuf,
     #[arg(long = "codex-bin", env = "CODEX_BIN", default_value = "codex")]
     codex: PathBuf,
+    /// GitHub's CLI, signed in on this machine: it opens the pull requests
+    /// of the sessions integrated in that mode.
+    #[arg(long = "gh-bin", env = "GH_BIN", default_value = "gh")]
+    gh: PathBuf,
     #[command(flatten)]
     bus: BusArgs,
     #[command(flatten)]
@@ -86,6 +90,7 @@ async fn main() -> anyhow::Result<()> {
         sessions: Sessions::new(&root),
         claude: args.claude.clone(),
         codex: args.codex.clone(),
+        gh: args.gh.clone(),
     });
     tracing::warn!(
         "turns run with the rights of this account, with no sandbox for Claude Code and Codex's own sandbox: run the runner under an account of its own"
@@ -185,6 +190,24 @@ async fn take_jobs(
                             .lock()
                             .unwrap_or_else(PoisonError::into_inner)
                             .remove(&run_id);
+                    });
+                }
+                Job::SessionIntegrate(integrate) => {
+                    if !seen.insert(integrate.integration_id) {
+                        continue;
+                    }
+                    tracing::info!(
+                        integration_id = %integrate.integration_id,
+                        session_id = %integrate.session_id,
+                        mode = ?integrate.mode,
+                        target = %integrate.target_branch,
+                        "integration received"
+                    );
+                    let (context, slots) = (Arc::clone(context), Arc::clone(&slots));
+                    turns.spawn(async move {
+                        if let Ok(_slot) = slots.acquire_owned().await {
+                            turn::integrate(context, integrate).await;
+                        }
                     });
                 }
                 Job::TurnCancel(cancel) => {

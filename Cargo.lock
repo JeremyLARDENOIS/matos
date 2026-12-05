@@ -5790,9 +5790,12 @@ dependencies = [
  "matos-args",
  "matos-runner-protocol",
  "matos-telemetry",
+ "regex",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "toml",
  "tracing",
  "uuid",
 ]
