@@ -1,8 +1,11 @@
 pub mod cancel;
+pub mod close_session;
 pub mod events;
 pub mod get_run;
 pub mod list_active_runs;
+pub mod list_runners;
 pub mod list_runs;
+pub mod list_sessions;
 pub mod response;
 pub mod submit_transcript;
 pub mod timeline;
@@ -12,6 +15,7 @@ use axum_extra::routing::RouterExt;
 use matos_handlers::AppState;
 
 pub const TAG: &str = "runs";
+pub const RUNNERS_TAG: &str = "runners";
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -22,4 +26,7 @@ pub fn router() -> Router<AppState> {
         .typed_get(timeline::handler)
         .typed_get(events::handler)
         .typed_post(cancel::handler)
+        .typed_get(list_runners::handler)
+        .typed_get(list_sessions::handler)
+        .typed_post(close_session::handler)
 }

@@ -119,7 +119,9 @@ use matos_handlers_runs::{
     cancel::CancelRunResponse,
     events::{RunEventResponse, RunEventsResponse},
     list_active_runs::{ActiveRunListResponse, ActiveRunResponse, ActiveStepResponse},
+    list_runners::{RunnerHarnessResponse, RunnerListResponse, RunnerResponse},
     list_runs::RunListResponse,
+    list_sessions::{SessionListResponse, SessionResponse},
     response::{ClientRefResponse, ProjectRefResponse, RunResponse, RunStatusResponse},
     submit_transcript::{SubmitTranscriptRequest, SubmitTranscriptResponse},
     timeline::{
@@ -182,6 +184,9 @@ use utoipa::{
         runs::timeline::handler,
         runs::events::handler,
         runs::cancel::handler,
+        runs::list_runners::handler,
+        runs::list_sessions::handler,
+        runs::close_session::handler,
         cards::list_cards::handler,
         cards::create_card::handler,
         cards::get_card::handler,
@@ -326,6 +331,11 @@ use utoipa::{
         ActiveRunListResponse,
         ActiveRunResponse,
         ActiveStepResponse,
+        RunnerListResponse,
+        RunnerResponse,
+        RunnerHarnessResponse,
+        SessionListResponse,
+        SessionResponse,
         RunResponse,
         RunStatusResponse,
         RunTimelineResponse,
@@ -515,6 +525,7 @@ use utoipa::{
         (name = health::TAG, description = "Liveness and readiness probes"),
         (name = identity::TAG, description = "The authenticated caller"),
         (name = runs::TAG, description = "Transcripts and the runs processing them"),
+        (name = runs::RUNNERS_TAG, description = "The runners that drive Claude Code or Codex on people's machines, and the sessions a card's agent keeps on them"),
         (name = cards::TAG, description = "The Kanban board and its human validation"),
         (name = clients::TAG, description = "The clients the team works for, their projects, and the link of a card to them"),
         (name = team::TAG, description = "The registry of the team's agents: their role, model, instructions, connector grants and reporting line"),
@@ -598,6 +609,30 @@ mod tests {
             .collect();
         assert_eq!(names, ["by", "from", "to"]);
         assert!(spec["paths"]["/api/v1/agents"]["get"].is_object());
+    }
+
+    #[test]
+    fn the_runner_and_session_endpoints_are_documented() {
+        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
+        let paths = &spec["paths"];
+        assert!(paths["/api/v1/runners"]["get"].is_object());
+        assert!(paths["/api/v1/cards/{card_id}/sessions"]["get"].is_object());
+        assert!(paths["/api/v1/cards/{card_id}/sessions/{session_id}/close"]["post"].is_object());
+        let runner = &spec["components"]["schemas"]["RunnerResponse"]["properties"];
+        for field in [
+            "id",
+            "name",
+            "labels",
+            "harnesses",
+            "last_seen_at",
+            "online",
+        ] {
+            assert!(runner[field].is_object(), "{field}");
+        }
+        let session = &spec["components"]["schemas"]["SessionResponse"]["properties"];
+        for field in ["runner_id", "harness", "branch", "status", "cli_session_id"] {
+            assert!(session[field].is_object(), "{field}");
+        }
     }
 
     #[test]
