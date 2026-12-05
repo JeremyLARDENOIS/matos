@@ -1,5 +1,6 @@
 import { DIRECTION } from '#/domain/agent-team/constants'
 import type { TeamAgent } from '#/domain/agent-team/team-agent'
+import { RUNNER_KEY } from '#/domain/runners/runner-model'
 
 export interface AgentForm {
 	name: string
@@ -29,6 +30,8 @@ export interface AgentForm {
 	dBudget: string
 	dReview: string
 	dFail: string
+	/** Le runner de l'agent ; vide : le seul runner en ligne. */
+	runner: string
 }
 
 export type StoreField =
@@ -38,7 +41,7 @@ export type StoreField =
 	| 'model'
 	| 'reports'
 	| 'instr'
-export type ConfigFields = Omit<AgentForm, StoreField>
+export type ConfigFields = Omit<AgentForm, StoreField | 'runner'>
 
 export const FIELD_LABELS: Readonly<Record<keyof AgentForm, string>> = {
 	name: 'nom',
@@ -68,6 +71,7 @@ export const FIELD_LABELS: Readonly<Record<keyof AgentForm, string>> = {
 	dBudget: 'budget par sous-tâche',
 	dReview: 'relecture des résultats',
 	dFail: 'gestion des échecs',
+	runner: 'runner',
 }
 
 const FORM_KEYS = Object.keys(FIELD_LABELS) as ReadonlyArray<keyof AgentForm>
@@ -138,9 +142,33 @@ export function configOf(form: AgentForm): ConfigFields {
 	) as unknown as ConfigFields
 }
 
+/** Le runner que nomme la configuration de l'agent ; vide sans réglage. */
+export function runnerOf(agent: Pick<TeamAgent, 'config'>): string {
+	const value = agent.config?.[RUNNER_KEY]
+	return typeof value === 'string' ? value.trim() : ''
+}
+
+/**
+ * La configuration à enregistrer : l'ancienne, les champs du formulaire, et
+ * le runner, retiré pour « Automatique ».
+ */
+export function storedConfig(
+	agent: Pick<TeamAgent, 'config'>,
+	form: AgentForm,
+): Record<string, unknown> {
+	const config: Record<string, unknown> = {
+		...agent.config,
+		...configOf(form),
+	}
+	if (form.runner) config[RUNNER_KEY] = form.runner
+	else delete config[RUNNER_KEY]
+	return config
+}
+
 export function buildForm(agent: TeamAgent): AgentForm {
 	return {
 		...parseConfig(agent),
+		runner: runnerOf(agent),
 		name: agent.name,
 		description: agent.description,
 		role: agent.role,

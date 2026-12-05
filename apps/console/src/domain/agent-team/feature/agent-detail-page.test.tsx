@@ -31,7 +31,18 @@ const EXTRA = [
 	'/tasks',
 	'/tasks/$taskId',
 	'/tasks/nouvelle',
+	'/runners',
 ]
+
+const RUNNER: Schemas.RunnerResponse = {
+	id: 'poste',
+	name: 'Poste',
+	labels: [],
+	harnesses: [{ cli: 'claude', version: '2.1.0', signed_in: true }],
+	heartbeat_secs: 30,
+	last_seen_at: '2026-12-05T10:00:00Z',
+	online: true,
+}
 
 type Page = Parameters<typeof AgentDetailPage>[0]
 type Routes = Parameters<typeof mockApi>[0]
@@ -43,6 +54,7 @@ async function open(props: Page, extra: Routes = {}, agent = DEV) {
 		'GET /api/v1/harnesses': HARNESS_LIST,
 		'GET /api/v1/cards': { items: [] },
 		'GET /api/v1/runs/active': { items: [] },
+		'GET /api/v1/runners': { items: [RUNNER] },
 		...extra,
 	})
 	const { router } = await renderAtPath(
@@ -557,6 +569,52 @@ describe('agent detail page', () => {
 				chrome: true,
 			})
 			expect(patch?.body).not.toHaveProperty('name')
+		})
+
+		it('pins the agent to a runner in its config', async () => {
+			const user = userEvent.setup()
+			const fetchMock = await open(
+				{ agentId: 'a-dev', tab: 'runtime' },
+				{},
+				{ ...DEV, config: { legacy: 1 } },
+			)
+			expect(fieldValue(screen.getByLabelText('Runner'))).toBe('')
+			await pickOption(screen.getByLabelText('Runner'), 'poste')
+			await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+			await waitFor(() => expect(patches(fetchMock)).toHaveLength(1))
+			expect(patches(fetchMock)[0]?.body).toMatchObject({
+				config: { legacy: 1, runner_id: 'poste' },
+				change_summary: 'runner',
+			})
+			expect(
+				screen
+					.getByRole('link', { name: 'Voir les runners' })
+					.getAttribute('href'),
+			).toBe('/runners')
+		})
+
+		it('removes the runner setting for automatic', async () => {
+			const user = userEvent.setup()
+			const fetchMock = await open(
+				{ agentId: 'a-dev', tab: 'runtime' },
+				{},
+				{ ...DEV, config: { runner_id: 'vieux' } },
+			)
+			expect(fieldValue(screen.getByLabelText('Runner'))).toBe('vieux')
+			expect(await optionLabels(screen.getByLabelText('Runner'))).toEqual([
+				'Automatique (le seul runner en ligne)',
+				'vieux · jamais annoncé',
+				'Poste (poste) · en ligne',
+			])
+			await pickOption(
+				screen.getByLabelText('Runner'),
+				'Automatique (le seul runner en ligne)',
+			)
+			await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+			await waitFor(() => expect(patches(fetchMock)).toHaveLength(1))
+			const config = patches(fetchMock)[0]?.body.config
+			expect(config).not.toHaveProperty('runner_id')
+			expect(config).toMatchObject({ effort: 'Auto' })
 		})
 
 		it('reads runtime settings from the agent config', async () => {

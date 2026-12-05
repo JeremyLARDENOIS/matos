@@ -13,6 +13,8 @@ interface Props {
 	form: AgentForm
 	harnesses: ReadonlyArray<Harness>
 	reportsOptions: ReadonlyArray<OptionItem>
+	/** Les choix du runner, « Automatique » en tête. */
+	runnerOptions: ReadonlyArray<OptionItem>
 	onChange: (patch: Partial<AgentForm>) => void
 }
 
@@ -93,6 +95,7 @@ export function RuntimeTab({
 	form,
 	harnesses,
 	reportsOptions,
+	runnerOptions,
 	onChange,
 }: Props): ReactNode {
 	const current = harnessOfAgent(harnesses, form.model, form.adapter)
@@ -169,6 +172,24 @@ export function RuntimeTab({
 					values={EFFORTS}
 					onChange={(effort) => onChange({ effort })}
 				/>
+			</DetailSection>
+			<DetailSection title="Runner" flush>
+				<Select
+					label="Runner"
+					hint="Où l'agent travaille sur un dépôt"
+					value={form.runner}
+					values={runnerOptions}
+					onChange={(runner) => onChange({ runner })}
+				/>
+				<p className="m-0 border-t px-6 py-4 text-muted-foreground">
+					Avec un runner, l'agent exécute Claude Code ou Codex sur cette
+					machine, avec ses connexions. En automatique, le seul runner en ligne
+					prend la tâche ; s'il y en a plusieurs, choisissez-en un. Une tâche
+					déjà commencée reste sur son runner.{' '}
+					<Link to="/runners" className="text-primary underline">
+						Voir les runners
+					</Link>
+				</p>
 			</DetailSection>
 			<DetailSection title="Configuration" flush>
 				<Select

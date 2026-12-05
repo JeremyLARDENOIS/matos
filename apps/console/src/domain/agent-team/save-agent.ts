@@ -1,10 +1,10 @@
 import type { Schemas } from '#/api/api.client'
 import {
 	type AgentForm,
-	configOf,
 	describeChanges,
 	diffForm,
 	type StoreField,
+	storedConfig,
 } from '#/domain/agent-team/agent-config'
 import { DIRECTION } from '#/domain/agent-team/constants'
 import type { TeamAgent } from '#/domain/agent-team/team-agent'
@@ -41,7 +41,7 @@ export function agentPatch(
 		patch.reports_to = next.reports === DIRECTION ? null : next.reports
 	const changed = diffForm(base, next)
 	if (changed.some((key) => !STORE_FIELDS.has(key)))
-		patch.config = { ...agent.config, ...configOf(next) }
+		patch.config = storedConfig(agent, next)
 	if (Object.keys(patch).length > 0)
 		patch.change_summary = changeSummary(describeChanges(changed))
 	return patch

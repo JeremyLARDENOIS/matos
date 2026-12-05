@@ -52,6 +52,20 @@ describe('agentPatch', () => {
 		).toEqual({ reports_to: null, change_summary: 'hiérarchie' })
 	})
 
+	it('writes the runner in the config and removes it for automatic', () => {
+		const pinned = agentPatch(DEV, base(), { ...base(), runner: 'poste' })
+		expect(pinned.change_summary).toBe('runner')
+		expect(pinned.config).toMatchObject({ runner_id: 'poste' })
+		const agent = { ...DEV, config: { runner_id: 'poste', legacy: 1 } }
+		const from = buildForm(agent)
+		expect(from.runner).toBe('poste')
+		const automatic = agentPatch(agent, from, { ...from, runner: '' })
+		expect(automatic.config).not.toHaveProperty('runner_id')
+		expect(automatic.config).toMatchObject({ legacy: 1 })
+		const kept = agentPatch(agent, from, { ...from, effort: 'Élevé' })
+		expect(kept.config).toMatchObject({ runner_id: 'poste', effort: 'Élevé' })
+	})
+
 	it('caps the change summary at 2000 characters', () => {
 		expect(changeSummary('x'.repeat(2500))).toHaveLength(2000)
 		expect(changeSummary('court')).toBe('court')

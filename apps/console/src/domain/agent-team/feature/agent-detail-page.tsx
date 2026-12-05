@@ -61,6 +61,8 @@ import { SkillsTab } from '#/domain/agent-team/ui/skills-tab'
 import { SourcesTab } from '#/domain/agent-team/ui/sources-tab'
 import { useMcpConnectors } from '#/domain/connectors/hooks/use-mcp-connectors'
 import { useGithubRepositoryChoices } from '#/domain/integrations/hooks/use-github'
+import { useRunners } from '#/domain/runners/hooks/use-runners'
+import { runnerOptions } from '#/domain/runners/runner-model'
 import { useSkillCatalog } from '#/domain/skills/hooks/use-skills'
 import { useCards } from '#/domain/tasks/hooks/use-tasks'
 import { type Task, toTask } from '#/domain/tasks/model'
@@ -111,6 +113,7 @@ function AgentDetailBody({ agent, agents, tab, mode }: BodyProps) {
 	const connectors = useMcpConnectors(false)
 	const repositories = useGithubRepositoryChoices(tab === 'connectors')
 	const skillCatalog = useSkillCatalog(tab === 'skills')
+	const runners = useRunners(tab === 'runtime')
 
 	const base = buildForm(agent)
 	const form = draft ?? base
@@ -422,6 +425,10 @@ function AgentDetailBody({ agent, agents, tab, mode }: BodyProps) {
 						form={form}
 						harnesses={harnesses}
 						reportsOptions={others}
+						runnerOptions={runnerOptions(
+							runners.data?.items ?? [],
+							form.runner,
+						)}
 						onChange={patch}
 					/>
 				) : null}
