@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT MAX(r.created_at) FROM runs r\n            WHERE r.session_id = $1\n              AND NOT EXISTS (SELECT 1 FROM session_reviews sr WHERE sr.run_id = r.id)\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "max",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "5437a7cdc49ab3eeca8db5dab64bf08735665067974405449a9f62d08b4e58f1"
+}

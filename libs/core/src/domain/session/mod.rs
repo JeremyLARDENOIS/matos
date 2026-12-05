@@ -3,6 +3,7 @@
 //! Each turn is a run; a reply on the card starts the next turn.
 
 pub mod ports;
+pub mod review;
 pub mod service;
 
 use chrono::{DateTime, Duration, Utc};
@@ -10,6 +11,7 @@ use matos_common::{AgentId, CardId, CoreError, OrganizationId, SessionId};
 pub use matos_runner_protocol::IntegrationMode;
 use uuid::Uuid;
 
+use self::review::ReviewLoop;
 use crate::domain::runner::{RunnerHarness, RunnerId};
 
 /// An integration the runner has not answered for this long is taken for
@@ -67,6 +69,8 @@ pub struct Session {
     pub created_at: DateTime<Utc>,
     pub last_turn_at: Option<DateTime<Utc>>,
     pub integration: Integration,
+    /// Where the review of the session's work by another agent stands.
+    pub review: ReviewLoop,
 }
 
 /// The latest integration of the session's branch: asked, then answered by
@@ -162,6 +166,7 @@ impl Session {
             created_at: now,
             last_turn_at: None,
             integration: Integration::default(),
+            review: ReviewLoop::default(),
         }
     }
 

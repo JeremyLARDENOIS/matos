@@ -9,6 +9,10 @@ use crate::{
         session::{
             Integration, Session, SessionStatus, integration_mode_from_name, integration_mode_name,
             ports::{IntegrationOutcome, IntegrationRequest, SessionRepository, StaleTurn},
+            review::{
+                CriterionCheck, Objection, ReviewLoop, ReviewOutcome, ReviewState, ReviewVerdict,
+                SessionReview, Verdict,
+            },
         },
     },
     infrastructure::postgres::{SharedTx, map_sqlx_error},
@@ -37,6 +41,9 @@ struct SessionRow {
     integrated_at: Option<DateTime<Utc>>,
     integration_url: Option<String>,
     integration_reason: Option<String>,
+    review_state: Option<String>,
+    review_rounds: i32,
+    review_reason: Option<String>,
 }
 
 impl TryFrom<SessionRow> for Session {
@@ -70,8 +77,76 @@ impl TryFrom<SessionRow> for Session {
                 url: row.integration_url,
                 reason: row.integration_reason,
             },
+            review: ReviewLoop {
+                state: row
+                    .review_state
+                    .as_deref()
+                    .map(ReviewState::try_from)
+                    .transpose()?,
+                rounds: u32::try_from(row.review_rounds).unwrap_or(0),
+                reason: row.review_reason,
+            },
         })
     }
+}
+
+struct ReviewRow {
+    run_id: Uuid,
+    session_id: Uuid,
+    harness: String,
+    reduced_independence: bool,
+    automatic: bool,
+    created_at: DateTime<Utc>,
+    finished_at: Option<DateTime<Utc>>,
+    head: Option<String>,
+    verdict: Option<String>,
+    summary: Option<String>,
+    objections: serde_json::Value,
+    criteria: serde_json::Value,
+    failure: Option<String>,
+}
+
+impl TryFrom<ReviewRow> for SessionReview {
+    type Error = CoreError;
+
+    fn try_from(row: ReviewRow) -> Result<Self, Self::Error> {
+        let outcome = match row.finished_at {
+            None => None,
+            Some(finished_at) => {
+                let verdict = match row.verdict.as_deref() {
+                    Some(verdict) => Ok(ReviewVerdict {
+                        verdict: Verdict::try_from(verdict)?,
+                        summary: row.summary,
+                        objections: from_json::<Vec<Objection>>(row.objections)?,
+                        criteria: from_json::<Vec<CriterionCheck>>(row.criteria)?,
+                    }),
+                    None => Err(row.failure.unwrap_or_default()),
+                };
+                Some(ReviewOutcome {
+                    head: row.head,
+                    verdict,
+                    finished_at,
+                })
+            }
+        };
+        Ok(Self {
+            run_id: RunId(row.run_id),
+            session_id: SessionId(row.session_id),
+            harness: harness_from_name(&row.harness)?,
+            reduced_independence: row.reduced_independence,
+            automatic: row.automatic,
+            created_at: row.created_at,
+            outcome,
+        })
+    }
+}
+
+fn to_json<T: serde::Serialize>(value: &T) -> Result<serde_json::Value, CoreError> {
+    serde_json::to_value(value).map_err(|error| CoreError::Internal(error.to_string()))
+}
+
+fn from_json<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Result<T, CoreError> {
+    serde_json::from_value(value).map_err(|error| CoreError::Internal(error.to_string()))
 }
 
 #[repository(domain = Session, backend = Postgres)]
@@ -123,7 +198,8 @@ impl SessionRepository for PgSessionRepository<'_> {
             SELECT id, organization_id, card_id, agent_id, runner_id, harness, cli_session_id,
                    branch, status, created_at, last_turn_at, integration_id,
                    integration_requested_at, integration_mode, integration_target,
-                   integration_ok, integrated_at, integration_url, integration_reason
+                   integration_ok, integrated_at, integration_url, integration_reason,
+                   review_state, review_rounds, review_reason
             FROM sessions
             WHERE id = $1
             "#,
@@ -149,7 +225,8 @@ impl SessionRepository for PgSessionRepository<'_> {
             SELECT id, organization_id, card_id, agent_id, runner_id, harness, cli_session_id,
                    branch, status, created_at, last_turn_at, integration_id,
                    integration_requested_at, integration_mode, integration_target,
-                   integration_ok, integrated_at, integration_url, integration_reason
+                   integration_ok, integrated_at, integration_url, integration_reason,
+                   review_state, review_rounds, review_reason
             FROM sessions
             WHERE organization_id = $1 AND card_id = $2 AND agent_id = $3 AND status = 'active'
             "#,
@@ -176,7 +253,8 @@ impl SessionRepository for PgSessionRepository<'_> {
             SELECT id, organization_id, card_id, agent_id, runner_id, harness, cli_session_id,
                    branch, status, created_at, last_turn_at, integration_id,
                    integration_requested_at, integration_mode, integration_target,
-                   integration_ok, integrated_at, integration_url, integration_reason
+                   integration_ok, integrated_at, integration_url, integration_reason,
+                   review_state, review_rounds, review_reason
             FROM sessions
             WHERE organization_id = $1 AND card_id = $2
             ORDER BY created_at DESC, id DESC
@@ -216,7 +294,7 @@ impl SessionRepository for PgSessionRepository<'_> {
                    s.cli_session_id, s.branch, s.status, s.created_at, s.last_turn_at,
                    s.integration_id, s.integration_requested_at, s.integration_mode,
                    s.integration_target, s.integration_ok, s.integrated_at, s.integration_url,
-                   s.integration_reason
+                   s.integration_reason, s.review_state, s.review_rounds, s.review_reason
             FROM sessions s
             JOIN runs r ON r.session_id = s.id
             WHERE r.id = $1
@@ -388,13 +466,158 @@ impl SessionRepository for PgSessionRepository<'_> {
         }))
     }
 
+    async fn latest_author_turn(&mut self, id: SessionId) -> Result<Option<RunId>, CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query_scalar!(
+            r#"
+            SELECT r.id FROM runs r
+            WHERE r.session_id = $1
+              AND NOT EXISTS (SELECT 1 FROM session_reviews sr WHERE sr.run_id = r.id)
+            ORDER BY r.created_at DESC, r.id DESC
+            LIMIT 1
+            "#,
+            id.0
+        )
+        .fetch_optional(&mut ***tx)
+        .await
+        .map(|found| found.map(RunId))
+        .map_err(map_sqlx_error)
+    }
+
+    async fn set_review(&mut self, id: SessionId, review: &ReviewLoop) -> Result<(), CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query!(
+            r#"
+            UPDATE sessions SET review_state = $2, review_rounds = $3, review_reason = $4
+            WHERE id = $1
+            "#,
+            id.0,
+            review.state.map(ReviewState::as_str),
+            i32::try_from(review.rounds).unwrap_or(i32::MAX),
+            review.reason,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map(|_| ())
+        .map_err(map_sqlx_error)
+    }
+
+    async fn insert_review(&mut self, review: &SessionReview) -> Result<(), CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query!(
+            r#"
+            INSERT INTO session_reviews (run_id, session_id, harness, reduced_independence,
+                                         automatic, created_at)
+            VALUES ($1, $2, $3, $4, $5, $6)
+            "#,
+            review.run_id.0,
+            review.session_id.0,
+            harness_name(review.harness),
+            review.reduced_independence,
+            review.automatic,
+            review.created_at,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map(|_| ())
+        .map_err(map_sqlx_error)
+    }
+
+    async fn review_of_run(&mut self, run_id: RunId) -> Result<Option<SessionReview>, CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query_as!(
+            ReviewRow,
+            r#"
+            SELECT run_id, session_id, harness, reduced_independence, automatic, created_at,
+                   finished_at, head, verdict, summary, objections, criteria, failure
+            FROM session_reviews
+            WHERE run_id = $1
+            "#,
+            run_id.0,
+        )
+        .fetch_optional(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?
+        .map(SessionReview::try_from)
+        .transpose()
+    }
+
+    async fn finish_review(
+        &mut self,
+        run_id: RunId,
+        outcome: &ReviewOutcome,
+    ) -> Result<bool, CoreError> {
+        let (verdict, summary, objections, criteria, failure) = match &outcome.verdict {
+            Ok(verdict) => (
+                Some(verdict.verdict.as_str()),
+                verdict.summary.clone(),
+                to_json(&verdict.objections)?,
+                to_json(&verdict.criteria)?,
+                None,
+            ),
+            Err(reason) => (
+                None,
+                None,
+                serde_json::Value::Array(Vec::new()),
+                serde_json::Value::Array(Vec::new()),
+                Some(reason.clone()),
+            ),
+        };
+        let mut tx = self.tx.lock().await;
+        let updated = sqlx::query!(
+            r#"
+            UPDATE session_reviews
+            SET finished_at = $2, head = $3, verdict = $4, summary = $5, objections = $6,
+                criteria = $7, failure = $8
+            WHERE run_id = $1 AND finished_at IS NULL
+            "#,
+            run_id.0,
+            outcome.finished_at,
+            outcome.head,
+            verdict,
+            summary,
+            objections,
+            criteria,
+            failure,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(updated.rows_affected() == 1)
+    }
+
+    async fn latest_review(&mut self, id: SessionId) -> Result<Option<SessionReview>, CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query_as!(
+            ReviewRow,
+            r#"
+            SELECT run_id, session_id, harness, reduced_independence, automatic, created_at,
+                   finished_at, head, verdict, summary, objections, criteria, failure
+            FROM session_reviews
+            WHERE session_id = $1
+            ORDER BY created_at DESC, run_id DESC
+            LIMIT 1
+            "#,
+            id.0,
+        )
+        .fetch_optional(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?
+        .map(SessionReview::try_from)
+        .transpose()
+    }
+
     async fn last_turn_queued_at(
         &mut self,
         id: SessionId,
     ) -> Result<Option<DateTime<Utc>>, CoreError> {
         let mut tx = self.tx.lock().await;
         sqlx::query_scalar!(
-            "SELECT MAX(created_at) FROM runs WHERE session_id = $1",
+            r#"
+            SELECT MAX(r.created_at) FROM runs r
+            WHERE r.session_id = $1
+              AND NOT EXISTS (SELECT 1 FROM session_reviews sr WHERE sr.run_id = r.id)
+            "#,
             id.0
         )
         .fetch_one(&mut ***tx)

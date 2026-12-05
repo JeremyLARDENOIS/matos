@@ -7,7 +7,7 @@
 use chrono::{Duration, Utc};
 use matos_common::{AgentId, CardId, OrganizationId, RunId};
 use matos_core::{
-    IntegrateSession, MatosUseCase,
+    IntegrateSession, LoopStep, MatosUseCase,
     domain::{
         agent_task::{AgentRunError, AgentRunRefusal, RepositoryTarget, StartAgentRun},
         authorization::Subject,
@@ -16,13 +16,17 @@ use matos_core::{
         crew::service::CreateAgent,
         run::{RunStatus, event::RunEventKind, stream::RunStreamNotice},
         runner::RunnerSettings,
-        session::{IntegrationMode, SessionStatus},
+        session::{
+            IntegrationMode, SessionStatus,
+            review::{ReviewSettings, ReviewState},
+        },
     },
     infrastructure::postgres,
 };
 use matos_runner_protocol::{
     CommitRef, Harness, HarnessInfo, Outcome, PushReport, RunnerAnnounced, RunnerId,
     SessionIntegrated, SessionStarted, TurnAccepted, TurnEvent, TurnEventKind, TurnFinished,
+    TurnRole,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -54,6 +58,7 @@ fn settings() -> RunnerSettings {
         push: true,
         integration_mode: IntegrationMode::PullRequest,
         target_branch: None,
+        review: ReviewSettings::default(),
     }
 }
 
@@ -419,7 +424,7 @@ async fn the_runners_reports_run_the_turn_and_the_next_one_resumes_the_session()
     });
     let done = world
         .usecase
-        .finish_runner_turn(&first_finished)
+        .finish_runner_turn(&first_finished, &settings())
         .await
         .unwrap()
         .unwrap();
@@ -453,7 +458,7 @@ async fn the_runners_reports_run_the_turn_and_the_next_one_resumes_the_session()
     assert_eq!(
         world
             .usecase
-            .finish_runner_turn(&finished(&first, Outcome::Completed))
+            .finish_runner_turn(&finished(&first, Outcome::Completed), &settings())
             .await
             .unwrap(),
         None
@@ -508,7 +513,7 @@ async fn starting_over_closes_the_session_and_the_next_turn_opens_a_new_one() {
         .unwrap();
     world
         .usecase
-        .finish_runner_turn(&finished(&first, Outcome::Completed))
+        .finish_runner_turn(&finished(&first, Outcome::Completed), &settings())
         .await
         .unwrap();
     let elsewhere = world
@@ -541,7 +546,10 @@ async fn starting_over_closes_the_session_and_the_next_turn_opens_a_new_one() {
         .list_card_sessions(member, world.card_id)
         .await
         .unwrap();
-    let statuses: Vec<_> = sessions.iter().map(|s| (s.id.0, s.status)).collect();
+    let statuses: Vec<_> = sessions
+        .iter()
+        .map(|s| (s.session.id.0, s.session.status))
+        .collect();
     assert_eq!(
         statuses,
         [
@@ -570,7 +578,7 @@ async fn a_reply_during_a_turn_starts_the_next_one_when_it_ends() {
         .unwrap();
     let done = world
         .usecase
-        .finish_runner_turn(&finished(&first, Outcome::Failed))
+        .finish_runner_turn(&finished(&first, Outcome::Failed), &settings())
         .await
         .unwrap()
         .unwrap();
@@ -725,7 +733,7 @@ async fn an_integration_waits_for_the_turn_then_for_its_runner_and_comments_its_
     );
     world
         .usecase
-        .finish_runner_turn(&finished(&first, Outcome::Completed))
+        .finish_runner_turn(&finished(&first, Outcome::Completed), &settings)
         .await
         .unwrap();
 
@@ -838,7 +846,7 @@ async fn an_integration_waits_for_the_turn_then_for_its_runner_and_comments_its_
         .list_card_sessions(member.clone(), world.card_id)
         .await
         .unwrap();
-    let integration = &sessions[0].integration;
+    let integration = &sessions[0].session.integration;
     assert_eq!(integration.ok, Some(false));
     assert_eq!(
         integration.url.as_deref(),
@@ -857,7 +865,7 @@ async fn an_integration_unanswered_for_long_may_be_asked_again() {
     let first = start(&world).await.unwrap();
     world
         .usecase
-        .finish_runner_turn(&finished(&first, Outcome::Completed))
+        .finish_runner_turn(&finished(&first, Outcome::Completed), &settings())
         .await
         .unwrap();
     let session_id = matos_common::SessionId(first.turn.session_id);
@@ -883,4 +891,463 @@ async fn an_integration_unanswered_for_long_may_be_asked_again() {
     let again = ask().await.unwrap();
 
     assert_ne!(again.job.integration_id, lost.job.integration_id);
+}
+
+fn reviewing(rounds: u32, allow_same_harness: bool) -> RunnerSettings {
+    RunnerSettings {
+        review: ReviewSettings {
+            enabled: true,
+            rounds,
+            allow_same_harness,
+        },
+        ..settings()
+    }
+}
+
+/// A runner with Claude signed in, and Codex as `codex` says.
+async fn announce_both(world: &World, codex: Option<bool>) -> RunnerId {
+    let runner_id = RunnerId::try_from(runner_name()).unwrap();
+    let harness = |harness, signed_in| HarnessInfo {
+        harness,
+        version: Some("1.0".into()),
+        signed_in,
+    };
+    world
+        .usecase
+        .record_runner_announcement(
+            RunnerAnnounced {
+                runner_id: runner_id.clone(),
+                name: "machine".into(),
+                harnesses: vec![
+                    harness(Harness::Claude, Some(true)),
+                    harness(Harness::Codex, codex),
+                ],
+                labels: vec![],
+                heartbeat_secs: 30,
+            },
+            Utc::now(),
+        )
+        .await
+        .unwrap();
+    runner_id
+}
+
+fn verdict(turn: &matos_core::QueuedTurn, json: &str) -> TurnFinished {
+    TurnFinished {
+        summary: Some(format!("J'ai relu la branche.\n```json\n{json}\n```")),
+        commits: vec![],
+        ..finished(turn, Outcome::Completed)
+    }
+}
+
+const OBJECTION: &str = r#"{"verdict": "changes_requested", "summary": "Il manque un test.", "objections": [{"file": "src/parser.rs", "line": 12, "text": "l'en-tête vide n'est pas testé"}], "criteria": [{"text": "Le parser lit l'en-tête", "met": true}]}"#;
+
+async fn review_state(world: &World) -> matos_core::CardSession {
+    world
+        .usecase
+        .list_card_sessions(member(world.organization_id), world.card_id)
+        .await
+        .unwrap()
+        .remove(0)
+}
+
+#[tokio::test]
+async fn the_loop_reviews_sends_objections_back_and_waits_once_the_rounds_run_out() {
+    let Some(world) = world().await else {
+        return;
+    };
+    announce_both(&world, Some(true)).await;
+    let settings = reviewing(1, false);
+    let first = world
+        .usecase
+        .start_runner_turn(
+            member(world.organization_id),
+            world.card_id,
+            StartAgentRun {
+                expected_version: version(&world).await,
+                allow_writes: false,
+            },
+            RepositoryTarget::new("acme/web".parse().unwrap(), None).unwrap(),
+            &settings,
+        )
+        .await
+        .unwrap();
+    world
+        .usecase
+        .record_cli_session(&SessionStarted {
+            run_id: first.turn.run_id,
+            session_id: first.turn.session_id,
+            harness: Harness::Claude,
+            cli_session_id: "auteur-1".into(),
+        })
+        .await
+        .unwrap();
+
+    let done = world
+        .usecase
+        .finish_runner_turn(&finished(&first, Outcome::Completed), &settings)
+        .await
+        .unwrap()
+        .unwrap();
+    let Some(LoopStep::Review(reviewer)) = done.next else {
+        panic!("the committed work is to be reviewed: {:?}", done.next);
+    };
+    assert_eq!(reviewer.harness, Harness::Codex, "the other CLI reviews");
+    assert!(!reviewer.reduced_independence);
+
+    let review = world
+        .usecase
+        .continue_review_loop(&done, &settings)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(review.turn.session_id, first.turn.session_id);
+    assert_eq!(review.turn.role, TurnRole::Reviewer);
+    assert_eq!(review.turn.harness, Harness::Codex);
+    assert_eq!(review.turn.cli_session_id, None, "a fresh CLI session");
+    assert!(!review.turn.push);
+    assert!(review.turn.prompt.contains("Implémente le parser"));
+    let listed = review_state(&world).await;
+    assert_eq!(listed.session.review.state, Some(ReviewState::Reviewing));
+    assert!(
+        world
+            .usecase
+            .request_session_review(
+                member(world.organization_id),
+                world.card_id,
+                listed.session.id,
+                &settings
+            )
+            .await
+            .is_err(),
+        "no second review while one runs"
+    );
+
+    let reviewed = world
+        .usecase
+        .finish_runner_turn(&verdict(&review, OBJECTION), &settings)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(reviewed.next, Some(LoopStep::Correct));
+    let comment = reviewed.comment.clone().unwrap();
+    assert!(comment.starts_with("Relecture par Codex : 1 objection(s)."));
+    assert!(comment.contains("`src/parser.rs:12` : l'en-tête vide n'est pas testé"));
+    assert!(comment.contains("- [x] Le parser lit l'en-tête"));
+    assert!(comment.contains("tour de correction 1 sur 1"));
+
+    let correction = world
+        .usecase
+        .continue_review_loop(&reviewed, &settings)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(correction.turn.role, TurnRole::Author);
+    assert_eq!(correction.turn.harness, Harness::Claude);
+    assert_eq!(
+        correction.turn.cli_session_id.as_deref(),
+        Some("auteur-1"),
+        "the author's own CLI session"
+    );
+    assert!(correction.turn.push);
+    assert!(
+        correction
+            .turn
+            .prompt
+            .contains("1. `src/parser.rs:12` : l'en-tête vide n'est pas testé")
+    );
+    let listed = review_state(&world).await;
+    assert_eq!(listed.session.review.state, Some(ReviewState::Correcting));
+    assert_eq!(listed.session.review.rounds, 1);
+    let last = listed.last_review.unwrap();
+    assert_eq!(last.harness, Harness::Codex);
+    assert_eq!(last.outcome.unwrap().verdict.unwrap().objections.len(), 1);
+
+    let corrected = world
+        .usecase
+        .finish_runner_turn(&finished(&correction, Outcome::Completed), &settings)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(corrected.next, Some(LoopStep::Review(_))));
+    let second_review = world
+        .usecase
+        .continue_review_loop(&corrected, &settings)
+        .await
+        .unwrap()
+        .unwrap();
+    let still = world
+        .usecase
+        .finish_runner_turn(&verdict(&second_review, OBJECTION), &settings)
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(still.next, None, "no round left");
+    assert!(
+        still
+            .comment
+            .unwrap()
+            .contains("La session attend une décision")
+    );
+    let listed = review_state(&world).await;
+    assert_eq!(
+        listed.session.review.state,
+        Some(ReviewState::WaitingDecision)
+    );
+    assert_eq!(listed.session.review.rounds, 1);
+}
+
+#[tokio::test]
+async fn an_approval_ends_the_loop_and_a_persons_turn_takes_the_hand_back() {
+    let Some(world) = world().await else {
+        return;
+    };
+    announce_both(&world, Some(true)).await;
+    let settings = reviewing(2, false);
+    let first = start(&world).await.unwrap();
+    let done = world
+        .usecase
+        .finish_runner_turn(&finished(&first, Outcome::Completed), &settings)
+        .await
+        .unwrap()
+        .unwrap();
+    let review = world
+        .usecase
+        .continue_review_loop(&done, &settings)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let approved = world
+        .usecase
+        .finish_runner_turn(
+            &verdict(&review, r#"{"verdict": "approved", "objections": []}"#),
+            &settings,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(approved.next, None);
+    assert!(
+        approved
+            .comment
+            .unwrap()
+            .starts_with("Relecture par Codex : travail approuvé.")
+    );
+    assert_eq!(
+        review_state(&world).await.session.review.state,
+        Some(ReviewState::Approved)
+    );
+
+    let next = start(&world).await.unwrap();
+    assert_eq!(next.turn.role, TurnRole::Author);
+    assert_ne!(
+        next.turn.prompt, review.turn.prompt,
+        "the review is not the session's previous turn for the author's prompt"
+    );
+    let listed = review_state(&world).await;
+    assert_eq!(listed.session.review.state, None, "a person took the hand");
+    assert_eq!(listed.session.review.rounds, 0);
+}
+
+#[tokio::test]
+async fn objections_wait_when_a_person_replies_and_an_unreadable_verdict_waits_for_a_decision() {
+    let Some(world) = world().await else {
+        return;
+    };
+    announce_both(&world, Some(true)).await;
+    let settings = reviewing(2, false);
+    let first = start(&world).await.unwrap();
+    let done = world
+        .usecase
+        .finish_runner_turn(&finished(&first, Outcome::Completed), &settings)
+        .await
+        .unwrap()
+        .unwrap();
+    let review = world
+        .usecase
+        .continue_review_loop(&done, &settings)
+        .await
+        .unwrap()
+        .unwrap();
+    let reviewed = world
+        .usecase
+        .finish_runner_turn(&verdict(&review, OBJECTION), &settings)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(reviewed.next, Some(LoopStep::Correct));
+
+    // A person's turn comes first: the objections are not sent.
+    let human = start(&world).await.unwrap();
+    assert_eq!(
+        world
+            .usecase
+            .continue_review_loop(&reviewed, &settings)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(review_state(&world).await.session.review.state, None);
+
+    let done = world
+        .usecase
+        .finish_runner_turn(&finished(&human, Outcome::Completed), &settings)
+        .await
+        .unwrap()
+        .unwrap();
+    let review = world
+        .usecase
+        .continue_review_loop(&done, &settings)
+        .await
+        .unwrap()
+        .unwrap();
+    let unreadable = world
+        .usecase
+        .finish_runner_turn(
+            &TurnFinished {
+                summary: Some("Tout me paraît bon.".into()),
+                ..verdict(&review, "")
+            },
+            &settings,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(unreadable.next, None);
+    assert!(unreadable.comment.unwrap().contains("sans verdict lisible"));
+    let listed = review_state(&world).await;
+    assert_eq!(
+        listed.session.review.state,
+        Some(ReviewState::WaitingDecision)
+    );
+    assert!(
+        listed
+            .last_review
+            .unwrap()
+            .outcome
+            .unwrap()
+            .verdict
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn without_an_independent_reviewer_a_person_reviews_unless_the_same_cli_is_allowed() {
+    let Some(world) = world().await else {
+        return;
+    };
+    announce_both(&world, None).await;
+    let first = start(&world).await.unwrap();
+    let alone = world
+        .usecase
+        .finish_runner_turn(&finished(&first, Outcome::Completed), &reviewing(2, false))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(alone.next, None);
+    assert!(
+        alone
+            .comment
+            .unwrap()
+            .ends_with("la session attend une relecture humaine.")
+    );
+    let session_id = review_state(&world).await.session.id;
+    assert_eq!(
+        review_state(&world).await.session.review.state,
+        Some(ReviewState::HumanReview)
+    );
+    assert!(matches!(
+        world
+            .usecase
+            .request_session_review(
+                member(world.organization_id),
+                world.card_id,
+                session_id,
+                &reviewing(2, false)
+            )
+            .await,
+        Err(matos_common::CoreError::Conflict(_))
+    ));
+
+    let allowed = reviewing(2, true);
+    let requested = world
+        .usecase
+        .request_session_review(
+            member(world.organization_id),
+            world.card_id,
+            session_id,
+            &allowed,
+        )
+        .await
+        .unwrap();
+    assert_eq!(requested.queued.turn.harness, Harness::Claude);
+    assert_eq!(requested.queued.turn.role, TurnRole::Reviewer);
+    assert_eq!(requested.session.review.state, Some(ReviewState::Reviewing));
+    assert!(
+        !world
+            .usecase
+            .record_cli_session(&SessionStarted {
+                run_id: requested.queued.turn.run_id,
+                session_id: session_id.0,
+                harness: Harness::Claude,
+                cli_session_id: "relecteur".into(),
+            })
+            .await
+            .unwrap(),
+        "a reviewer's CLI session is not the session's"
+    );
+    let reviewed = world
+        .usecase
+        .finish_runner_turn(&verdict(&requested.queued, OBJECTION), &allowed)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(reviewed.comment.unwrap().contains("Indépendance réduite"));
+    assert_eq!(review_state(&world).await.session.cli_session_id, None);
+}
+
+#[tokio::test]
+async fn with_reviews_off_nothing_is_reviewed_and_a_review_asked_by_hand_sends_nothing_back() {
+    let Some(world) = world().await else {
+        return;
+    };
+    announce_both(&world, Some(true)).await;
+    let first = start(&world).await.unwrap();
+    let done = world
+        .usecase
+        .finish_runner_turn(&finished(&first, Outcome::Completed), &settings())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(done.next, None);
+    assert_eq!(review_state(&world).await.session.review.state, None);
+
+    let session_id = review_state(&world).await.session.id;
+    let requested = world
+        .usecase
+        .request_session_review(
+            member(world.organization_id),
+            world.card_id,
+            session_id,
+            &settings(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(requested.queued.turn.harness, Harness::Codex);
+    let reviewed = world
+        .usecase
+        .finish_runner_turn(&verdict(&requested.queued, OBJECTION), &settings())
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(reviewed.next, None);
+    assert_eq!(
+        review_state(&world).await.session.review.state,
+        Some(ReviewState::ChangesRequested)
+    );
 }

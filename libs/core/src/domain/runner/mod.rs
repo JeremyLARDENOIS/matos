@@ -10,7 +10,11 @@ use matos_common::CoreError;
 use matos_runner_protocol::RunnerAnnounced;
 pub use matos_runner_protocol::{Harness as RunnerHarness, HarnessInfo, RunnerId};
 
-use crate::domain::{crew::CrewAgent, execution::harness::Harness, session::IntegrationMode};
+use crate::domain::{
+    crew::CrewAgent,
+    execution::harness::Harness,
+    session::{IntegrationMode, review::ReviewSettings},
+};
 
 /// A runner is online while its last announcement is younger than this many
 /// heartbeats: one missed beat is not enough to call it gone.
@@ -68,6 +72,9 @@ pub struct RunnerSettings {
     /// The branch a session is integrated into when the person names none;
     /// `None` takes the session's base branch.
     pub target_branch: Option<String>,
+    /// Whether the work is reviewed by another agent, and how far the
+    /// correction loop goes.
+    pub review: ReviewSettings,
 }
 
 impl RunnerSettings {
@@ -266,6 +273,7 @@ mod tests {
             push: true,
             integration_mode: IntegrationMode::PullRequest,
             target_branch: None,
+            review: ReviewSettings::default(),
         };
         assert_eq!(
             settings.clone_url("acme/web"),

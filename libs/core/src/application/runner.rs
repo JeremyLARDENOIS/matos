@@ -3,7 +3,7 @@
 //! below, which keep the run, its thread and the session up to date.
 
 use chrono::{DateTime, SubsecRound, Utc};
-use matos_common::{CardCommentId, CardId, CoreError, OrganizationId, RunId, SessionId};
+use matos_common::{AgentId, CardCommentId, CardId, CoreError, OrganizationId, RunId, SessionId};
 use matos_events::run::{RunFinished, RunStarted};
 use matos_macros::transactional;
 use matos_runner_protocol::{
@@ -27,6 +27,7 @@ use crate::{
         },
         crew::{CrewAgent, ports::CrewRepository},
         event::ports::EventEmitter,
+        execution::RepositoryRef,
         provider::ports::ModelAssignmentRepository,
         run::{
             Run, RunStatus, RunSubject,
@@ -35,7 +36,7 @@ use crate::{
             stream::RunStreamNotice,
         },
         runner::{
-            Runner, RunnerSettings,
+            Runner, RunnerHarness, RunnerSettings,
             ports::RunnerRepository,
             runner_harness_of,
             turn::{TurnEventEffect, effect_of, finished_comment, limited_text, push_text},
@@ -43,6 +44,11 @@ use crate::{
         session::{
             Session, SessionOwner, SessionStatus,
             ports::{IntegrationOutcome, IntegrationRequest, SessionRepository, StaleTurn},
+            review::{
+                AfterAuthor, AuthorTurn, HUMAN_REVIEW_NOTE, ReviewLoop, ReviewOutcome, ReviewState,
+                Reviewer, SessionReview, after_author, after_review, choose_reviewer,
+                parse_verdict, review_comment,
+            },
             service::SessionService,
             valid_branch_name,
         },
@@ -75,10 +81,30 @@ pub struct QueuedTurn {
 pub struct FinishedTurn {
     pub run: Run,
     pub card_id: CardId,
+    pub session_id: SessionId,
     pub actor: Option<String>,
     pub comment: Option<String>,
     /// The push's note in the run's thread, to show live.
     pub notice: Option<RunStreamNotice>,
+    /// What the review loop does next, unless a person's reply comes first.
+    pub next: Option<LoopStep>,
+}
+
+/// The review loop's next turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopStep {
+    /// A reviewer looks at the author's new version.
+    Review(Reviewer),
+    /// The objections of the latest review go back to the author.
+    Correct,
+}
+
+/// A card's session, as people see it: its review loop settled, and its
+/// latest review.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardSession {
+    pub session: Session,
+    pub last_review: Option<SessionReview>,
 }
 
 /// What the person asks of an integration; unset fields take the API's
@@ -145,7 +171,7 @@ impl MatosUseCase {
         &self,
         subject: Subject,
         card_id: CardId,
-    ) -> Result<Vec<Session>, CoreError> {
+    ) -> Result<Vec<CardSession>, CoreError> {
         let organization_id = subject.organization_id;
         require(
             authz,
@@ -163,9 +189,22 @@ impl MatosUseCase {
             .find(organization_id, card_id)
             .await?
             .ok_or(CoreError::NotFound)?;
-        session_repository
+        let sessions = session_repository
             .list_of_card(organization_id, card_id)
-            .await
+            .await?;
+        let mut listed = Vec::with_capacity(sessions.len());
+        for mut session in sessions {
+            if session.review.state.is_some_and(ReviewState::is_going) {
+                let going = session_repository.has_unfinished_turn(session.id).await?;
+                session.review = session.review.settled(going);
+            }
+            let last_review = session_repository.latest_review(session.id).await?;
+            listed.push(CardSession {
+                session,
+                last_review,
+            });
+        }
+        Ok(listed)
     }
 
     #[transactional(session)]
@@ -525,57 +564,40 @@ impl MatosUseCase {
             .base_branch
             .clone()
             .unwrap_or_else(|| settings.default_base_branch.clone());
-        let (mut run, queued) = Run::queue_execution(
-            organization_id,
-            card_id,
-            target.repository.clone(),
-            base_branch.clone(),
-            Vec::new(),
-            subject.id.clone(),
-            now,
-        );
-        run.models = model_assignment_repository.get(organization_id).await?;
-        run_repository.insert(&run).await?;
-        session_repository.attach_run(session.id, run.id).await?;
-        emitter.emit(&queued)?;
-        PgAgentTaskRepository::new(&tx)
-            .insert(&AgentTask {
-                run_id: run.id,
-                organization_id,
-                card_id,
-                agent_id: agent.id,
-                allow_writes: command.allow_writes,
-                model: None,
-                created_by: subject.id.clone(),
-                created_at: now,
-            })
-            .await?;
+        // A person's turn takes the hand back from the review loop.
+        if session.review != ReviewLoop::default() {
+            session_repository
+                .set_review(session.id, &ReviewLoop::default())
+                .await?;
+        }
         let instructions = Some(agent.instructions.trim())
             .filter(|instructions| !instructions.is_empty())
             .map(str::to_owned);
-        Ok(Ok(QueuedTurn {
-            run_id: run.id,
-            turn: TurnStart {
-                run_id: run.id.0,
-                session_id: session.id.0,
-                runner_id: session.runner_id.clone(),
+        let queued = queue_turn(
+            &tx,
+            &mut run_repository,
+            &mut session_repository,
+            &mut model_assignment_repository,
+            emitter,
+            NewTurn {
                 harness: session.harness,
-                model: None,
-                workspace: Workspace {
-                    repository: settings.clone_url(&target.repository.to_string()),
-                    base_branch,
-                    branch: session.branch.clone(),
-                },
                 cli_session_id: session.cli_session_id.clone(),
+                session,
+                card_id,
+                agent_id: agent.id,
+                repository: target.repository.clone(),
+                base_branch,
+                initiated_by: subject.id.clone(),
+                allow_writes: command.allow_writes,
+                role: TurnRole::Author,
                 prompt,
                 instructions,
-                limits: Limits {
-                    deadline_secs: settings.deadline_secs,
-                },
-                push: settings.push,
-                role: TurnRole::Author,
             },
-        }))
+            settings,
+            now,
+        )
+        .await?;
+        Ok(Ok(queued))
     }
 
     /// Starts the next turn when someone replied on the card while `run`, a
@@ -657,7 +679,13 @@ impl MatosUseCase {
         let Some(session) = session_repository.find(id).await? else {
             return Ok(false);
         };
-        if session.harness != started.harness {
+        // A reviewer's CLI session is never the one the author resumes.
+        if session.harness != started.harness
+            || session_repository
+                .review_of_run(RunId(started.run_id))
+                .await?
+                .is_some()
+        {
             return Ok(false);
         }
         session_repository
@@ -760,13 +788,15 @@ impl MatosUseCase {
     /// Ends the turn as the runner reports it. `None` when the run already
     /// ended: cancelled from the console, failed by the liveness check, or
     /// this report is a duplicate.
-    #[transactional(run, session, crew_agent, run_event, emitter)]
+    #[transactional(run, session, runner, crew_agent, run_event, emitter)]
     pub async fn finish_runner_turn(
         &self,
         finished: &TurnFinished,
+        settings: &RunnerSettings,
     ) -> Result<Option<FinishedTurn>, CoreError> {
         let mut run_repository = run_repository;
         let mut session_repository = session_repository;
+        let mut runner_repository = runner_repository;
         let mut crew_agent_repository = crew_agent_repository;
         let run_id = RunId(finished.run_id);
         let Some(organization_id) =
@@ -822,14 +852,103 @@ impl MatosUseCase {
             .find(organization_id, session.agent_id)
             .await?
             .map(|agent| actor_of(agent.slug.as_str()));
-        let comment = match finished.outcome {
-            Outcome::Cancelled => None,
-            Outcome::Completed | Outcome::Failed => finished_comment(
-                summary,
-                &session.branch,
-                &finished.commits,
-                finished.push.as_ref(),
-            ),
+        let (comment, next) = match session_repository.review_of_run(run_id).await? {
+            Some(review) => {
+                let verdict = match finished.outcome {
+                    Outcome::Completed => parse_verdict(summary.unwrap_or_default()),
+                    Outcome::Failed => Err(format!(
+                        "la relecture a échoué : {}",
+                        summary.unwrap_or("raison inconnue")
+                    )),
+                    Outcome::Cancelled => Err("la relecture a été interrompue".to_owned()),
+                };
+                session_repository
+                    .finish_review(
+                        run_id,
+                        &ReviewOutcome {
+                            head: finished.head.clone(),
+                            verdict: verdict.clone(),
+                            finished_at: now,
+                        },
+                    )
+                    .await?;
+                let after = after_review(&session.review, &verdict, &settings.review);
+                session_repository
+                    .set_review(session_id, &after.review)
+                    .await?;
+                let comment = review_comment(
+                    review.harness,
+                    review.reduced_independence,
+                    &verdict,
+                    &after.review,
+                    &settings.review,
+                );
+                (Some(comment), after.correct.then_some(LoopStep::Correct))
+            }
+            None => {
+                let mut comment = match finished.outcome {
+                    Outcome::Cancelled => None,
+                    Outcome::Completed | Outcome::Failed => finished_comment(
+                        summary,
+                        &session.branch,
+                        &finished.commits,
+                        finished.push.as_ref(),
+                    ),
+                };
+                let turn = AuthorTurn {
+                    completed: finished.outcome == Outcome::Completed,
+                    cancelled: finished.outcome == Outcome::Cancelled,
+                    committed: !finished.commits.is_empty(),
+                    push_failed: finished.push.as_ref().is_some_and(|push| !push.pushed),
+                };
+                let mut note = None;
+                let mut next = None;
+                match after_author(&session.review, turn, &settings.review) {
+                    AfterAuthor::Keep => {}
+                    AfterAuthor::Review if session.status == SessionStatus::Active => {
+                        let announced = runner_repository
+                            .find(&session.runner_id)
+                            .await?
+                            .map(|runner| runner.harnesses)
+                            .unwrap_or_default();
+                        match choose_reviewer(
+                            session.harness,
+                            &announced,
+                            settings.review.allow_same_harness,
+                        ) {
+                            Some(reviewer) => next = Some(LoopStep::Review(reviewer)),
+                            None => {
+                                session_repository
+                                    .set_review(
+                                        session_id,
+                                        &ReviewLoop {
+                                            state: Some(ReviewState::HumanReview),
+                                            rounds: session.review.rounds,
+                                            reason: None,
+                                        },
+                                    )
+                                    .await?;
+                                note = Some(HUMAN_REVIEW_NOTE.to_owned());
+                            }
+                        }
+                    }
+                    AfterAuthor::Review => {}
+                    AfterAuthor::Wait(waiting) => {
+                        note = Some(format!(
+                            "La session attend une décision : {}.",
+                            waiting.reason.as_deref().unwrap_or("raison inconnue")
+                        ));
+                        session_repository.set_review(session_id, &waiting).await?;
+                    }
+                }
+                if let Some(note) = note {
+                    comment = Some(match comment {
+                        Some(body) => format!("{body}\n\n{note}"),
+                        None => note,
+                    });
+                }
+                (comment, next)
+            }
         };
         let notice = match &finished.push {
             Some(push) => {
@@ -846,9 +965,11 @@ impl MatosUseCase {
         Ok(Some(FinishedTurn {
             run,
             card_id,
+            session_id,
             actor,
             comment,
             notice,
+            next,
         }))
     }
 
@@ -907,6 +1028,7 @@ impl MatosUseCase {
         let now = Utc::now();
         run.fail(stale.reason.clone(), now)?;
         run_repository.save(&run, Some(now)).await?;
+        stop_loop_of_failed_turn(&mut session_repository, run.id, &stale.reason, now).await?;
         emitter.emit(&RunFinished {
             run_id: run.id.0,
             organization_id: run.organization_id.0,
@@ -961,6 +1083,124 @@ async fn granted(
         .map(|(card, agent)| Delegator { card, agent })
         .collect();
     Ok(delegated(&target.repository, card, &chain))
+}
+
+/// A turn to queue in a session.
+pub(super) struct NewTurn {
+    pub session: Session,
+    pub card_id: CardId,
+    pub agent_id: AgentId,
+    pub repository: RepositoryRef,
+    pub base_branch: String,
+    pub initiated_by: String,
+    pub allow_writes: bool,
+    pub harness: RunnerHarness,
+    pub role: TurnRole,
+    /// The CLI session to resume; `None` for a new one.
+    pub cli_session_id: Option<String>,
+    pub prompt: String,
+    pub instructions: Option<String>,
+}
+
+/// Queues a run as a turn of the session, and gives the message to send to
+/// its runner. A reviewer never pushes.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn queue_turn(
+    tx: &SharedTx<'_>,
+    runs: &mut impl RunRepository,
+    sessions: &mut impl SessionRepository,
+    models: &mut impl ModelAssignmentRepository,
+    emitter: &impl EventEmitter,
+    turn: NewTurn,
+    settings: &RunnerSettings,
+    now: DateTime<Utc>,
+) -> Result<QueuedTurn, CoreError> {
+    let organization_id = turn.session.organization_id;
+    let (mut run, queued) = Run::queue_execution(
+        organization_id,
+        turn.card_id,
+        turn.repository.clone(),
+        turn.base_branch.clone(),
+        Vec::new(),
+        turn.initiated_by.clone(),
+        now,
+    );
+    run.models = models.get(organization_id).await?;
+    runs.insert(&run).await?;
+    sessions.attach_run(turn.session.id, run.id).await?;
+    emitter.emit(&queued)?;
+    PgAgentTaskRepository::new(tx)
+        .insert(&AgentTask {
+            run_id: run.id,
+            organization_id,
+            card_id: turn.card_id,
+            agent_id: turn.agent_id,
+            allow_writes: turn.allow_writes,
+            model: None,
+            created_by: turn.initiated_by,
+            created_at: now,
+        })
+        .await?;
+    Ok(QueuedTurn {
+        run_id: run.id,
+        turn: TurnStart {
+            run_id: run.id.0,
+            session_id: turn.session.id.0,
+            runner_id: turn.session.runner_id.clone(),
+            harness: turn.harness,
+            model: None,
+            workspace: Workspace {
+                repository: settings.clone_url(&turn.repository.to_string()),
+                base_branch: turn.base_branch,
+                branch: turn.session.branch.clone(),
+            },
+            cli_session_id: turn.cli_session_id,
+            prompt: turn.prompt,
+            instructions: turn.instructions,
+            limits: Limits {
+                deadline_secs: settings.deadline_secs,
+            },
+            push: settings.push && turn.role == TurnRole::Author,
+            role: turn.role,
+        },
+    })
+}
+
+/// A turn of the loop failed without a report of its runner: the loop
+/// waits for a person.
+async fn stop_loop_of_failed_turn<S: SessionRepository>(
+    sessions: &mut S,
+    run_id: RunId,
+    reason: &str,
+    now: DateTime<Utc>,
+) -> Result<(), CoreError> {
+    let Some(session) = sessions.of_run(run_id).await? else {
+        return Ok(());
+    };
+    let waiting = if sessions.review_of_run(run_id).await?.is_some() {
+        sessions
+            .finish_review(
+                run_id,
+                &ReviewOutcome {
+                    head: None,
+                    verdict: Err(reason.to_owned()),
+                    finished_at: now,
+                },
+            )
+            .await?;
+        ReviewLoop::waiting(
+            session.review.rounds,
+            format!("relecture sans verdict : {reason}"),
+        )
+    } else if session.review.state == Some(ReviewState::Correcting) {
+        ReviewLoop::waiting(
+            session.review.rounds,
+            format!("la correction a échoué : {reason}"),
+        )
+    } else {
+        return Ok(());
+    };
+    sessions.set_review(session.id, &waiting).await
 }
 
 /// Locks the run when it is a turn of `session_id`, and gives its

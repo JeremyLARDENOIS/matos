@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT id, organization_id, card_id, agent_id, runner_id, harness, cli_session_id,\n                   branch, status, created_at, last_turn_at, integration_id,\n                   integration_requested_at, integration_mode, integration_target,\n                   integration_ok, integrated_at, integration_url, integration_reason\n            FROM sessions\n            WHERE organization_id = $1 AND card_id = $2\n            ORDER BY created_at DESC, id DESC\n            ",
+  "query": "\n            SELECT id, organization_id, card_id, agent_id, runner_id, harness, cli_session_id,\n                   branch, status, created_at, last_turn_at, integration_id,\n                   integration_requested_at, integration_mode, integration_target,\n                   integration_ok, integrated_at, integration_url, integration_reason,\n                   review_state, review_rounds, review_reason\n            FROM sessions\n            WHERE id = $1\n            ",
   "describe": {
     "columns": [
       {
@@ -97,11 +97,25 @@
         "ordinal": 18,
         "name": "integration_reason",
         "type_info": "Text"
+      },
+      {
+        "ordinal": 19,
+        "name": "review_state",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 20,
+        "name": "review_rounds",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 21,
+        "name": "review_reason",
+        "type_info": "Text"
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid",
         "Uuid"
       ]
     },
@@ -124,8 +138,11 @@
       true,
       true,
       true,
+      true,
+      true,
+      false,
       true
     ]
   },
-  "hash": "21a0c99d62d608ceaf06ce1f03da03d1440d768f5e135fcbe88ab1f954063ef7"
+  "hash": "c8987e1f4b603f59a0e54bf85ff39745bcde2c528a8f0679e40240cc91df3c3c"
 }

@@ -1,7 +1,10 @@
 use chrono::{DateTime, Utc};
 use matos_common::{AgentId, CardId, CoreError, OrganizationId, RunId, SessionId};
 
-use super::{IntegrationMode, Session, SessionStatus};
+use super::{
+    IntegrationMode, Session, SessionStatus,
+    review::{ReviewLoop, ReviewOutcome, SessionReview},
+};
 
 /// An integration asked of the session's runner.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,7 +123,46 @@ pub trait SessionRepository: Send {
         run_id: RunId,
     ) -> impl Future<Output = Result<Option<(OrganizationId, SessionId)>, CoreError>> + Send;
 
-    /// When the session's latest turn was queued; `None` before its first.
+    /// The session's latest author's turn, reviews left out.
+    fn latest_author_turn(
+        &mut self,
+        id: SessionId,
+    ) -> impl Future<Output = Result<Option<RunId>, CoreError>> + Send;
+
+    /// Where the session's review loop stands now.
+    fn set_review(
+        &mut self,
+        id: SessionId,
+        review: &ReviewLoop,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// Makes the run, a turn of the session, its review.
+    fn insert_review(
+        &mut self,
+        review: &SessionReview,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// The review a run is; `None` for an author's turn.
+    fn review_of_run(
+        &mut self,
+        run_id: RunId,
+    ) -> impl Future<Output = Result<Option<SessionReview>, CoreError>> + Send;
+
+    /// Records how a review ended; `false` when it already had.
+    fn finish_review(
+        &mut self,
+        run_id: RunId,
+        outcome: &ReviewOutcome,
+    ) -> impl Future<Output = Result<bool, CoreError>> + Send;
+
+    /// The session's latest review.
+    fn latest_review(
+        &mut self,
+        id: SessionId,
+    ) -> impl Future<Output = Result<Option<SessionReview>, CoreError>> + Send;
+
+    /// When the session's latest author's turn was queued, reviews left
+    /// out; `None` before its first.
     fn last_turn_queued_at(
         &mut self,
         id: SessionId,

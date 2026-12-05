@@ -318,6 +318,7 @@ fn runner_settings(args: &AgentExecutorArgs) -> RunnerSettings {
             RunnerIntegrationMode::Direct => IntegrationMode::Direct,
         },
         target_branch: args.target_branch.clone(),
+        review: Default::default(),
     }
 }
 

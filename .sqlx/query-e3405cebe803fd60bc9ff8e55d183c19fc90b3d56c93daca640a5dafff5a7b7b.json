@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE session_reviews\n            SET finished_at = $2, head = $3, verdict = $4, summary = $5, objections = $6,\n                criteria = $7, failure = $8\n            WHERE run_id = $1 AND finished_at IS NULL\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Text",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Jsonb",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e3405cebe803fd60bc9ff8e55d183c19fc90b3d56c93daca640a5dafff5a7b7b"
+}

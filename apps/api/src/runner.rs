@@ -142,7 +142,11 @@ impl Consumer {
             }
             RunnerEvent::TurnFinished(finished) => {
                 self.positions.remove(&RunId(finished.run_id));
-                match self.usecase.finish_runner_turn(finished).await {
+                match self
+                    .usecase
+                    .finish_runner_turn(finished, &self.runners.settings)
+                    .await
+                {
                     Ok(Some(done)) => {
                         self.after_turn(&done).await;
                         Ok(())

@@ -121,6 +121,9 @@ pub async fn handler(
         .list_card_sessions(caller.subject(), card_id)
         .await?;
     Ok(Json(SessionListResponse {
-        items: sessions.into_iter().map(SessionResponse::from).collect(),
+        items: sessions
+            .into_iter()
+            .map(|listed| SessionResponse::from(listed.session))
+            .collect(),
     }))
 }

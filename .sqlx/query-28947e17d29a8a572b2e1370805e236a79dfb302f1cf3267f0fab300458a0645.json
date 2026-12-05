@@ -1,0 +1,94 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT run_id, session_id, harness, reduced_independence, automatic, created_at,\n                   finished_at, head, verdict, summary, objections, criteria, failure\n            FROM session_reviews\n            WHERE run_id = $1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "run_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "session_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "harness",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "reduced_independence",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 4,
+        "name": "automatic",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 5,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 6,
+        "name": "finished_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 7,
+        "name": "head",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "verdict",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "summary",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 10,
+        "name": "objections",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 11,
+        "name": "criteria",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 12,
+        "name": "failure",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "28947e17d29a8a572b2e1370805e236a79dfb302f1cf3267f0fab300458a0645"
+}

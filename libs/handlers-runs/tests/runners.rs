@@ -461,6 +461,7 @@ async fn integrating_a_session_asks_its_runner_once_no_turn_is_going() {
             push: true,
             integration_mode: IntegrationMode::PullRequest,
             target_branch: None,
+            review: Default::default(),
         },
     });
     let Some(f) = fixture_with(Some(runners)).await else {
