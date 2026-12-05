@@ -2,19 +2,17 @@
 //! ai-remote does: the prompt goes on stdin, the session's events come back
 //! on stdout, one JSON object per line. Checked against Claude Code 2.1.336.
 
-use chrono::{DateTime, Utc};
+use chrono::DateTime;
 use matos_runner_protocol::{LimitKind, TurnEventKind};
 use serde_json::{Value, json};
 use uuid::Uuid;
+
+use crate::cli::{Driver, OUTPUT_MAX_CHARS, Parsed, Reaction, truncate};
 
 /// The tools an agent may use without asking: the same set as the
 /// Kubernetes executor. The runner has no sandbox for Claude: the agent acts
 /// with the rights of the account that runs the runner.
 pub const ALLOWED_TOOLS: &str = "Read,Edit,Write,Glob,Grep,Bash,Agent";
-
-/// A tool result is cut to this many characters before it leaves the
-/// runner: matos keeps less, and a full output belongs in the run's journal.
-const OUTPUT_MAX_CHARS: usize = 4_000;
 
 /// Which Claude session a turn runs in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,24 +69,35 @@ pub fn user_message(prompt: &str) -> String {
     .to_string()
 }
 
-/// What one line of Claude's output means for the turn.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Parsed {
-    /// Claude opened, or resumed, its session.
-    Started {
-        cli_session_id: String,
-    },
-    Event(TurnEventKind),
-    /// The turn is over: Claude reports its result.
-    Finished {
-        ok: bool,
-        summary: Option<String>,
-        limit: Option<LimitKind>,
-    },
-    Limited {
-        kind: LimitKind,
-        resets_at: Option<DateTime<Utc>>,
-    },
+/// Claude's side of a turn: the prompt goes once, every line is parsed on
+/// its own.
+pub struct ClaudeDriver {
+    prompt: String,
+}
+
+impl ClaudeDriver {
+    pub fn new(prompt: &str) -> Self {
+        Self {
+            prompt: prompt.to_owned(),
+        }
+    }
+}
+
+impl Driver for ClaudeDriver {
+    fn name(&self) -> &'static str {
+        "Claude Code"
+    }
+
+    fn opening(&mut self) -> Vec<String> {
+        vec![user_message(&std::mem::take(&mut self.prompt))]
+    }
+
+    fn line(&mut self, line: &Value) -> Reaction {
+        Reaction {
+            send: Vec::new(),
+            parsed: parse(line),
+        }
+    }
 }
 
 pub fn parse(line: &Value) -> Vec<Parsed> {
@@ -210,13 +219,6 @@ fn result_text(content: &Value) -> String {
             .collect::<Vec<_>>()
             .join("\n"),
         _ => String::new(),
-    }
-}
-
-fn truncate(text: &str, max_chars: usize) -> String {
-    match text.char_indices().nth(max_chars) {
-        Some((cut, _)) => format!("{}…", &text[..cut]),
-        None => text.to_owned(),
     }
 }
 

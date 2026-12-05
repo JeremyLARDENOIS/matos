@@ -16,7 +16,8 @@ use tokio::{
 
 use crate::{
     bus::Bus,
-    claude::{self, ClaudeTurn, CliSession, Parsed},
+    claude::{self, ClaudeTurn, CliSession},
+    cli::Parsed,
     process,
     workspace::{self, Sessions},
 };

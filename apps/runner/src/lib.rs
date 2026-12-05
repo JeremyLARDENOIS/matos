@@ -3,6 +3,8 @@
 
 pub mod bus;
 pub mod claude;
+pub mod cli;
+pub mod codex;
 pub mod harness;
 pub mod process;
 pub mod turn;
