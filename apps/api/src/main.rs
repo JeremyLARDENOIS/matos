@@ -312,6 +312,7 @@ fn runner_settings(args: &AgentExecutorArgs) -> RunnerSettings {
         git_url_template: args.git_url_template.clone(),
         default_base_branch: args.default_base_branch.clone(),
         deadline_secs: args.turn_deadline_secs,
+        push: args.push,
     }
 }
 

@@ -21,8 +21,8 @@ use matos_core::{
     infrastructure::postgres,
 };
 use matos_runner_protocol::{
-    CommitRef, Harness, HarnessInfo, Outcome, RunnerAnnounced, RunnerId, SessionStarted,
-    TurnAccepted, TurnEvent, TurnEventKind, TurnFinished,
+    CommitRef, Harness, HarnessInfo, Outcome, PushReport, RunnerAnnounced, RunnerId,
+    SessionStarted, TurnAccepted, TurnEvent, TurnEventKind, TurnFinished,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -51,6 +51,7 @@ fn settings() -> RunnerSettings {
         git_url_template: "git@forge.test:{repository}.git".into(),
         default_base_branch: "main".into(),
         deadline_secs: 600,
+        push: true,
     }
 }
 
@@ -333,6 +334,7 @@ async fn the_runners_reports_run_the_turn_and_the_next_one_resumes_the_session()
     announce(&world, &runner_name()).await;
     let first = start(&world).await.unwrap();
     let (run_id, session_id) = (first.turn.run_id, first.turn.session_id);
+    assert!(first.turn.push, "the settings ask the runner to push");
     assert!(matches!(
         start(&world).await,
         Err(AgentRunError::Core(matos_common::CoreError::Conflict(_)))
@@ -407,9 +409,15 @@ async fn the_runners_reports_run_the_turn_and_the_next_one_resumes_the_session()
     assert_eq!(events[0].kind, RunEventKind::AssistantText);
     assert_eq!(events[0].payload["text"], "Je lis le code.");
 
+    let mut first_finished = finished(&first, Outcome::Completed);
+    first_finished.push = Some(PushReport {
+        branch: first.turn.workspace.branch.clone(),
+        pushed: false,
+        reason: Some("bloqué par le garde-fou : chemin sensible : deploy/x".into()),
+    });
     let done = world
         .usecase
-        .finish_runner_turn(&finished(&first, Outcome::Completed))
+        .finish_runner_turn(&first_finished)
         .await
         .unwrap()
         .unwrap();
@@ -418,6 +426,27 @@ async fn the_runners_reports_run_the_turn_and_the_next_one_resumes_the_session()
     let body = done.comment.clone().unwrap();
     assert!(body.starts_with("Le parser est en place."));
     assert!(body.contains("`abcdef0` feat(parser): parse the header"));
+    assert!(body.ends_with("non poussée : bloqué par le garde-fou : chemin sensible : deploy/x"));
+    assert_eq!(
+        done.notice,
+        Some(RunStreamNotice::Events {
+            run: run_id,
+            org: world.organization_id.0,
+            last: 3
+        })
+    );
+    let events = world
+        .usecase
+        .list_run_events(member(world.organization_id), first.run_id, 0, 100)
+        .await
+        .unwrap();
+    assert_eq!(events.last().unwrap().kind, RunEventKind::System);
+    assert!(
+        events.last().unwrap().payload["text"]
+            .as_str()
+            .unwrap()
+            .contains("non poussée")
+    );
     world.usecase.comment_finished_turn(&done).await.unwrap();
     assert_eq!(
         world

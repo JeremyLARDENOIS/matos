@@ -188,6 +188,8 @@ impl Consumer {
 
     /// The card comment, then the next turn when someone replied meanwhile.
     async fn after_turn(&self, done: &FinishedTurn) {
+        self.publish(done.notice.clone().into_iter().collect())
+            .await;
         if let Err(error) = self.usecase.comment_finished_turn(done).await {
             tracing::warn!(run_id = %done.run.id, %error, "the turn's comment was not posted");
         }

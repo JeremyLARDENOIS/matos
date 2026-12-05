@@ -60,6 +60,9 @@ pub struct RunnerSettings {
     pub default_base_branch: String,
     /// A turn running longer is stopped by its runner.
     pub deadline_secs: u32,
+    /// Runners push the session branch to the forge after a turn that
+    /// added commits, behind their guard.
+    pub push: bool,
 }
 
 impl RunnerSettings {
@@ -255,6 +258,7 @@ mod tests {
             git_url_template: "git@github.com:{repository}.git".into(),
             default_base_branch: "main".into(),
             deadline_secs: 3600,
+            push: true,
         };
         assert_eq!(
             settings.clone_url("acme/web"),

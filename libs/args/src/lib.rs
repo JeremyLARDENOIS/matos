@@ -585,6 +585,16 @@ pub struct AgentExecutorArgs {
         value_parser = clap::value_parser!(u32).range(1..)
     )]
     pub turn_deadline_secs: u32,
+
+    /// Runners push the session branch to the forge after a turn that added
+    /// commits, with their own git credentials and behind their guard.
+    #[arg(
+        long = "runner-push",
+        env = "RUNNER_PUSH",
+        default_value_t = true,
+        action = clap::ArgAction::Set
+    )]
+    pub push: bool,
 }
 
 #[cfg(test)]
@@ -623,6 +633,7 @@ mod tests {
             "git_url_template",
             "default_base_branch",
             "turn_deadline_secs",
+            "push",
         ]
         .into_iter()
         .fold(AgentExecutorCli::command(), |command, id| {
@@ -638,8 +649,10 @@ mod tests {
         assert_eq!(default.git_url_template, "git@github.com:{repository}.git");
         assert_eq!(default.default_base_branch, "main");
         assert_eq!(default.turn_deadline_secs, 3600);
+        assert!(default.push);
         let runner = executor_from(&["bin", "--agent-executor", "runner"]);
         assert_eq!(runner.executor, AgentExecutor::Runner);
+        assert!(!executor_from(&["bin", "--runner-push", "false"]).push);
     }
 
     #[test]

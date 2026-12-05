@@ -37,7 +37,7 @@ use crate::{
             Runner, RunnerSettings,
             ports::RunnerRepository,
             runner_harness_of,
-            turn::{TurnEventEffect, effect_of, finished_comment, limited_text},
+            turn::{TurnEventEffect, effect_of, finished_comment, limited_text, push_text},
         },
         session::{
             Session, SessionOwner, SessionStatus,
@@ -75,6 +75,8 @@ pub struct FinishedTurn {
     pub card_id: CardId,
     pub actor: Option<String>,
     pub comment: Option<String>,
+    /// The push's note in the run's thread, to show live.
+    pub notice: Option<RunStreamNotice>,
 }
 
 /// Where a turn's thread stands: live text goes after `last_seq`.
@@ -357,7 +359,7 @@ impl MatosUseCase {
                 limits: Limits {
                     deadline_secs: settings.deadline_secs,
                 },
-                push: false,
+                push: settings.push,
             },
         }))
     }
@@ -544,7 +546,7 @@ impl MatosUseCase {
     /// Ends the turn as the runner reports it. `None` when the run already
     /// ended: cancelled from the console, failed by the liveness check, or
     /// this report is a duplicate.
-    #[transactional(run, session, crew_agent, emitter)]
+    #[transactional(run, session, crew_agent, run_event, emitter)]
     pub async fn finish_runner_turn(
         &self,
         finished: &TurnFinished,
@@ -608,15 +610,31 @@ impl MatosUseCase {
             .map(|agent| actor_of(agent.slug.as_str()));
         let comment = match finished.outcome {
             Outcome::Cancelled => None,
-            Outcome::Completed | Outcome::Failed => {
-                finished_comment(summary, &session.branch, &finished.commits)
+            Outcome::Completed | Outcome::Failed => finished_comment(
+                summary,
+                &session.branch,
+                &finished.commits,
+                finished.push.as_ref(),
+            ),
+        };
+        let notice = match &finished.push {
+            Some(push) => {
+                system_event(
+                    run_event_repository,
+                    organization_id,
+                    run_id,
+                    push_text(push),
+                )
+                .await?
             }
+            None => None,
         };
         Ok(Some(FinishedTurn {
             run,
             card_id,
             actor,
             comment,
+            notice,
         }))
     }
 

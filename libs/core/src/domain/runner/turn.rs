@@ -1,7 +1,7 @@
 //! What a runner's report of a turn becomes in matos: the run's thread
 //! (`run_events`), its live text, and the comment on the card.
 
-use matos_runner_protocol::{CommitRef, LimitKind, TurnEventKind};
+use matos_runner_protocol::{CommitRef, LimitKind, PushReport, TurnEventKind};
 
 use crate::domain::run::event::{RunEventDraft, TEXT_MAX_CHARS, TOOL_FIELD_MAX_CHARS};
 
@@ -89,12 +89,33 @@ pub fn limited_text(kind: LimitKind, resets_at: Option<chrono::DateTime<chrono::
     }
 }
 
+/// Whether the session branch reached the forge after the turn.
+pub fn push_text(push: &PushReport) -> String {
+    if push.pushed {
+        format!("Branche `{}` poussée sur la forge.", push.branch)
+    } else {
+        let reason = push
+            .reason
+            .as_deref()
+            .map(str::trim)
+            .filter(|reason| !reason.is_empty())
+            .unwrap_or("raison inconnue");
+        format!(
+            "Branche `{}` non poussée : {}",
+            push.branch,
+            truncate_chars(reason, TOOL_FIELD_MAX_CHARS)
+        )
+    }
+}
+
 /// The comment the agent leaves on the card when its turn ends: its last
-/// words, then what it committed on the session's branch.
+/// words, what it committed on the session's branch, and whether the branch
+/// was pushed.
 pub fn finished_comment(
     summary: Option<&str>,
     branch: &str,
     commits: &[CommitRef],
+    push: Option<&PushReport>,
 ) -> Option<String> {
     let mut body = summary
         .map(str::trim)
@@ -119,6 +140,12 @@ pub fn finished_comment(
                 commits.len() - COMMITS_LISTED_MAX
             ));
         }
+    }
+    if let Some(push) = push {
+        if !body.is_empty() {
+            body.push_str("\n\n");
+        }
+        body.push_str(&push_text(push));
     }
     (!body.is_empty()).then_some(body)
 }
@@ -231,14 +258,42 @@ mod tests {
             subject: "feat: hello".into(),
         }];
         assert_eq!(
-            finished_comment(Some(" Fait. "), "matos/x", &commits).as_deref(),
+            finished_comment(Some(" Fait. "), "matos/x", &commits, None).as_deref(),
             Some("Fait.\n\nCommits sur `matos/x` :\n- `abcdef0` feat: hello")
         );
         assert_eq!(
-            finished_comment(None, "matos/x", &commits).as_deref(),
+            finished_comment(None, "matos/x", &commits, None).as_deref(),
             Some("Commits sur `matos/x` :\n- `abcdef0` feat: hello")
         );
-        assert_eq!(finished_comment(Some("  "), "matos/x", &[]), None);
+        assert_eq!(finished_comment(Some("  "), "matos/x", &[], None), None);
+    }
+
+    #[test]
+    fn the_comment_ends_with_the_push() {
+        let commits = vec![CommitRef {
+            sha: "abcdef0123".into(),
+            subject: "feat: hello".into(),
+        }];
+        let pushed = PushReport {
+            branch: "matos/x".into(),
+            pushed: true,
+            reason: None,
+        };
+        assert_eq!(
+            finished_comment(Some("Fait."), "matos/x", &commits, Some(&pushed)).as_deref(),
+            Some(
+                "Fait.\n\nCommits sur `matos/x` :\n- `abcdef0` feat: hello\n\nBranche `matos/x` poussée sur la forge."
+            )
+        );
+        let blocked = PushReport {
+            branch: "matos/x".into(),
+            pushed: false,
+            reason: Some("bloqué par le garde-fou : chemin sensible : deploy/x".into()),
+        };
+        assert_eq!(
+            push_text(&blocked),
+            "Branche `matos/x` non poussée : bloqué par le garde-fou : chemin sensible : deploy/x"
+        );
     }
 
     #[test]
