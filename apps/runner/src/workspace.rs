@@ -149,6 +149,39 @@ pub async fn commits_since(
         .collect())
 }
 
+/// Whether the working copy has changes not committed, untracked files
+/// included.
+pub async fn is_dirty(repository: &Path) -> Result<bool, WorkspaceError> {
+    Ok(!git(Some(repository), &["status", "--porcelain"])
+        .await?
+        .is_empty())
+}
+
+/// Where the session branch left `base_branch`, as the clone knows it; the
+/// base branch's name when git cannot tell.
+pub async fn fork_point(repository: &Path, base_branch: &str) -> String {
+    for base in [format!("origin/{base_branch}"), base_branch.to_owned()] {
+        if let Ok(sha) = git(Some(repository), &["merge-base", &base, "HEAD"]).await
+            && !sha.is_empty()
+        {
+            return sha;
+        }
+    }
+    format!("origin/{base_branch}")
+}
+
+/// Puts the working copy back on `branch` at `head`, as it was, and drops
+/// what was added since: what a reviewer must not have left behind.
+pub async fn restore(repository: &Path, branch: &str, head: &str) -> Result<(), WorkspaceError> {
+    git(
+        Some(repository),
+        &["checkout", "--force", "-B", branch, head],
+    )
+    .await?;
+    git(Some(repository), &["clean", "-fd"]).await?;
+    Ok(())
+}
+
 pub async fn current_branch(repository: &Path) -> Result<Option<String>, WorkspaceError> {
     match git(
         Some(repository),

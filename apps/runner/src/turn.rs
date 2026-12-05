@@ -6,7 +6,8 @@ use std::{future::Future, path::PathBuf, process::Stdio, sync::Arc, time::Durati
 
 use matos_runner_protocol::{
     Harness, LimitKind, Outcome, PushReport, RunnerEvent, RunnerId, SessionIntegrate,
-    SessionStarted, TurnAccepted, TurnEvent, TurnEventKind, TurnFinished, TurnLimited, TurnStart,
+    SessionStarted, TurnAccepted, TurnEvent, TurnEventKind, TurnFinished, TurnLimited, TurnRole,
+    TurnStart,
 };
 use serde_json::Value;
 use tokio::{
@@ -69,6 +70,24 @@ pub struct Context<E = Bus> {
 const RUNNER_INSTRUCTIONS: &str = "You work in a git repository, on the branch the runner prepared for this session. \
 Commit your work on this branch with clear messages, following the repository's conventions. \
 Do not push, do not switch branches, and do not rewrite commits that are already there.";
+
+/// Standing instructions for a reviewer's turn, before matos's own; `{base}`
+/// is where the session branch left its base branch.
+const REVIEWER_INSTRUCTIONS: &str = "You are the reviewer of this session's work, not its author. \
+The working copy is the author's: do not modify, create or delete any file, do not commit, do not push, \
+do not switch branches. Anything you change is thrown away and fails the review. \
+Review the committed changes of `git diff {base}...HEAD` (see also `git log {base}..HEAD`) against the task \
+in the prompt and its acceptance criteria: correctness, security, tests, and the repository's own conventions. \
+Read the files for context and run the tests if useful. Report only real, precise and verifiable problems. \
+End your last message with exactly one fenced ```json block, the last of the message, of this form: \
+{\"verdict\": \"approved\" or \"changes_requested\", \"summary\": \"one or two sentences\", \
+\"objections\": [{\"file\": \"relative/path\", \"line\": 12, \"text\": \"what is wrong and how to check it is fixed\"}], \
+\"criteria\": [{\"text\": \"the acceptance criterion\", \"met\": true or false}]}. \
+\"approved\" has no objections; \"changes_requested\" has at least one. \"line\" may be null. \
+List every acceptance criterion of the task in \"criteria\", marked met only if you checked it.";
+
+/// What a reviewer's working copy must be before its turn.
+const DIRTY_REFUSAL: &str = "la copie de travail a des modifications non commitées : la relecture ne porte que sur le travail commité. Demandez à l'agent de les commiter, puis relancez la relecture.";
 
 pub async fn run<E: Events>(
     context: Arc<Context<E>>,
@@ -230,6 +249,18 @@ async fn run_cli<E: Events>(
     cancel: watch::Receiver<bool>,
 ) -> Finish {
     let _session = context.sessions.lock(start.session_id).await;
+    let review = start.role == TurnRole::Reviewer;
+    if review
+        && !context
+            .sessions
+            .repository(start.session_id)
+            .join(".git")
+            .exists()
+    {
+        return Finish::failed(
+            "la copie de travail de la session n'existe pas sur ce runner : rien à relire",
+        );
+    }
     let repository = match context
         .sessions
         .prepare(start.session_id, &start.workspace)
@@ -242,9 +273,19 @@ async fn run_cli<E: Events>(
     let repository = tokio::fs::canonicalize(&repository)
         .await
         .unwrap_or(repository);
+    if review {
+        match workspace::is_dirty(&repository).await {
+            Ok(false) => {}
+            Ok(true) => return Finish::failed(DIRTY_REFUSAL),
+            Err(error) => return Finish::failed(format!("reading the working copy: {error}")),
+        }
+    }
     let before = workspace::head(&repository).await.ok().flatten();
+    // A reviewer's CLI session is neither resumed nor recorded: the next
+    // author's turn resumes the author's.
     let session_file = repository
         .parent()
+        .filter(|_| !review)
         .map(|session| session.join(CLI_SESSION_FILE));
     let recorded = match &session_file {
         Some(file) => tokio::fs::read_to_string(file)
@@ -253,15 +294,26 @@ async fn run_cli<E: Events>(
             .and_then(|text| Recorded::parse(&text)),
         None => None,
     };
-    let resume = resumed(start, recorded.as_ref());
+    let resume = if review {
+        None
+    } else {
+        resumed(start, recorded.as_ref())
+    };
+    let standing = if review {
+        let base = workspace::fork_point(&repository, &start.workspace.base_branch).await;
+        REVIEWER_INSTRUCTIONS.replace("{base}", &base)
+    } else {
+        RUNNER_INSTRUCTIONS.to_owned()
+    };
     let instructions = match &start.instructions {
-        Some(own) => format!("{RUNNER_INSTRUCTIONS}\n\n{own}"),
-        None => RUNNER_INSTRUCTIONS.to_owned(),
+        Some(own) => format!("{standing}\n\n{own}"),
+        None => standing,
     };
 
     let (mut command, driver): (_, Box<dyn Driver>) = match start.harness {
         Harness::Claude => {
             let session = match resume {
+                None if review => CliSession::Ephemeral,
                 Some(id) => CliSession::Resume(id),
                 // matos's id names the session's first Claude session; once
                 // taken, by Claude or before a switch of CLI, a new one is
@@ -275,6 +327,7 @@ async fn run_cli<E: Events>(
                     session: &session,
                     model: start.model.as_deref(),
                     instructions: &instructions,
+                    read_only: review,
                 }))
                 .env("DISABLE_AUTOUPDATER", "1");
             (command, Box::new(ClaudeDriver::new(&start.prompt)))
@@ -282,7 +335,7 @@ async fn run_cli<E: Events>(
         Harness::Codex => {
             let cwd = repository.to_string_lossy().into_owned();
             let mut command = process::command(&context.codex, &repository);
-            command.args(codex::arguments(&cwd));
+            command.args(codex::arguments(&cwd, review));
             let driver = CodexDriver::new(CodexTurn {
                 cwd,
                 model: start.model.clone(),
@@ -291,6 +344,7 @@ async fn run_cli<E: Events>(
                 ),
                 prompt: start.prompt.clone(),
                 resume,
+                read_only: review,
             });
             (command, Box::new(driver))
         }
@@ -309,6 +363,12 @@ async fn run_cli<E: Events>(
         session_file.as_deref(),
     )
     .await;
+    if review && let Some(reason) = left_behind(&repository, start, before.as_deref()).await {
+        return Finish {
+            head: before,
+            ..Finish::failed(reason)
+        };
+    }
     let after = workspace::head(&repository).await.ok().flatten();
     let commits = workspace::commits_since(&repository, before.as_deref())
         .await
@@ -335,7 +395,7 @@ async fn run_cli<E: Events>(
         ),
     };
     // Whatever the outcome, commits made are worth keeping on the forge.
-    let push = if start.push && !commits.is_empty() {
+    let push = if start.push && !review && !commits.is_empty() {
         Some(
             publish::push_session(
                 &repository,
@@ -355,6 +415,35 @@ async fn run_cli<E: Events>(
         commits,
         push,
     }
+}
+
+/// Why a reviewer's turn fails when it changed the working copy, once the
+/// copy is put back as the author left it; `None` when it changed nothing.
+async fn left_behind(
+    repository: &std::path::Path,
+    start: &TurnStart,
+    before: Option<&str>,
+) -> Option<String> {
+    let head = workspace::head(repository).await.ok().flatten();
+    let branch = workspace::current_branch(repository).await.ok().flatten();
+    let dirty = workspace::is_dirty(repository).await.unwrap_or(true);
+    if head.as_deref() == before
+        && branch.as_deref() == Some(start.workspace.branch.as_str())
+        && !dirty
+    {
+        return None;
+    }
+    let restored = match before {
+        Some(before) => workspace::restore(repository, &start.workspace.branch, before)
+            .await
+            .map_err(|error| error.to_string()),
+        None => Err("the branch had no commit".to_owned()),
+    };
+    tracing::warn!(run_id = %start.run_id, restored = restored.is_ok(), "a reviewer changed the working copy");
+    Some(match restored {
+        Ok(()) => "le relecteur a modifié la copie de travail : ses changements ont été annulés et la relecture n'est pas retenue".to_owned(),
+        Err(error) => format!("le relecteur a modifié la copie de travail, qui n'a pas pu être remise en état ({error}) : vérifiez-la avant le prochain tour"),
+    })
 }
 
 /// How the CLI's run ended.
@@ -434,6 +523,8 @@ async fn drive<E: Events>(
                 }
                 for parsed in reaction.parsed {
                     match parsed {
+                        // A reviewer's CLI session is not the session's.
+                        Parsed::Started { .. } if start.role == TurnRole::Reviewer => {}
                         Parsed::Started { cli_session_id } => {
                             if let Some(file) = session_file
                                 && let Err(error) = tokio::fs::write(
@@ -897,6 +988,259 @@ cat > /dev/null
         let thread: Value = serde_json::from_str(sent.lines().nth(2).unwrap()).unwrap();
         assert_eq!(thread["method"], "thread/resume");
         assert_eq!(thread["params"]["threadId"], "thr-1");
+    }
+
+    /// The handshake of a reviewer's thread: Codex applies its read-only
+    /// sandbox.
+    fn review_handshake() -> String {
+        let writable =
+            r#""sandbox":{"type":"workspaceWrite","writableRoots":[],"networkAccess":false}"#;
+        assert!(HANDSHAKE.contains(writable));
+        HANDSHAKE.replace(
+            writable,
+            r#""sandbox":{"type":"readOnly","networkAccess":false}"#,
+        )
+    }
+
+    /// A reviewer that reads, then gives its verdict; `act` runs in the
+    /// working copy before it answers.
+    fn review_script(act: &str) -> String {
+        format!(
+            "{}{act}\n{}",
+            review_handshake(),
+            r#"printf '%s\n' '{"method":"item/completed","params":{"threadId":"thr-1","turnId":"turn-1","completedAtMs":3,"item":{"type":"agentMessage","id":"m1","text":"Relu.\n```json\n{\"verdict\":\"approved\",\"objections\":[]}\n```"}}}'
+echo '{"method":"turn/completed","params":{"threadId":"thr-1","turn":{"id":"turn-1","items":[],"status":"completed","error":null}}}'
+cat > /dev/null
+"#
+        )
+    }
+
+    fn reviewer_start(origin: &str, session_id: Uuid) -> TurnStart {
+        let mut start = codex_start(origin, session_id);
+        start.role = TurnRole::Reviewer;
+        start.prompt = "Relis le travail".into();
+        // Asked by mistake: a reviewer never pushes.
+        start.push = true;
+        start
+    }
+
+    /// A session whose author committed once, with Codex.
+    async fn authored() -> (Arc<Context<Recorder>>, PathBuf, String, Uuid) {
+        let (context, bin, origin) = runner(&format!("{HANDSHAKE}{ONE_TURN}")).await;
+        let session_id = Uuid::now_v7();
+        let (_cancel, cancelled) = watch::channel(false);
+        run(
+            Arc::clone(&context),
+            codex_start(&origin, session_id),
+            cancelled,
+        )
+        .await;
+        assert_eq!(last_finish(&context).await.outcome, Outcome::Completed);
+        tokio::fs::remove_file(bin.join("stdin")).await.unwrap();
+        tokio::fs::remove_file(bin.join("args")).await.unwrap();
+        (context, bin, origin, session_id)
+    }
+
+    async fn review(context: &Arc<Context<Recorder>>, bin: &Path, script: &str, start: TurnStart) {
+        tokio::fs::write(bin.join("codex"), script).await.unwrap();
+        let before = context.bus.events().len();
+        let (_cancel, cancelled) = watch::channel(false);
+        run(Arc::clone(context), start, cancelled).await;
+        assert!(
+            !context.bus.events()[before..]
+                .iter()
+                .any(|event| matches!(event, RunnerEvent::SessionStarted(_))),
+            "a reviewer's CLI session is never reported as the session's"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_codex_reviewer_reads_only_in_a_fresh_thread_and_records_nothing() {
+        let (context, bin, origin, session_id) = authored().await;
+        let repository = context.sessions.repository(session_id);
+        let head = workspace::head(&repository).await.unwrap();
+
+        review(
+            &context,
+            &bin,
+            &review_script(""),
+            reviewer_start(&origin, session_id),
+        )
+        .await;
+
+        let finished = last_finish(&context).await;
+        assert_eq!(finished.outcome, Outcome::Completed);
+        assert!(
+            finished
+                .summary
+                .unwrap()
+                .contains(r#""verdict":"approved""#)
+        );
+        assert!(finished.commits.is_empty());
+        assert_eq!(finished.push, None, "a reviewer never pushes");
+        assert_eq!(finished.head, head);
+        let arguments = tokio::fs::read_to_string(bin.join("args")).await.unwrap();
+        assert!(arguments.contains("sandbox_mode=\"read-only\""));
+        assert!(!arguments.contains("workspace-write"));
+        let sent: Vec<Value> = tokio::fs::read_to_string(bin.join("stdin"))
+            .await
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(
+            sent[2]["method"], "thread/start",
+            "the author's thread is not resumed"
+        );
+        assert_eq!(sent[2]["params"]["sandbox"], "read-only");
+        assert_eq!(sent[2]["params"]["ephemeral"], true);
+        let instructions = sent[2]["params"]["developerInstructions"].as_str().unwrap();
+        assert!(instructions.starts_with("You are the reviewer"));
+        assert!(!instructions.contains("{base}"));
+        assert_eq!(
+            tokio::fs::read_to_string(repository.parent().unwrap().join(CLI_SESSION_FILE))
+                .await
+                .unwrap(),
+            "codex:thr-1",
+            "the author's CLI session stays the one to resume"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reviewer_is_refused_a_working_copy_with_uncommitted_changes() {
+        let (context, bin, origin, session_id) = authored().await;
+        let repository = context.sessions.repository(session_id);
+        tokio::fs::write(repository.join("brouillon.txt"), "pas commité")
+            .await
+            .unwrap();
+
+        review(
+            &context,
+            &bin,
+            &review_script(""),
+            reviewer_start(&origin, session_id),
+        )
+        .await;
+
+        let finished = last_finish(&context).await;
+        assert_eq!(finished.outcome, Outcome::Failed);
+        assert_eq!(finished.summary.as_deref(), Some(DIRTY_REFUSAL));
+        assert!(
+            !bin.join("args").exists(),
+            "the CLI is not started on a dirty copy"
+        );
+        assert!(
+            repository.join("brouillon.txt").exists(),
+            "nothing is thrown away"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reviewer_that_changes_the_copy_fails_and_its_changes_are_undone() {
+        let (context, bin, origin, session_id) = authored().await;
+        let repository = context.sessions.repository(session_id);
+        let head = workspace::head(&repository).await.unwrap();
+
+        review(
+            &context,
+            &bin,
+            &review_script(
+                r#"echo corrigé > hello.txt
+echo neuf > neuf.txt
+git add -A
+git -c user.name=t -c user.email=t@t commit --quiet -m "fix: by the reviewer""#,
+            ),
+            reviewer_start(&origin, session_id),
+        )
+        .await;
+
+        let finished = last_finish(&context).await;
+        assert_eq!(finished.outcome, Outcome::Failed);
+        assert!(finished.summary.unwrap().contains("annulés"));
+        assert!(finished.commits.is_empty());
+        assert_eq!(workspace::head(&repository).await.unwrap(), head);
+        assert!(!workspace::is_dirty(&repository).await.unwrap());
+        assert!(!repository.join("neuf.txt").exists());
+        assert_eq!(
+            tokio::fs::read_to_string(repository.join("hello.txt"))
+                .await
+                .unwrap(),
+            "bonjour\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_claude_reviewer_has_only_reading_tools_and_a_session_nobody_resumes() {
+        let (context, bin, origin, session_id) = authored().await;
+        let claude = bin.join("claude");
+        tokio::fs::write(
+            &claude,
+            r#"#!/bin/sh
+dir=$(dirname "$0")
+printf '%s\n' "$@" > "$dir/claude-args"
+read -r line
+echo '{"type":"system","subtype":"init","session_id":"relecteur-1"}'
+echo '{"type":"result","subtype":"success","is_error":false,"result":"Relu.","usage":{}}'
+"#,
+        )
+        .await
+        .unwrap();
+        let mut permissions = tokio::fs::metadata(&claude).await.unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+        tokio::fs::set_permissions(&claude, permissions)
+            .await
+            .unwrap();
+        let context = Arc::new(Context {
+            runner: context.runner.clone(),
+            bus: Recorder::default(),
+            sessions: context.sessions.clone(),
+            claude,
+            codex: context.codex.clone(),
+            gh: context.gh.clone(),
+        });
+        let mut start = reviewer_start(&origin, session_id);
+        start.harness = Harness::Claude;
+        // The author's session, sent back by matos: a reviewer ignores it.
+        start.cli_session_id = Some("thr-1".into());
+        let (_cancel, cancelled) = watch::channel(false);
+
+        run(Arc::clone(&context), start, cancelled).await;
+
+        let finished = last_finish(&context).await;
+        assert_eq!(finished.outcome, Outcome::Completed);
+        assert_eq!(finished.summary.as_deref(), Some("Relu."));
+        assert!(
+            !context
+                .bus
+                .events()
+                .iter()
+                .any(|event| matches!(event, RunnerEvent::SessionStarted(_)))
+        );
+        let arguments: Vec<String> = tokio::fs::read_to_string(bin.join("claude-args"))
+            .await
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        let pair = |a: &str, b: &str| arguments.windows(2).any(|w| w == [a, b]);
+        assert!(pair("--permission-mode", "dontAsk"));
+        assert!(pair("--tools", claude::REVIEW_TOOLS));
+        assert!(arguments.contains(&"--no-session-persistence".to_owned()));
+        assert!(!arguments.contains(&"--resume".to_owned()));
+        assert!(!arguments.contains(&"--session-id".to_owned()));
+        assert_eq!(
+            tokio::fs::read_to_string(
+                context
+                    .sessions
+                    .repository(session_id)
+                    .parent()
+                    .unwrap()
+                    .join(CLI_SESSION_FILE)
+            )
+            .await
+            .unwrap(),
+            "codex:thr-1"
+        );
     }
 
     async fn started(context: &Context<Recorder>) {

@@ -35,11 +35,28 @@ pub struct CodexTurn {
     pub prompt: String,
     /// The thread to resume, `None` for a new one.
     pub resume: Option<String>,
+    /// A reviewer's turn: Codex's read-only sandbox, in a thread Codex does
+    /// not keep, so nothing can resume it in place of the author's.
+    pub read_only: bool,
 }
 
 /// The arguments of `codex app-server`. The sandbox is set here, for the
-/// whole server, and again on the thread and the turn.
-pub fn arguments(cwd: &str) -> Vec<String> {
+/// whole server, and again on the thread and the turn. A reviewer reads
+/// only: the working copy, `.git` included, stays as the author left it.
+pub fn arguments(cwd: &str, read_only: bool) -> Vec<String> {
+    if read_only {
+        return [
+            "app-server",
+            "--stdio",
+            "-c",
+            "sandbox_mode=\"read-only\"",
+            "-c",
+            "approval_policy=\"never\"",
+        ]
+        .iter()
+        .map(|argument| (*argument).to_owned())
+        .collect();
+    }
     let git = Value::String(git_dir(cwd)).to_string();
     [
         "app-server",
@@ -128,7 +145,12 @@ impl CodexDriver {
         let mut params = Map::new();
         params.insert("cwd".into(), json!(self.turn.cwd));
         params.insert("approvalPolicy".into(), json!("never"));
-        params.insert("sandbox".into(), json!("workspace-write"));
+        if self.turn.read_only {
+            params.insert("sandbox".into(), json!("read-only"));
+            params.insert("ephemeral".into(), json!(true));
+        } else {
+            params.insert("sandbox".into(), json!("workspace-write"));
+        }
         params.insert(
             "developerInstructions".into(),
             json!(self.turn.instructions),
@@ -156,14 +178,16 @@ impl CodexDriver {
         );
         params.insert("cwd".into(), json!(self.turn.cwd));
         params.insert("approvalPolicy".into(), json!("never"));
-        params.insert(
-            "sandboxPolicy".into(),
+        let sandbox = if self.turn.read_only {
+            json!({"type": "readOnly", "networkAccess": false})
+        } else {
             json!({
                 "type": "workspaceWrite",
                 "writableRoots": [git_dir(&self.turn.cwd)],
                 "networkAccess": false,
-            }),
-        );
+            })
+        };
+        params.insert("sandboxPolicy".into(), sandbox);
         if let Some(model) = &self.turn.model {
             params.insert("model".into(), json!(model));
         }
@@ -239,10 +263,13 @@ impl CodexDriver {
 
     fn thread_opened(&mut self, result: &Value) -> Reaction {
         let sandbox = &result["sandbox"];
-        if result["approvalPolicy"] != "never"
-            || sandbox["type"] != "workspaceWrite"
-            || sandbox["networkAccess"] != false
-        {
+        let applied = if self.turn.read_only {
+            // Codex may leave out a closed network, its default.
+            sandbox["type"] == "readOnly" && sandbox["networkAccess"] != true
+        } else {
+            sandbox["type"] == "workspaceWrite" && sandbox["networkAccess"] == false
+        };
+        if result["approvalPolicy"] != "never" || !applied {
             return self.fail(format!(
                 "Codex did not apply the runner's sandbox (approval policy {}, sandbox {})",
                 result["approvalPolicy"], sandbox
@@ -621,6 +648,7 @@ mod tests {
             instructions: "Commit on the branch.".into(),
             prompt: "Ajoute un test".into(),
             resume: resume.map(str::to_owned),
+            read_only: false,
         }
     }
 
@@ -665,7 +693,7 @@ mod tests {
 
     #[test]
     fn the_server_runs_sandboxed_without_network_nor_approvals() {
-        let arguments = arguments(CWD);
+        let arguments = arguments(CWD, false);
         assert_eq!(arguments[..2], ["app-server", "--stdio"]);
         for setting in [
             "sandbox_mode=\"workspace-write\"",
@@ -682,7 +710,7 @@ mod tests {
 
     #[test]
     fn a_path_is_quoted_as_a_toml_string() {
-        let arguments = arguments("/tmp/a \"b\"");
+        let arguments = arguments("/tmp/a \"b\"", false);
         assert_eq!(
             arguments.last().unwrap(),
             "sandbox_workspace_write.writable_roots=[\"/tmp/a \\\"b\\\"/.git\"]"
@@ -750,6 +778,49 @@ mod tests {
         assert_eq!(
             turn["params"]["sandboxPolicy"],
             json!({"type": "workspaceWrite", "writableRoots": [format!("{CWD}/.git")], "networkAccess": false})
+        );
+    }
+
+    #[test]
+    fn a_reviewer_reads_only_in_a_thread_codex_does_not_keep() {
+        let arguments = arguments(CWD, true);
+        assert!(
+            arguments
+                .windows(2)
+                .any(|w| w == ["-c", "sandbox_mode=\"read-only\""])
+        );
+        assert!(!arguments.iter().any(|a| a.contains("workspace")));
+        let mut review = turn(None, None);
+        review.read_only = true;
+        let mut driver = CodexDriver::new(review);
+        driver.opening();
+        let [_, thread] = sent(&driver.line(&json!({"id": INITIALIZE, "result": {}})))
+            .try_into()
+            .unwrap();
+        assert_eq!(thread["method"], "thread/start");
+        assert_eq!(thread["params"]["sandbox"], "read-only");
+        assert_eq!(thread["params"]["ephemeral"], true);
+        assert_eq!(thread["params"]["approvalPolicy"], "never");
+
+        let mut writable = thread_result(THREAD_ID);
+        let mut refused = CodexDriver::new(turn(None, None));
+        refused.turn.read_only = true;
+        refused.opening();
+        refused.line(&json!({"id": INITIALIZE, "result": {}}));
+        assert!(
+            matches!(
+                refused.line(&writable).parsed.as_slice(),
+                [Parsed::Finished { ok: false, .. }]
+            ),
+            "a writable thread is refused to a reviewer"
+        );
+
+        writable["result"]["sandbox"] = json!({"type": "readOnly", "networkAccess": false});
+        let [turn] = sent(&driver.line(&writable)).try_into().unwrap();
+        assert_eq!(turn["method"], "turn/start");
+        assert_eq!(
+            turn["params"]["sandboxPolicy"],
+            json!({"type": "readOnly", "networkAccess": false})
         );
     }
 

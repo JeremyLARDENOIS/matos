@@ -14,6 +14,12 @@ use crate::cli::{Driver, OUTPUT_MAX_CHARS, Parsed, Reaction, truncate};
 /// with the rights of the account that runs the runner.
 pub const ALLOWED_TOOLS: &str = "Read,Edit,Write,Glob,Grep,Bash,Agent";
 
+/// The tools a reviewer may use: it reads, searches and runs commands
+/// (tests, `git diff`), and has no tool to edit a file. Claude has no
+/// sandbox, so a command can still write: the runner checks the working copy
+/// after the review and throws away whatever changed.
+pub const REVIEW_TOOLS: &str = "Read,Glob,Grep,Bash";
+
 /// Which Claude session a turn runs in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CliSession {
@@ -21,15 +27,38 @@ pub enum CliSession {
     /// can resume it.
     New(Uuid),
     Resume(String),
+    /// A reviewer's turn: a new session, never saved, so nothing can resume
+    /// it in place of the author's.
+    Ephemeral,
 }
 
 pub struct ClaudeTurn<'a> {
     pub session: &'a CliSession,
     pub model: Option<&'a str>,
     pub instructions: &'a str,
+    /// A reviewer's turn: only the reading tools exist, and any other is
+    /// refused without asking.
+    pub read_only: bool,
 }
 
 pub fn arguments(turn: &ClaudeTurn<'_>) -> Vec<String> {
+    let permissions: &[&str] = if turn.read_only {
+        &[
+            "--permission-mode",
+            "dontAsk",
+            "--tools",
+            REVIEW_TOOLS,
+            "--allowedTools",
+            REVIEW_TOOLS,
+        ]
+    } else {
+        &[
+            "--permission-mode",
+            "acceptEdits",
+            "--allowedTools",
+            ALLOWED_TOOLS,
+        ]
+    };
     let mut arguments: Vec<String> = [
         "-p",
         "--input-format",
@@ -38,13 +67,10 @@ pub fn arguments(turn: &ClaudeTurn<'_>) -> Vec<String> {
         "stream-json",
         "--verbose",
         "--include-partial-messages",
-        "--permission-mode",
-        "acceptEdits",
-        "--allowedTools",
-        ALLOWED_TOOLS,
-        "--append-system-prompt",
     ]
     .iter()
+    .chain(permissions)
+    .chain(&["--append-system-prompt"])
     .map(|argument| (*argument).to_owned())
     .collect();
     arguments.push(turn.instructions.to_owned());
@@ -54,6 +80,7 @@ pub fn arguments(turn: &ClaudeTurn<'_>) -> Vec<String> {
     match turn.session {
         CliSession::New(id) => arguments.extend(["--session-id".to_owned(), id.to_string()]),
         CliSession::Resume(id) => arguments.extend(["--resume".to_owned(), id.clone()]),
+        CliSession::Ephemeral => arguments.push("--no-session-persistence".to_owned()),
     }
     arguments
 }
@@ -233,6 +260,7 @@ mod tests {
             session: &CliSession::New(id),
             model: None,
             instructions: "Commit on the branch.",
+            read_only: false,
         });
         assert!(
             first
@@ -250,6 +278,7 @@ mod tests {
             session: &CliSession::Resume("abc".into()),
             model: Some("claude-sonnet-5-5"),
             instructions: "",
+            read_only: false,
         });
         assert!(next.windows(2).any(|w| w == ["--resume", "abc"]));
         assert!(
@@ -257,6 +286,35 @@ mod tests {
                 .any(|w| w == ["--model", "claude-sonnet-5-5"])
         );
         assert!(!next.contains(&"--session-id".to_owned()));
+        assert!(
+            next.windows(2)
+                .any(|w| w == ["--permission-mode", "acceptEdits"])
+        );
+    }
+
+    #[test]
+    fn a_reviewer_reads_only_in_a_session_nobody_resumes() {
+        let review = arguments(&ClaudeTurn {
+            session: &CliSession::Ephemeral,
+            model: None,
+            instructions: "Review.",
+            read_only: true,
+        });
+
+        let pair = |a: &str, b: &str| review.windows(2).any(|w| w == [a, b]);
+        assert!(pair("--permission-mode", "dontAsk"));
+        assert!(pair("--tools", "Read,Glob,Grep,Bash"));
+        assert!(pair("--allowedTools", "Read,Glob,Grep,Bash"));
+        assert!(pair("--append-system-prompt", "Review."));
+        assert!(review.contains(&"--no-session-persistence".to_owned()));
+        for absent in ["--session-id", "--resume", "acceptEdits", ALLOWED_TOOLS] {
+            assert!(!review.contains(&absent.to_owned()), "{absent}");
+        }
+        assert!(
+            !REVIEW_TOOLS
+                .split(',')
+                .any(|tool| ["Edit", "Write", "NotebookEdit", "Agent"].contains(&tool))
+        );
     }
 
     #[test]
