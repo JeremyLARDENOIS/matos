@@ -8,7 +8,7 @@ use chrono::Utc;
 use matos_bus_iggy::runner::{RunnerEventBatch, RunnerEvents};
 use matos_common::{CoreError, RunId};
 use matos_core::{
-    FinishedTurn, MatosUseCase,
+    FinishedTurn, MatosUseCase, QueuedTurn,
     domain::{
         run::stream::RunStreamNotice,
         runner::turn::{TurnEventEffect, effect_of},
@@ -200,7 +200,8 @@ impl Consumer {
         }
     }
 
-    /// The card comment, then the next turn when someone replied meanwhile.
+    /// The card comment, then the next turn: a person's reply first, else
+    /// what the review loop calls for.
     async fn after_turn(&self, done: &FinishedTurn) {
         self.publish(done.notice.clone().into_iter().collect())
             .await;
@@ -213,14 +214,33 @@ impl Consumer {
             .await
         {
             Ok(Some(queued)) => {
-                if let Err(error) = self.runners.jobs.send(Job::TurnStart(queued.turn)).await {
-                    tracing::warn!(run_id = %queued.run_id, %error, "the next turn did not reach its runner; the liveness check fails it");
-                }
+                self.send(queued).await;
+                return;
             }
             Ok(None) => {}
             Err(error) => {
                 tracing::info!(run_id = %done.run.id, %error, "the reply did not start a next turn");
             }
+        }
+        if done.next.is_none() {
+            return;
+        }
+        match self
+            .usecase
+            .continue_review_loop(done, &self.runners.settings)
+            .await
+        {
+            Ok(Some(queued)) => self.send(queued).await,
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(run_id = %done.run.id, %error, "the review loop did not go on");
+            }
+        }
+    }
+
+    async fn send(&self, queued: QueuedTurn) {
+        if let Err(error) = self.runners.jobs.send(Job::TurnStart(queued.turn)).await {
+            tracing::warn!(run_id = %queued.run_id, %error, "the next turn did not reach its runner; the liveness check fails it");
         }
     }
 

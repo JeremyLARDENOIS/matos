@@ -556,6 +556,17 @@ pub enum RunnerIntegrationMode {
     Direct,
 }
 
+/// Whether another agent reviews a session's work after an author's turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+#[value(rename_all = "snake_case")]
+pub enum RunnerReview {
+    /// Reviews run only when someone asks for one.
+    Off,
+    /// An author's turn that committed is reviewed, and the objections go
+    /// back to the author.
+    On,
+}
+
 #[derive(Debug, Clone, Args)]
 pub struct AgentExecutorArgs {
     /// `kubernetes` runs repository work in the worker's pods; `runner` sends
@@ -624,6 +635,35 @@ pub struct AgentExecutorArgs {
         value_parser = NonEmptyStringValueParser::new()
     )]
     pub target_branch: Option<String>,
+
+    /// `on`: after an author's turn that committed (and pushed, when runners
+    /// push), another agent reviews the work and its objections go back to
+    /// the author.
+    #[arg(
+        long = "runner-review",
+        env = "RUNNER_REVIEW",
+        value_enum,
+        default_value_t = RunnerReview::Off
+    )]
+    pub review: RunnerReview,
+
+    /// Corrections sent back to the author before a person decides.
+    #[arg(
+        long = "runner-review-rounds",
+        env = "RUNNER_REVIEW_ROUNDS",
+        default_value_t = 2
+    )]
+    pub review_rounds: u32,
+
+    /// The author's own CLI may review when the other one is not signed in
+    /// on the runner; the verdict then says independence is reduced.
+    #[arg(
+        long = "runner-review-allow-same-harness",
+        env = "RUNNER_REVIEW_ALLOW_SAME_HARNESS",
+        default_value_t = false,
+        action = clap::ArgAction::Set
+    )]
+    pub review_allow_same_harness: bool,
 }
 
 #[cfg(test)]
@@ -665,6 +705,9 @@ mod tests {
             "push",
             "integration_mode",
             "target_branch",
+            "review",
+            "review_rounds",
+            "review_allow_same_harness",
         ]
         .into_iter()
         .fold(AgentExecutorCli::command(), |command, id| {
@@ -695,6 +738,26 @@ mod tests {
         ]);
         assert_eq!(direct.integration_mode, RunnerIntegrationMode::Direct);
         assert_eq!(direct.target_branch.as_deref(), Some("develop"));
+    }
+
+    #[test]
+    fn reviews_are_off_unless_asked_for() {
+        let default = executor_from(&["bin"]);
+        assert_eq!(default.review, RunnerReview::Off);
+        assert_eq!(default.review_rounds, 2);
+        assert!(!default.review_allow_same_harness);
+        let on = executor_from(&[
+            "bin",
+            "--runner-review",
+            "on",
+            "--runner-review-rounds",
+            "0",
+            "--runner-review-allow-same-harness",
+            "true",
+        ]);
+        assert_eq!(on.review, RunnerReview::On);
+        assert_eq!(on.review_rounds, 0);
+        assert!(on.review_allow_same_harness);
     }
 
     #[test]

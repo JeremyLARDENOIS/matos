@@ -9,13 +9,17 @@ use matos_analytics::{AnalyticsArgs, DataFusionAnalytics, Dataset};
 use matos_args::{
     AgentExecutor, AgentExecutorArgs, AttachmentArgs, AuthArgs, AuthProvider, AuthzArgs,
     DatabaseArgs, DelegationArgs, EventBus, EventBusArgs, GithubArgs, IntegrationsArgs, LogArgs,
-    ObservabilityArgs, Policies, RunnerIntegrationMode, SecretsArgs, ServerArgs,
+    ObservabilityArgs, Policies, RunnerIntegrationMode, RunnerReview, SecretsArgs, ServerArgs,
 };
 use matos_auth::{AcceptedClients, ExchangeArgs, FerrisKeyTokenExchange, FerrisKeyVerifier};
 use matos_bus_iggy::{IggyArgs, runner::RunnerJobs};
 use matos_core::{
     MatosUseCase,
-    domain::{conversation::CAPTAIN_AGENT, runner::RunnerSettings, session::IntegrationMode},
+    domain::{
+        conversation::CAPTAIN_AGENT,
+        runner::RunnerSettings,
+        session::{IntegrationMode, review::ReviewSettings},
+    },
     infrastructure::{
         attachment::{AttachmentStorage, S3AttachmentStore, S3Config},
         crypto::SecretCipher,
@@ -318,7 +322,11 @@ fn runner_settings(args: &AgentExecutorArgs) -> RunnerSettings {
             RunnerIntegrationMode::Direct => IntegrationMode::Direct,
         },
         target_branch: args.target_branch.clone(),
-        review: Default::default(),
+        review: ReviewSettings {
+            enabled: args.review == RunnerReview::On,
+            rounds: args.review_rounds,
+            allow_same_harness: args.review_allow_same_harness,
+        },
     }
 }
 
