@@ -52,6 +52,8 @@ struct Args {
     heartbeat_secs: u32,
     #[arg(long = "claude-bin", env = "CLAUDE_BIN", default_value = "claude")]
     claude: PathBuf,
+    #[arg(long = "codex-bin", env = "CODEX_BIN", default_value = "codex")]
+    codex: PathBuf,
     #[command(flatten)]
     bus: BusArgs,
     #[command(flatten)]
@@ -83,9 +85,10 @@ async fn main() -> anyhow::Result<()> {
         bus: bus.clone(),
         sessions: Sessions::new(&root),
         claude: args.claude.clone(),
+        codex: args.codex.clone(),
     });
     tracing::warn!(
-        "turns run with the rights of this account and no sandbox for Claude Code: run the runner under an account of its own"
+        "turns run with the rights of this account, with no sandbox for Claude Code and Codex's own sandbox: run the runner under an account of its own"
     );
     tracing::info!(%runner, root = %root.display(), "runner started");
 

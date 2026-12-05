@@ -8,7 +8,7 @@
 //! ```
 //!
 //! Pass `--session-id` with the id it printed to send a next turn of the
-//! same session.
+//! same session, and `--harness codex` to run it with Codex.
 
 use std::{str::FromStr, time::Duration};
 
@@ -32,6 +32,12 @@ struct Args {
     base_branch: String,
     #[arg(long)]
     prompt: String,
+    /// The CLI that runs the turn: `claude` or `codex`.
+    #[arg(long, default_value = "claude")]
+    harness: String,
+    /// Unset, the CLI's own default model.
+    #[arg(long)]
+    model: Option<String>,
     /// A session to continue; unset, a new one.
     #[arg(long)]
     session_id: Option<Uuid>,
@@ -48,6 +54,8 @@ struct Args {
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     let runner = RunnerId::try_from(args.runner_id.clone())?;
+    let harness: Harness = serde_json::from_value(serde_json::Value::String(args.harness.clone()))
+        .context("--harness is claude or codex")?;
     let session_id = args.session_id.unwrap_or_else(Uuid::now_v7);
     let run_id = Uuid::now_v7();
 
@@ -91,8 +99,8 @@ async fn main() -> anyhow::Result<()> {
         run_id,
         session_id,
         runner_id: runner.clone(),
-        harness: Harness::Claude,
-        model: None,
+        harness,
+        model: args.model,
         workspace: Workspace {
             repository: args.repository,
             base_branch: args.base_branch,
