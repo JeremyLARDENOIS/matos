@@ -37,6 +37,7 @@ members = [
     "libs/integrations",
     "libs/macros",
     "libs/runner-kube",
+    "libs/runner-protocol",
     "libs/runtime-rig",
     "libs/telemetry",
     "libs/vector-lancedb",
@@ -138,6 +139,7 @@ matos-handlers-transcriptions = { path = "libs/handlers-transcriptions" }
 matos-integrations = { path = "libs/integrations" }
 matos-macros = { path = "libs/macros" }
 matos-runner-kube = { path = "libs/runner-kube" }
+matos-runner-protocol = { path = "libs/runner-protocol" }
 matos-runtime-rig = { path = "libs/runtime-rig" }
 matos-telemetry = { path = "libs/telemetry" }
 matos-vector-lancedb = { path = "libs/vector-lancedb" }
