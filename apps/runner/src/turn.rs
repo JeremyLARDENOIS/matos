@@ -361,6 +361,8 @@ async fn drive<E: Events>(
     let deadline = tokio::time::sleep(Duration::from_secs(u64::from(start.limits.deadline_secs)));
     tokio::pin!(deadline);
     // Armed once the CLI was asked to stop its turn.
+    // The process groups to kill once a stopped turn's CLI is gone.
+    let mut leftovers: Vec<u32> = Vec::new();
     let grace = tokio::time::sleep(INTERRUPT_GRACE);
     tokio::pin!(grace);
     let mut result: Option<(bool, Option<String>)> = None;
@@ -438,6 +440,10 @@ async fn drive<E: Events>(
         };
         if let Some(outcome) = stop {
             stopped = Some(outcome);
+            // Read before the CLI is asked anything: Codex tears its outer
+            // sandbox down as soon as it is interrupted, which orphans the
+            // command running inside before a later look could find it.
+            leftovers = process::groups_under(&child);
             // A CLI that can be asked ends its turn itself, its commands
             // with it; otherwise it is stopped at once.
             let interrupt = driver.interrupt();
@@ -450,6 +456,17 @@ async fn drive<E: Events>(
         }
     }
     send_deltas(publisher, &mut deltas).await;
+    // A stopped turn must leave nothing running. A CLI asked to interrupt
+    // (Codex) may end its turn and exit cleanly while a sandboxed command it
+    // started, in a session of its own, keeps going: its groups are read now,
+    // while the CLI still holds them, and killed once it is gone.
+    if stopped.is_some() {
+        for group in process::groups_under(&child) {
+            if !leftovers.contains(&group) {
+                leftovers.push(group);
+            }
+        }
+    }
     drop(stdin);
     // A CLI stopped without a result ends at once; otherwise it has a
     // moment to exit on its own.
@@ -460,6 +477,7 @@ async fn drive<E: Events>(
     if !exited {
         process::stop(&mut child).await;
     }
+    process::kill_groups(&leftovers).await;
     let stderr = stderr_tail.await.unwrap_or_default();
     match (stopped, result) {
         (Some(outcome), _) => Ran::Stopped(outcome),

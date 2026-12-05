@@ -2,7 +2,7 @@
 //! and stops the whole group: an agent's commands (tests, builds…) go with
 //! it.
 
-use std::{path::Path, time::Duration};
+use std::{collections::HashSet, path::Path, process::Stdio, time::Duration};
 
 use tokio::process::{Child, Command};
 
@@ -31,34 +31,98 @@ pub fn command(program: &Path, cwd: &Path) -> Command {
     command
 }
 
-/// SIGTERM to the CLI's whole group, then SIGKILL if it is still there.
-/// Signals go through `kill(1)`: the workspace forbids unsafe code.
+/// SIGTERM to the CLI's group and to the group of every process it started,
+/// then SIGKILL to the same groups once the CLI is gone or the grace is over.
+///
+/// The groups are read from `/proc` while the CLI still runs: Codex starts its
+/// sandboxed commands in a session of their own, out of the CLI's group, and
+/// once the CLI exits nothing links them back to it. Signals go through
+/// `kill(1)`: the workspace forbids unsafe code.
 pub async fn stop(child: &mut Child) {
     let Some(pid) = child.id() else {
         return;
     };
-    signal_group(pid, "TERM").await;
-    if tokio::time::timeout(GRACE, child.wait()).await.is_err() {
-        signal_group(pid, "KILL").await;
-        let _ = child.wait().await;
+    let groups = groups_of_tree(pid);
+    for group in &groups {
+        signal_group(*group, "TERM").await;
+    }
+    let _ = tokio::time::timeout(GRACE, child.wait()).await;
+    for group in &groups {
+        signal_group(*group, "KILL").await;
+    }
+    let _ = child.wait().await;
+}
+
+/// The process groups under a running CLI, its own first: to stop later
+/// what it started, even once the CLI itself has exited.
+pub fn groups_under(child: &Child) -> Vec<u32> {
+    child.id().map(groups_of_tree).unwrap_or_default()
+}
+
+/// SIGKILL to each group that is still there.
+pub async fn kill_groups(groups: &[u32]) {
+    for group in groups {
+        signal_group(*group, "KILL").await;
     }
 }
 
-async fn signal_group(pid: u32, signal: &str) {
-    let group = format!("-{pid}");
+/// The process group of `pid` and of all its descendants, `pid`'s first.
+fn groups_of_tree(pid: u32) -> Vec<u32> {
+    let mut groups = vec![pid];
+    let mut seen = HashSet::new();
+    let mut pending = vec![pid];
+    while let Some(current) = pending.pop() {
+        if !seen.insert(current) {
+            continue;
+        }
+        for child in children(current) {
+            if let Some(group) = process_group(child)
+                && !groups.contains(&group)
+            {
+                groups.push(group);
+            }
+            pending.push(child);
+        }
+    }
+    groups
+}
+
+fn children(pid: u32) -> Vec<u32> {
+    let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
+        return Vec::new();
+    };
+    tasks
+        .flatten()
+        .filter_map(|task| std::fs::read_to_string(task.path().join("children")).ok())
+        .flat_map(|list| {
+            list.split_whitespace()
+                .filter_map(|child| child.parse().ok())
+                .collect::<Vec<u32>>()
+        })
+        .collect()
+}
+
+/// The fifth field of `/proc/<pid>/stat`, read after the command name, which
+/// may itself hold spaces and parentheses.
+fn process_group(pid: u32) -> Option<u32> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (_, after_name) = stat.rsplit_once(')')?;
+    after_name.split_whitespace().nth(2)?.parse().ok()
+}
+
+async fn signal_group(group: u32, signal: &str) {
     if let Err(error) = Command::new("kill")
-        .args([&format!("-{signal}"), "--", &group])
+        .args([&format!("-{signal}"), "--", &format!("-{group}")])
+        .stderr(Stdio::null())
         .status()
         .await
     {
-        tracing::warn!(%error, pid, signal, "could not signal the CLI's process group");
+        tracing::warn!(%error, group, signal, "could not signal a process group");
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::process::Stdio;
-
     use super::*;
 
     #[tokio::test]
@@ -80,6 +144,40 @@ mod tests {
             .await
             .unwrap();
         assert!(!alive.success(), "the group is gone, children included");
+    }
+
+    /// Codex starts its sandboxed commands in a session of their own: they
+    /// leave the CLI's group, yet stopping the CLI must stop them too.
+    #[tokio::test]
+    async fn stopping_a_cli_stops_the_commands_it_moved_to_another_session() {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+
+        let mut child = command(Path::new("sh"), &std::env::temp_dir())
+            .args(["-c", "setsid sleep 300 & echo $!; wait"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let line = BufReader::new(stdout)
+            .lines()
+            .next_line()
+            .await
+            .unwrap()
+            .unwrap();
+        let escaped: u32 = line.trim().parse().unwrap();
+        // Let setsid take effect before reading the tree.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_ne!(process_group(escaped), process_group(child.id().unwrap()));
+
+        stop(&mut child).await;
+
+        let alive = Command::new("kill")
+            .args(["-0", &escaped.to_string()])
+            .stderr(Stdio::null())
+            .status()
+            .await
+            .unwrap();
+        assert!(!alive.success(), "the command in its own session is gone");
     }
 
     #[tokio::test]
