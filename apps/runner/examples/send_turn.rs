@@ -18,7 +18,7 @@ use iggy::prelude::*;
 use matos_runner::bus::BusArgs;
 use matos_runner_protocol::{
     EVENTS_TOPIC, Envelope, Harness, JOBS_TOPIC, Job, Limits, RunnerEvent, RunnerId, TurnCancel,
-    TurnStart, Workspace,
+    TurnRole, TurnStart, Workspace,
 };
 use uuid::Uuid;
 
@@ -113,6 +113,7 @@ async fn main() -> anyhow::Result<()> {
             deadline_secs: args.deadline_secs,
         },
         push: false,
+        role: TurnRole::Author,
     }));
     let message = IggyMessage::builder()
         .id(job.message_id.as_u128())

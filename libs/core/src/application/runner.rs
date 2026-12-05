@@ -8,8 +8,8 @@ use matos_events::run::{RunFinished, RunStarted};
 use matos_macros::transactional;
 use matos_runner_protocol::{
     IntegrationMode, Limits, Outcome, RunnerAnnounced, SessionIntegrate, SessionIntegrated,
-    SessionStarted, TurnAccepted, TurnCancel, TurnEvent, TurnFinished, TurnLimited, TurnStart,
-    Workspace,
+    SessionStarted, TurnAccepted, TurnCancel, TurnEvent, TurnFinished, TurnLimited, TurnRole,
+    TurnStart, Workspace,
 };
 
 use super::{MatosUseCase, agent_run::delegating_parents, execute_pipeline::card_block};
@@ -573,6 +573,7 @@ impl MatosUseCase {
                     deadline_secs: settings.deadline_secs,
                 },
                 push: settings.push,
+                role: TurnRole::Author,
             },
         }))
     }

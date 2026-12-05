@@ -24,12 +24,14 @@ pub use event::{
     SessionIntegrated, SessionStarted, TurnAccepted, TurnEvent, TurnEventKind, TurnFinished,
     TurnLimited,
 };
-pub use job::{IntegrationMode, Job, Limits, SessionIntegrate, TurnCancel, TurnStart, Workspace};
+pub use job::{
+    IntegrationMode, Job, Limits, SessionIntegrate, TurnCancel, TurnRole, TurnStart, Workspace,
+};
 
 /// The version this crate writes, and the only one it reads.
 ///
-/// A field added with a default (`turn.start.push`, `turn.finished.push`)
-/// keeps the version: both sides still read the other's messages. A new
+/// A field added with a default (`turn.start.push`, `turn.start.role`,
+/// `turn.finished.push`) keeps the version: both sides still read the other's messages. A new
 /// message type (`session.integrate`, `session.integrated`) keeps it too: a
 /// side that does not know it drops it as malformed, and matos lets an
 /// unanswered integration be asked again after a while.

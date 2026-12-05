@@ -591,7 +591,7 @@ mod tests {
         sync::{Mutex, PoisonError},
     };
 
-    use matos_runner_protocol::{Limits, Workspace};
+    use matos_runner_protocol::{Limits, TurnRole, Workspace};
 
     use super::*;
 
@@ -634,6 +634,7 @@ mod tests {
             instructions: Some("Be brief.".into()),
             limits: Limits { deadline_secs: 60 },
             push: false,
+            role: TurnRole::Author,
         }
     }
 

@@ -64,6 +64,26 @@ pub struct TurnStart {
     /// message of an older matos: nothing is pushed.
     #[serde(default)]
     pub push: bool,
+    /// Who the turn is for. Absent from a message of an older matos: an
+    /// author's turn.
+    #[serde(default)]
+    pub role: TurnRole,
+}
+
+/// The part a turn plays in its session.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnRole {
+    /// The session's agent works: it may change the working copy, commit,
+    /// and its CLI session is the one the next turns resume.
+    #[default]
+    Author,
+    /// Another agent reviews what the author committed, in the same working
+    /// copy, read-only: a fresh CLI session that is neither resumed nor
+    /// recorded, nothing written, committed or pushed. The runner refuses a
+    /// working copy with uncommitted changes, and the turn's last message
+    /// ends with the verdict, a fenced JSON block.
+    Reviewer,
 }
 
 /// Where the session works. The runner clones `repository` on the
@@ -149,6 +169,7 @@ mod tests {
                 deadline_secs: 3600,
             },
             push: true,
+            role: TurnRole::Author,
         }
     }
 
@@ -183,7 +204,12 @@ mod tests {
                 "instructions": null,
                 "limits": { "deadline_secs": 3600 },
                 "push": true,
+                "role": "author",
             })
+        );
+        assert_eq!(
+            serde_json::to_value(TurnRole::Reviewer).unwrap(),
+            json!("reviewer")
         );
     }
 
@@ -198,6 +224,19 @@ mod tests {
             panic!("a turn start");
         };
         assert!(!decoded.push);
+    }
+
+    #[test]
+    fn a_turn_start_of_an_older_matos_is_an_authors_turn() {
+        let mut wire = serde_json::to_value(Envelope::new(Job::TurnStart(start()))).unwrap();
+        wire.as_object_mut().unwrap().remove("role");
+
+        let decoded = Envelope::<Job>::decode(&serde_json::to_vec(&wire).unwrap()).unwrap();
+
+        let Job::TurnStart(decoded) = decoded.body else {
+            panic!("a turn start");
+        };
+        assert_eq!(decoded.role, TurnRole::Author);
     }
 
     fn integrate() -> SessionIntegrate {
@@ -245,8 +284,12 @@ mod tests {
             session_id: Uuid::now_v7(),
             runner_id: RunnerId::try_from("vm2".to_owned()).unwrap(),
         });
+        let mut review = start();
+        review.role = TurnRole::Reviewer;
+        review.push = false;
         for job in [
             Job::TurnStart(start()),
+            Job::TurnStart(review),
             cancel,
             Job::SessionIntegrate(integrate()),
         ] {
