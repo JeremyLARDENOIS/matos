@@ -106,6 +106,7 @@ async fn main() -> anyhow::Result<()> {
             labels: args.labels.clone(),
             heartbeat_secs: args.heartbeat_secs.max(1),
             claude: args.claude.clone(),
+            codex: args.codex.clone(),
         },
         stopped.clone(),
     ));
@@ -208,6 +209,7 @@ struct RunnerAnnouncement {
     labels: Vec<String>,
     heartbeat_secs: u32,
     claude: PathBuf,
+    codex: PathBuf,
 }
 
 /// Announces the runner now and then every heartbeat: matos takes a runner
@@ -220,10 +222,11 @@ async fn announce(bus: Bus, announcement: RunnerAnnouncement, mut stopped: watch
             _ = stopped.wait_for(|stop| *stop) => return,
             _ = every.tick() => {}
         }
-        let harnesses = harness::claude(&announcement.claude)
-            .await
-            .into_iter()
-            .collect();
+        let (claude, codex) = tokio::join!(
+            harness::claude(&announcement.claude),
+            harness::codex(&announcement.codex)
+        );
+        let harnesses = claude.into_iter().chain(codex).collect();
         let event = RunnerEvent::RunnerAnnounced(RunnerAnnounced {
             runner_id: announcement.runner.clone(),
             name: announcement.name.clone(),
