@@ -17,10 +17,15 @@ export function useCardSessions(cardId: string) {
 		...tanstackApi.get(SESSIONS_PATH, { path: { card_id: cardId } })
 			.queryOptions,
 		enabled: cardId !== '' && Boolean(accessToken),
-		// The runner's answer to an integration comes later: look again until
-		// it lands.
+		// The runner's answer to an integration, and the review loop's turns,
+		// come later: look again until they land.
 		refetchInterval: (query) =>
-			query.state.data?.items.some((session) => session.integration?.pending)
+			query.state.data?.items.some(
+				(session) =>
+					session.integration?.pending ||
+					session.review?.state === 'reviewing' ||
+					session.review?.state === 'correcting',
+			)
 				? INTEGRATION_POLL_MS
 				: false,
 	})
@@ -63,6 +68,35 @@ export function closeSessionError(error: unknown): string {
 	return (error as { status?: number } | null)?.status === 409
 		? 'Impossible de repartir de zéro : un tour est en cours, ou la session est déjà close.'
 		: 'La clôture de la session a échoué. Réessaie.'
+}
+
+export interface ReviewSessionVars {
+	cardId: string
+	sessionId: string
+}
+
+/** « Relire » : un autre agent relit le travail commité de la session. */
+export function useReviewSession() {
+	const client = useQueryClient()
+	const review = tanstackApi.mutation(
+		'post',
+		'/api/v1/cards/{card_id}/sessions/{session_id}/review',
+	)
+	return useMutation({
+		mutationKey: review.mutationKey,
+		mutationFn: ({ cardId, sessionId }: ReviewSessionVars) =>
+			review.mutationOptions.mutationFn({
+				path: { card_id: cardId, session_id: sessionId },
+			}),
+		onSuccess: () => invalidateSessions(client),
+	})
+}
+
+export function reviewSessionError(error: unknown): string {
+	if (isApiRequestError(error) && error.status === 409) {
+		return `Relecture impossible : ${error.message}.`
+	}
+	return "La relecture n'a pas pu être demandée. Réessaie."
 }
 
 export type IntegrationMode = 'pull_request' | 'direct'

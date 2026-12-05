@@ -56,6 +56,47 @@ export function integrationLabel(
 }
 
 /**
+ * Où en est la relecture du travail de la session par un autre agent ;
+ * `undefined` tant qu'aucune boucle de relecture ne tourne.
+ */
+export function reviewLabel(
+	review: Schemas.SessionReviewResponse,
+): string | undefined {
+	switch (review.state) {
+		case 'reviewing':
+			return 'en relecture…'
+		case 'correcting':
+			return `correction en cours (tour ${review.rounds})…`
+		case 'approved':
+			return 'approuvée'
+		case 'changes_requested':
+			return `objections (${review.last?.objections.length ?? 0})`
+		case 'human_review':
+			return 'attend une relecture humaine'
+		case 'waiting_decision':
+			return review.reason
+				? `attend une décision : ${review.reason}`
+				: 'attend une décision'
+		default:
+			return undefined
+	}
+}
+
+/** Une relecture est en cours : la boucle attend son relecteur ou l'auteur. */
+export function reviewGoing(review: Schemas.SessionReviewResponse): boolean {
+	return review.state === 'reviewing' || review.state === 'correcting'
+}
+
+/** Une objection du relecteur, avec son fichier et sa ligne s'il les donne. */
+export function objectionLabel(objection: Schemas.ObjectionResponse): string {
+	if (!objection.file) return objection.text
+	const place = objection.line
+		? `${objection.file}:${objection.line}`
+		: objection.file
+	return `${place} : ${objection.text}`
+}
+
+/**
  * La session active de la tâche : celle de l'agent assigné s'il en a une,
  * sinon la plus récente des sessions actives.
  */

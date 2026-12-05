@@ -4,9 +4,11 @@ import { activeSessionOf } from '#/domain/runners/runner-model'
 import {
 	closeSessionError,
 	integrateSessionError,
+	reviewSessionError,
 	useCardSessions,
 	useCloseSession,
 	useIntegrateSession,
+	useReviewSession,
 } from '#/domain/tasks/hooks/use-card-sessions'
 import {
 	type IntegrateChoice,
@@ -35,6 +37,7 @@ export function TaskSession({
 	const sessions = useCardSessions(cardId)
 	const close = useCloseSession()
 	const integrate = useIntegrateSession()
+	const review = useReviewSession()
 	const [confirm, setConfirm] = useState(false)
 	const [choosing, setChoosing] = useState(false)
 	const session = activeSessionOf(sessions.data?.items ?? [], agentId)
@@ -49,6 +52,18 @@ export function TaskSession({
 						'Intégration demandée : le runner répond dans la tâche, par un commentaire',
 					),
 				onError: (error) => notify(integrateSessionError(error)),
+			},
+		)
+
+	const reviewNow = () =>
+		review.mutate(
+			{ cardId, sessionId: session.id },
+			{
+				onSuccess: () =>
+					notify(
+						'Relecture demandée : le verdict arrive dans la tâche, par un commentaire',
+					),
+				onError: (error) => notify(reviewSessionError(error)),
 			},
 		)
 
@@ -74,6 +89,8 @@ export function TaskSession({
 				onStartOver={() => setConfirm(true)}
 				integrating={integrate.isPending}
 				onIntegrate={() => setChoosing(true)}
+				reviewing={review.isPending}
+				onReview={reviewNow}
 			/>
 			<IntegrateDialog
 				open={choosing}

@@ -4,8 +4,11 @@ import {
 	activeSessionOf,
 	cliLabel,
 	integrationLabel,
+	objectionLabel,
 	type Runner,
 	type RunnerSession,
+	reviewGoing,
+	reviewLabel,
 	runnerOptions,
 	sessionStatusLabel,
 	signedInLabel,
@@ -37,6 +40,7 @@ const session = (
 	created_at: '2026-12-05T10:00:00Z',
 	last_turn_at: null,
 	integration: { pending: false },
+	review: { rounds: 0 },
 })
 
 describe('runner labels', () => {
@@ -84,6 +88,52 @@ describe('integrationLabel', () => {
 				reason: 'conflit',
 			}),
 		).toBe('échec dans main : conflit')
+	})
+})
+
+describe('reviewLabel', () => {
+	const objection = { file: 'src/a.rs', line: 3, text: 'pas de test' }
+	const last = {
+		run_id: 'r',
+		harness: 'codex',
+		reduced_independence: false,
+		automatic: true,
+		created_at: '2026-12-05T10:00:00Z',
+		objections: [objection, { text: 'doc' }],
+		criteria: [],
+	}
+
+	it('says where the review loop stands, and nothing while none runs', () => {
+		expect(reviewLabel({ rounds: 0 })).toBeUndefined()
+		expect(reviewLabel({ rounds: 0, state: 'reviewing' })).toBe('en relecture…')
+		expect(reviewLabel({ rounds: 1, state: 'correcting' })).toBe(
+			'correction en cours (tour 1)…',
+		)
+		expect(reviewLabel({ rounds: 0, state: 'approved' })).toBe('approuvée')
+		expect(reviewLabel({ rounds: 0, state: 'changes_requested', last })).toBe(
+			'objections (2)',
+		)
+		expect(reviewLabel({ rounds: 0, state: 'human_review' })).toBe(
+			'attend une relecture humaine',
+		)
+		expect(
+			reviewLabel({
+				rounds: 2,
+				state: 'waiting_decision',
+				reason: 'objections encore présentes',
+			}),
+		).toBe('attend une décision : objections encore présentes')
+		expect(reviewGoing({ rounds: 0, state: 'reviewing' })).toBe(true)
+		expect(reviewGoing({ rounds: 1, state: 'correcting' })).toBe(true)
+		expect(reviewGoing({ rounds: 0, state: 'approved' })).toBe(false)
+	})
+
+	it('places an objection in its file and line when it gives them', () => {
+		expect(objectionLabel(objection)).toBe('src/a.rs:3 : pas de test')
+		expect(objectionLabel({ file: 'README.md', text: 'typo' })).toBe(
+			'README.md : typo',
+		)
+		expect(objectionLabel({ text: 'doc' })).toBe('doc')
 	})
 })
 

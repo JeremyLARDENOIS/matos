@@ -28,6 +28,7 @@ function session(
 		created_at: '2026-12-05T10:00:00Z',
 		last_turn_at: null,
 		integration: { pending: false },
+		review: { rounds: 0 },
 		...extra,
 	}
 }
@@ -314,5 +315,171 @@ describe('TaskSession', () => {
 				"Intégration impossible : la session n'a pas encore travaillé : rien à intégrer.",
 			),
 		)
+	})
+
+	const reviewed = (
+		state: string,
+		extra: Partial<Schemas.SessionReviewResponse> = {},
+	): Partial<Schemas.SessionResponse> => ({
+		review: {
+			state,
+			rounds: 1,
+			last: {
+				run_id: 'r1',
+				harness: 'claude',
+				reduced_independence: false,
+				automatic: true,
+				created_at: '2026-12-05T10:00:00Z',
+				verdict: 'changes_requested',
+				objections: [
+					{ file: 'src/parser.rs', line: 12, text: "l'en-tête vide" },
+					{ text: 'la doc manque' },
+				],
+				criteria: [],
+			},
+			...extra,
+		},
+	})
+
+	it('shows a review going and who reviews, and cannot ask another', async () => {
+		await open({
+			[SESSIONS]: {
+				items: [
+					session('s2', 'dev', 'active', {
+						review: {
+							state: 'reviewing',
+							rounds: 0,
+							last: {
+								run_id: 'r1',
+								harness: 'claude',
+								reduced_independence: true,
+								automatic: true,
+								created_at: '2026-12-05T10:00:00Z',
+								objections: [],
+								criteria: [],
+							},
+						},
+					}),
+				],
+			},
+		})
+		const block = await screen.findByRole('region', { name: 'Session' })
+		expect(within(block).getByText('en relecture…')).toBeTruthy()
+		expect(
+			within(block).getByText(/par Claude Code \(indépendance réduite\)/),
+		).toBeTruthy()
+		const button = within(block).getByRole('button', { name: 'Relire' })
+		expect((button as HTMLButtonElement).disabled).toBe(true)
+	})
+
+	it("lists the last verdict's objections", async () => {
+		await open({
+			[SESSIONS]: {
+				items: [session('s2', 'dev', 'active', reviewed('changes_requested'))],
+			},
+		})
+		const block = await screen.findByRole('region', { name: 'Session' })
+		expect(within(block).getByText('objections (2)')).toBeTruthy()
+		const list = within(block).getByRole('list', {
+			name: 'Objections du relecteur',
+		})
+		expect(
+			within(list).getByText("src/parser.rs:12 : l'en-tête vide"),
+		).toBeTruthy()
+		expect(within(list).getByText('la doc manque')).toBeTruthy()
+	})
+
+	it('says why the loop waits for a decision, and that it was approved', async () => {
+		await open({
+			[SESSIONS]: {
+				items: [
+					session(
+						's2',
+						'dev',
+						'active',
+						reviewed('waiting_decision', {
+							reason: 'objections encore présentes après 2 tour(s)',
+						}),
+					),
+					session('s3', 'review', 'active', {
+						review: { state: 'approved', rounds: 0 },
+					}),
+				],
+			},
+		})
+		expect(
+			await screen.findByText(
+				'attend une décision : objections encore présentes après 2 tour(s)',
+			),
+		).toBeTruthy()
+		const button = screen.getByRole('button', { name: 'Relire' })
+		expect((button as HTMLButtonElement).disabled).toBe(false)
+	})
+
+	it('shows an approval', async () => {
+		await open({
+			[SESSIONS]: {
+				items: [
+					session('s2', 'dev', 'active', {
+						review: { state: 'approved', rounds: 0 },
+					}),
+				],
+			},
+		})
+		expect(await screen.findByText('approuvée')).toBeTruthy()
+	})
+
+	it('asks for a review and says so', async () => {
+		const user = userEvent.setup()
+		const { fetchMock, notify } = await open({
+			[SESSIONS]: { items: [session('s2', 'dev', 'active')] },
+			[`POST /api/v1/cards/${CARD}/sessions/s2/review`]: session(
+				's2',
+				'dev',
+				'active',
+				{ review: { state: 'reviewing', rounds: 0 } },
+			),
+		})
+		await user.click(await screen.findByRole('button', { name: 'Relire' }))
+		await waitFor(() =>
+			expect(posts(fetchMock)).toEqual([
+				`/api/v1/cards/${CARD}/sessions/s2/review`,
+			]),
+		)
+		await waitFor(() =>
+			expect(notify).toHaveBeenCalledWith(
+				'Relecture demandée : le verdict arrive dans la tâche, par un commentaire',
+			),
+		)
+	})
+
+	it('explains a refused review, and cannot ask one while a turn is going', async () => {
+		const user = userEvent.setup()
+		const { notify } = await open({
+			[SESSIONS]: { items: [session('s2', 'dev', 'active')] },
+			[`POST /api/v1/cards/${CARD}/sessions/s2/review`]: {
+				status: 409,
+				body: {
+					code: 'conflict',
+					message: "aucun relecteur indépendant n'est disponible",
+					status: 409,
+				},
+			},
+		})
+		await user.click(await screen.findByRole('button', { name: 'Relire' }))
+		await waitFor(() =>
+			expect(notify).toHaveBeenCalledWith(
+				"Relecture impossible : aucun relecteur indépendant n'est disponible.",
+			),
+		)
+	})
+
+	it('cannot ask for a review while a turn is going', async () => {
+		await open(
+			{ [SESSIONS]: { items: [session('s2', 'dev', 'active')] } },
+			{ running: true },
+		)
+		const button = await screen.findByRole('button', { name: 'Relire' })
+		expect((button as HTMLButtonElement).disabled).toBe(true)
 	})
 })

@@ -1,10 +1,13 @@
-import { GitMerge, RotateCcw } from 'lucide-react'
+import { GitMerge, RotateCcw, ScanEye } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Button } from '#/components/ui/button'
 import {
 	cliLabel,
 	integrationLabel,
+	objectionLabel,
 	type RunnerSession,
+	reviewGoing,
+	reviewLabel,
 	sessionStatusLabel,
 } from '#/domain/runners/runner-model'
 
@@ -17,6 +20,8 @@ interface Props {
 	onStartOver: () => void
 	integrating: boolean
 	onIntegrate: () => void
+	reviewing: boolean
+	onReview: () => void
 }
 
 function Item({ label, children }: { label: string; children: ReactNode }) {
@@ -40,10 +45,17 @@ export function SessionBlock({
 	onStartOver,
 	integrating,
 	onIntegrate,
+	reviewing,
+	onReview,
 }: Props) {
 	const integration = session.integration
 	const status = integrationLabel(integration)
 	const waiting = integration.pending || integrating
+	const review = session.review
+	const reviewStatus = reviewLabel(review)
+	const reviewBusy = reviewGoing(review) || reviewing
+	const last = review.last
+	const objections = last?.objections ?? []
 	return (
 		<section
 			aria-label="Session"
@@ -76,11 +88,40 @@ export function SessionBlock({
 					)}
 				</Item>
 			)}
+			{reviewStatus && (
+				<Item label="Relecture">
+					<span title={review.reason ?? undefined}>{reviewStatus}</span>
+					{last && (
+						<span className="text-faint">
+							{' '}
+							par {cliLabel(last.harness)}
+							{last.reduced_independence && ' (indépendance réduite)'}
+						</span>
+					)}
+				</Item>
+			)}
 			<Button
 				type="button"
 				variant="outline"
 				size="sm"
 				className="ml-auto"
+				disabled={locked || reviewBusy}
+				title={
+					locked
+						? 'Un tour est en cours : attends sa fin pour relire'
+						: reviewBusy
+							? 'Une relecture est déjà en cours'
+							: 'Faire relire le travail commité par un autre agent'
+				}
+				onClick={onReview}
+			>
+				<ScanEye aria-hidden="true" />
+				Relire
+			</Button>
+			<Button
+				type="button"
+				variant="outline"
+				size="sm"
 				disabled={locked || waiting}
 				title={
 					locked
@@ -109,6 +150,21 @@ export function SessionBlock({
 				<RotateCcw aria-hidden="true" />
 				Repartir de zéro
 			</Button>
+			{objections.length > 0 && (
+				<ul
+					aria-label="Objections du relecteur"
+					className="basis-full list-disc space-y-0.5 pl-5 text-[12px]"
+				>
+					{objections.map((objection) => (
+						<li
+							key={`${objection.file ?? ''}:${objection.line ?? ''}:${objection.text}`}
+							className="[overflow-wrap:anywhere]"
+						>
+							{objectionLabel(objection)}
+						</li>
+					))}
+				</ul>
+			)}
 		</section>
 	)
 }

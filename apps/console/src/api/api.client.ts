@@ -856,8 +856,35 @@ export namespace Schemas {
     id: SessionId;
     integration: SessionIntegrationResponse;
     last_turn_at?: (string | null) | undefined;
+    review: SessionReviewResponse;
     runner_id: string;
     status: string;
+  };
+  export type ObjectionResponse = {
+    file?: (string | null) | undefined;
+    line?: (number | null) | undefined;
+    text: string;
+  };
+  export type CriterionResponse = { met: boolean; text: string };
+  export type ReviewResponse = {
+    automatic: boolean;
+    created_at: string;
+    criteria: Array<CriterionResponse>;
+    failure?: (string | null) | undefined;
+    finished_at?: (string | null) | undefined;
+    harness: string;
+    head?: (string | null) | undefined;
+    objections: Array<ObjectionResponse>;
+    reduced_independence: boolean;
+    run_id: RunId;
+    summary?: (string | null) | undefined;
+    verdict?: (string | null) | undefined;
+  };
+  export type SessionReviewResponse = {
+    last?: (null | ReviewResponse) | undefined;
+    reason?: (string | null) | undefined;
+    rounds: number;
+    state?: (string | null) | undefined;
   };
   export type SessionListResponse = { items: Array<SessionResponse> };
   export type IntegrateSessionRequest = Partial<{ mode: null | IntegrationModeRequest; target_branch: string | null }>;
@@ -1568,6 +1595,21 @@ export namespace Endpoints {
       409: Schemas.ApiErrorResponse;
       422: Schemas.ApiErrorResponse;
       503: Schemas.ApiErrorResponse;
+    };
+  };
+  export type post_ReviewCardSession = {
+    method: "POST";
+    path: "/api/v1/cards/{card_id}/sessions/{session_id}/review";
+    requestFormat: "json";
+    parameters: {
+      path: { card_id: string; session_id: string };
+    };
+    responses: {
+      202: Schemas.SessionResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
+      409: Schemas.ApiErrorResponse;
     };
   };
   export type get_ListClients = {
@@ -3117,6 +3159,7 @@ export type EndpointByMethod = {
     "/api/v1/cards/{card_id}/move": Endpoints.post_MoveCard;
     "/api/v1/cards/{card_id}/sessions/{session_id}/close": Endpoints.post_CloseCardSession;
     "/api/v1/cards/{card_id}/sessions/{session_id}/integrate": Endpoints.post_IntegrateCardSession;
+    "/api/v1/cards/{card_id}/sessions/{session_id}/review": Endpoints.post_ReviewCardSession;
     "/api/v1/clients": Endpoints.post_CreateClient;
     "/api/v1/clients/{client_id}/integrations": Endpoints.post_CreateIntegrationInstance;
     "/api/v1/conversations": Endpoints.post_CreateConversation;
