@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Schemas } from '#/api/api.client'
 import { renderAtPath } from '#/components/layout/test-router'
+import { readBundle } from '#/domain/agent-team/agent-bundle'
 import { AGENT_TABS } from '#/domain/agent-team/agent-tabs'
 import { AgentDetailPage } from '#/domain/agent-team/feature/agent-detail-page'
 import { ADMIN_ROLE } from '#/domain/identity/roles'
@@ -10,6 +11,7 @@ import { skill } from '#/domain/skills/test-fixtures'
 import { source } from '#/domain/sources/test-fixtures'
 import { card } from '#/domain/tasks/test-fixtures'
 import { clearAuth, setAuth } from '#/store/auth.store'
+import { agentBundle } from '#/test-utils/agent-bundle'
 import { mockApi, withQueryClient } from '#/test-utils/api-mock'
 import { chooseModel } from '#/test-utils/combobox'
 import { HARNESS_LIST, keyResponse } from '#/test-utils/harnesses'
@@ -128,6 +130,51 @@ describe('agent detail page', () => {
 		).toBeNull()
 		expect(screen.queryByText('Description Dev (cycle autonome)')).toBeNull()
 		expect(screen.queryByRole('button', { name: "Plus d'actions" })).toBeNull()
+	})
+
+	it('exports the agent to a file from its menu', async () => {
+		const saved: Array<{ name: string; blob: Blob }> = []
+		let blob = new Blob()
+		vi.spyOn(URL, 'createObjectURL').mockImplementation((source) => {
+			blob = source as Blob
+			return 'blob:agent'
+		})
+		vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
+		vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(
+			function click(this: HTMLAnchorElement) {
+				saved.push({ name: this.download, blob })
+			},
+		)
+		await open(
+			{ agentId: 'a-dev' },
+			{ 'GET /api/v1/team/agents/a-dev/export': agentBundle() },
+		)
+		await userEvent.click(
+			screen.getByRole('button', { name: "Plus d'actions" }),
+		)
+		await userEvent.click(
+			await screen.findByRole('menuitem', { name: 'Exporter' }),
+		)
+		expect(
+			await screen.findByText(/exporté, sans clé, mémoire ni historique/),
+		).toBeTruthy()
+		expect(saved.map(({ name }) => name)).toEqual(['agent-leads.json'])
+		expect(readBundle((await saved[0]?.blob.text()) ?? '')).toEqual({
+			ok: true,
+			bundle: agentBundle(),
+		})
+		vi.restoreAllMocks()
+	})
+
+	it('says why an export failed', async () => {
+		await open({ agentId: 'a-dev' })
+		await userEvent.click(
+			screen.getByRole('button', { name: "Plus d'actions" }),
+		)
+		await userEvent.click(
+			await screen.findByRole('menuitem', { name: 'Exporter' }),
+		)
+		expect(await screen.findByText("Cet agent n'existe plus.")).toBeTruthy()
 	})
 
 	it('falls back to overview and shows the real identity', async () => {

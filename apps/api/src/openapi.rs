@@ -156,6 +156,7 @@ use matos_handlers_sources::{
 };
 use matos_handlers_team::{
     self as team,
+    agent_bundle::{AgentBundleDto, BundledAgentDto, BundledSkillDto},
     agent_identity::{TeamAgentIdentityResponse, TeamAgentIdentityStatusDto},
     agent_memory::{ReplaceTeamAgentMemoryRequest, TeamAgentMemoryResponse},
     create_agent::CreateTeamAgentRequest,
@@ -244,6 +245,8 @@ use utoipa::{
         team::create_agent::handler,
         team::get_agent::handler,
         team::update_agent::handler,
+        team::export_agent::handler,
+        team::import_agent::handler,
         team::agent_identity::handler,
         team::agent_memory::get_handler,
         team::agent_memory::put_handler,
@@ -474,6 +477,9 @@ use utoipa::{
         TeamAgentResponse,
         TeamAgentListResponse,
         TeamAgentStatusDto,
+        AgentBundleDto,
+        BundledAgentDto,
+        BundledSkillDto,
         CreateTeamAgentRequest,
         UpdateTeamAgentRequest,
         TeamAgentRevisionResponse,
@@ -1070,6 +1076,8 @@ mod tests {
         assert!(paths["/api/v1/team/agent-templates"]["get"].is_object());
         assert!(paths["/api/v1/team/agents/{agent_id}"]["get"].is_object());
         assert!(paths["/api/v1/team/agents/{agent_id}"]["patch"].is_object());
+        assert!(paths["/api/v1/team/agents/{agent_id}/export"]["get"].is_object());
+        assert!(paths["/api/v1/team/agents/import"]["post"].is_object());
         assert!(paths["/api/v1/team/agents/{agent_id}"]["delete"].is_null());
         assert!(paths["/api/v1/team/agents/{agent_id}/revisions"]["get"].is_object());
         assert!(paths["/api/v1/team/agents/{agent_id}/memory"]["get"].is_object());

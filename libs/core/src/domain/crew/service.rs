@@ -143,49 +143,8 @@ where
                 .await?
                 .ok_or_else(unknown_manager)?;
         }
-        let now = Utc::now();
-        let agent = CrewAgent {
-            id: AgentId::new(),
-            organization_id,
-            slug: Slug::try_from(command.slug)?,
-            name: Name::try_from(command.name)?.as_str().to_owned(),
-            role: trimmed(command.role, ROLE_MAX_CHARS, "role")?,
-            description: bounded_text(
-                command.description,
-                DESCRIPTION_MAX_CHARS,
-                "description",
-                true,
-            )?,
-            model: trimmed(command.model, MODEL_MAX_CHARS, "model")?,
-            status: AgentStatus::Idle,
-            hue: Hue::try_from(command.hue)?,
-            reports_to: command.reports_to,
-            archived: false,
-            instructions: bounded_text(
-                command.instructions,
-                INSTRUCTIONS_MAX_CHARS,
-                "instructions",
-                true,
-            )?,
-            connector_grants: ConnectorGrants::try_from(command.connector_grants)?,
-            repository_grants: RepositoryGrants::try_from(command.repository_grants)?,
-            config: AgentConfig::default(),
-            skills: Skills::default(),
-            paused: false,
-            generalist: false,
-            revision: 1,
-            created_by: subject.id,
-            created_at: now,
-            updated_at: now,
-        };
-        self.agents.insert(&agent).await?;
-        self.agents
-            .insert_revision(&revision_of(
-                &agent,
-                CREATED.to_owned(),
-                agent.created_by.clone(),
-            ))
-            .await?;
+        let agent = new_agent(organization_id, subject.id, command)?;
+        store_new(&mut self.agents, &agent, CREATED).await?;
         Ok(agent)
     }
 
@@ -434,6 +393,63 @@ pub async fn ensure_generalist<R: CrewRepository>(
         agent,
         created: true,
     })
+}
+
+pub(super) fn new_agent(
+    organization_id: OrganizationId,
+    author: String,
+    command: CreateAgent,
+) -> Result<CrewAgent, CoreError> {
+    let now = Utc::now();
+    Ok(CrewAgent {
+        id: AgentId::new(),
+        organization_id,
+        slug: Slug::try_from(command.slug)?,
+        name: Name::try_from(command.name)?.as_str().to_owned(),
+        role: trimmed(command.role, ROLE_MAX_CHARS, "role")?,
+        description: bounded_text(
+            command.description,
+            DESCRIPTION_MAX_CHARS,
+            "description",
+            true,
+        )?,
+        model: trimmed(command.model, MODEL_MAX_CHARS, "model")?,
+        status: AgentStatus::Idle,
+        hue: Hue::try_from(command.hue)?,
+        reports_to: command.reports_to,
+        archived: false,
+        instructions: bounded_text(
+            command.instructions,
+            INSTRUCTIONS_MAX_CHARS,
+            "instructions",
+            true,
+        )?,
+        connector_grants: ConnectorGrants::try_from(command.connector_grants)?,
+        repository_grants: RepositoryGrants::try_from(command.repository_grants)?,
+        config: AgentConfig::default(),
+        skills: Skills::default(),
+        paused: false,
+        generalist: false,
+        revision: 1,
+        created_by: author,
+        created_at: now,
+        updated_at: now,
+    })
+}
+
+pub(super) async fn store_new<R: CrewRepository>(
+    agents: &mut R,
+    agent: &CrewAgent,
+    changed: &str,
+) -> Result<(), CoreError> {
+    agents.insert(agent).await?;
+    agents
+        .insert_revision(&revision_of(
+            agent,
+            changed.to_owned(),
+            agent.created_by.clone(),
+        ))
+        .await
 }
 
 fn revision_of(agent: &CrewAgent, changed: String, author: String) -> AgentRevision {

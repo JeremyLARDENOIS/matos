@@ -1,4 +1,11 @@
-import { Archive, MoreHorizontal, Pencil, Play, Star } from 'lucide-react'
+import {
+	Archive,
+	Download,
+	MoreHorizontal,
+	Pencil,
+	Play,
+	Star,
+} from 'lucide-react'
 import { useRef, useState } from 'react'
 import { Button } from '#/components/ui/button'
 import {
@@ -24,6 +31,7 @@ interface Props {
 	onToggleDefault?: () => void
 	onRename: (name: string) => void
 	onResume: () => void
+	onExport: () => void
 	onToggleArchive: () => void
 }
 
@@ -42,6 +50,7 @@ export function AgentHeader({
 	onToggleDefault,
 	onRename,
 	onResume,
+	onExport,
 	onToggleArchive,
 }: Props) {
 	const [renaming, setRenaming] = useState(false)
@@ -135,6 +144,10 @@ export function AgentHeader({
 										: 'Utiliser par défaut pour les nouvelles tâches'}
 								</DropdownMenuItem>
 							) : null}
+							<DropdownMenuItem onSelect={onExport}>
+								<Download aria-hidden="true" />
+								Exporter
+							</DropdownMenuItem>
 							<DropdownMenuItem
 								variant="destructive"
 								onSelect={onToggleArchive}

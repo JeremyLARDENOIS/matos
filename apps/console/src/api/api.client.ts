@@ -76,6 +76,30 @@ export namespace Schemas {
     kind: TriggerKindDto;
     schedule?: (ScheduleDto | null) | undefined;
   };
+  export type BundledAgentDto = {
+    description?: string | undefined;
+    hue?: number | undefined;
+    instructions?: string | undefined;
+    model?: string | undefined;
+    name: string;
+    role?: string | undefined;
+    settings?: Record<string, unknown> | undefined;
+    slug: string;
+  };
+  export type BundledSkillDto = {
+    content?: string | undefined;
+    description?: string | undefined;
+    name: string;
+    slug: string;
+  };
+  export type AgentBundleDto = {
+    agent: BundledAgentDto;
+    connectors?: Array<string> | undefined;
+    format: string;
+    repositories?: Array<string> | undefined;
+    skills?: Array<BundledSkillDto> | undefined;
+    version: number;
+  };
   export type AgentSpendResponse = {
     agent_id?: (AgentId | null) | undefined;
     cost_micros: number;
@@ -3515,6 +3539,22 @@ export namespace Endpoints {
       422: Schemas.ApiErrorResponse;
     };
   };
+  export type post_ImportTeamAgent = {
+    method: "POST";
+    path: "/api/v1/team/agents/import";
+    requestFormat: "json";
+    parameters: {
+      body: Schemas.AgentBundleDto;
+    };
+    responses: {
+      201: Schemas.TeamAgentResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      409: Schemas.ApiErrorResponse;
+      413: unknown;
+      422: Schemas.ApiErrorResponse;
+    };
+  };
   export type get_GetTeamAgent = {
     method: "GET";
     path: "/api/v1/team/agents/{agent_id}";
@@ -3545,6 +3585,20 @@ export namespace Endpoints {
       404: Schemas.ApiErrorResponse;
       409: Schemas.ApiErrorResponse;
       422: Schemas.ApiErrorResponse;
+    };
+  };
+  export type get_ExportTeamAgent = {
+    method: "GET";
+    path: "/api/v1/team/agents/{agent_id}/export";
+    requestFormat: "json";
+    parameters: {
+      path: { agent_id: string };
+    };
+    responses: {
+      200: Schemas.AgentBundleDto;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
     };
   };
   export type get_GetTeamAgentIdentity = {
@@ -3814,6 +3868,7 @@ export type EndpointByMethod = {
     "/api/v1/team/agent-templates": Endpoints.get_ListTeamAgentTemplates;
     "/api/v1/team/agents": Endpoints.get_ListTeamAgents;
     "/api/v1/team/agents/{agent_id}": Endpoints.get_GetTeamAgent;
+    "/api/v1/team/agents/{agent_id}/export": Endpoints.get_ExportTeamAgent;
     "/api/v1/team/agents/{agent_id}/identity": Endpoints.get_GetTeamAgentIdentity;
     "/api/v1/team/agents/{agent_id}/memory": Endpoints.get_GetTeamAgentMemory;
     "/api/v1/team/agents/{agent_id}/revisions": Endpoints.get_ListTeamAgentRevisions;
@@ -3875,6 +3930,7 @@ export type EndpointByMethod = {
     "/api/v1/sources/{source_id}/rotate-token": Endpoints.post_RotateSourceToken;
     "/api/v1/sources/{source_id}/test": Endpoints.post_TestSource;
     "/api/v1/team/agents": Endpoints.post_CreateTeamAgent;
+    "/api/v1/team/agents/import": Endpoints.post_ImportTeamAgent;
     "/api/v1/team/agents/{agent_id}/revisions/{revision}/restore": Endpoints.post_RestoreTeamAgentRevision;
     "/api/v1/tokens": Endpoints.post_CreateApiToken;
     "/api/v1/transcriptions": Endpoints.post_CreateTranscription;

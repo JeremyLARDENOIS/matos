@@ -4,7 +4,7 @@ import {
 	useQuery,
 	useQueryClient,
 } from '@tanstack/react-query'
-import { tanstackApi } from '#/api'
+import { api, tanstackApi } from '#/api'
 import { useIdempotentMutation } from '#/api/idempotency'
 import { useAccessToken } from '#/domain/identity/hooks/use-access-token'
 
@@ -98,6 +98,28 @@ export function useCreateTeamAgent() {
 	return useIdempotentMutation({
 		...tanstackApi.mutation('post', '/api/v1/team/agents').mutationOptions,
 		onSuccess: () => invalidatePath(client, '/api/v1/team/agents'),
+	})
+}
+
+export function useImportTeamAgent() {
+	const client = useQueryClient()
+	return useMutation({
+		...tanstackApi.mutation('post', '/api/v1/team/agents/import')
+			.mutationOptions,
+		onSuccess: () =>
+			Promise.all([
+				invalidatePath(client, '/api/v1/team/agents'),
+				invalidatePath(client, '/api/v1/skills'),
+			]),
+	})
+}
+
+export function useExportTeamAgent() {
+	return useMutation({
+		mutationFn: (agentId: string) =>
+			api.get('/api/v1/team/agents/{agent_id}/export', {
+				path: { agent_id: agentId },
+			}),
 	})
 }
 

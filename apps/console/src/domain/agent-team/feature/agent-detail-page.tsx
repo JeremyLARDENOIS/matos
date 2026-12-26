@@ -9,6 +9,11 @@ import { Page } from '#/components/layout/page'
 import { Button } from '#/components/ui/button'
 import { Skeleton } from '#/components/ui/skeleton'
 import {
+	bundleFileName,
+	bundleText,
+	describeExportError,
+} from '#/domain/agent-team/agent-bundle'
+import {
 	type AgentForm,
 	buildForm,
 	diffForm,
@@ -33,6 +38,7 @@ import { useHarnesses } from '#/domain/agent-team/hooks/use-harnesses'
 import {
 	useActiveRuns,
 	useAgentCards,
+	useExportTeamAgent,
 	useReplaceTeamAgentMemory,
 	useRestoreTeamAgentRevision,
 	useTeamAgent,
@@ -77,6 +83,7 @@ import { useSkills } from '#/domain/skills/hooks/use-skills'
 import { useCards } from '#/domain/tasks/hooks/use-tasks'
 import { type Task, toTask } from '#/domain/tasks/model'
 import { shortName } from '#/lib/agent-name'
+import { downloadText } from '#/lib/download-text'
 import { cn } from '#/lib/utils'
 
 interface Props {
@@ -110,6 +117,7 @@ function AgentDetailBody({ agent, agents, tab, mode }: BodyProps) {
 	const isAdmin = useIsAdmin()
 	const update = useUpdateTeamAgent()
 	const restore = useRestoreTeamAgentRevision()
+	const exportAgent = useExportTeamAgent()
 	const revisions = useTeamAgentRevisions(agent.id, tab === 'rev')
 	const memory = useTeamAgentMemory(agent.id, tab === 'memory')
 	const replaceMemory = useReplaceTeamAgentMemory()
@@ -291,6 +299,19 @@ function AgentDetailBody({ agent, agents, tab, mode }: BodyProps) {
 			agent.archived ? `${short} restauré` : `${short} archivé`,
 		)
 
+	const exportToFile = () =>
+		exportAgent.mutate(agent.id, {
+			onSuccess: (bundle) => {
+				downloadText(
+					bundleText(bundle),
+					bundleFileName(bundle),
+					'application/json',
+				)
+				setMessage(`${short} exporté, sans clé, mémoire ni historique`)
+			},
+			onError: (error) => setMessage(describeExportError(error)),
+		})
+
 	const resume = () =>
 		send(
 			{ paused: false, change_summary: 'reprise' },
@@ -399,6 +420,7 @@ function AgentDetailBody({ agent, agents, tab, mode }: BodyProps) {
 					onToggleDefault={toggleDefault}
 					onRename={rename}
 					onResume={resume}
+					onExport={exportToFile}
 					onToggleArchive={toggleArchive}
 				/>
 			) : null}

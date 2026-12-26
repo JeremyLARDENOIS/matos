@@ -11,6 +11,7 @@ use crate::{
         authorization::Subject,
         crew::{
             AgentRevision, CrewAgent, CrewError, CrewRefusal,
+            bundle::{AgentBundle, BundleService},
             service::{CreateAgent, CrewService, UpdateAgent, ensure_generalist},
         },
     },
@@ -102,6 +103,36 @@ impl MatosUseCase {
     ) -> Result<CrewAgent, CoreError> {
         let agent = CrewService::new(crew_agent_repository, authz)
             .create(subject, command)
+            .await?;
+        PgAgentIdentityRepository::new(&tx, self.secrets.as_deref())
+            .upsert(&AgentIdentity::pending(
+                agent.organization_id,
+                agent.id,
+                agent.created_at,
+            ))
+            .await?;
+        Ok(agent)
+    }
+
+    #[transactional(crew_agent, skill, authz)]
+    pub async fn export_crew_agent(
+        &self,
+        subject: Subject,
+        id: AgentId,
+    ) -> Result<AgentBundle, CoreError> {
+        BundleService::new(crew_agent_repository, skill_repository, authz)
+            .export(subject, id)
+            .await
+    }
+
+    #[transactional(crew_agent, skill, authz)]
+    pub async fn import_crew_agent(
+        &self,
+        subject: Subject,
+        bundle: AgentBundle,
+    ) -> Result<CrewAgent, CoreError> {
+        let agent = BundleService::new(crew_agent_repository, skill_repository, authz)
+            .import(subject, bundle)
             .await?;
         PgAgentIdentityRepository::new(&tx, self.secrets.as_deref())
             .upsert(&AgentIdentity::pending(

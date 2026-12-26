@@ -807,3 +807,224 @@ async fn a_member_who_may_not_manage_agents_or_an_agent_cannot_edit_a_memory() {
             .unwrap();
     assert_eq!(stored, 0);
 }
+
+async fn insert_skill(fixture: &Fixture, slug: &str, content: &str) {
+    sqlx::query(
+        "INSERT INTO skills (id, organization_id, slug, name, description, content, source, created_by, created_at, updated_at)
+         VALUES ($1, $2, $3, $3, '', $4, 'manual', 'user-1', now(), now())",
+    )
+    .bind(Uuid::now_v7())
+    .bind(fixture.organization.id.0)
+    .bind(slug)
+    .bind(content)
+    .execute(&fixture.pool)
+    .await
+    .unwrap();
+}
+
+async fn skill_count(fixture: &Fixture) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM skills WHERE organization_id = $1")
+        .bind(fixture.organization.id.0)
+        .fetch_one(&fixture.pool)
+        .await
+        .unwrap()
+}
+
+async fn exported_agent(fixture: &Fixture) -> Value {
+    insert_skill(fixture, "iam", "Repère le SSO.").await;
+    let (_, created) = fixture
+        .post(
+            "/api/v1/team/agents",
+            json!({
+                "slug": "leads",
+                "name": "Leads",
+                "role": "Qualification",
+                "model": "claude-haiku-5-5",
+                "hue": 210,
+                "instructions": "Tu tries.",
+                "connector_grants": ["odoo"],
+                "repository_grants": ["acme/web"],
+            }),
+        )
+        .await;
+    let path = format!("/api/v1/team/agents/{}", created["id"].as_str().unwrap());
+    let (status, updated) = fixture
+        .patch(
+            &path,
+            json!({
+                "skills": ["iam"],
+                "config": {
+                    "providerKey": "01a2b3a4-4e2b-73e8-af40-5df419228c4a",
+                    "webAccess": true,
+                    "autonomy": "auto",
+                },
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    let (status, file) = fixture.get(&format!("{path}/export")).await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    file
+}
+
+#[tokio::test]
+async fn an_agent_travels_to_another_organization_with_its_skills() {
+    let Some(source) = fixture(None).await else {
+        return;
+    };
+    let Some(target) = fixture(None).await else {
+        return;
+    };
+
+    let file = exported_agent(&source).await;
+    assert_eq!(
+        file,
+        json!({
+            "format": "matos.agent",
+            "version": 1,
+            "agent": {
+                "slug": "leads",
+                "name": "Leads",
+                "role": "Qualification",
+                "description": "",
+                "model": "claude-haiku-5-5",
+                "hue": 210,
+                "instructions": "Tu tries.",
+                "settings": {"autonomy": "auto", "webAccess": true},
+            },
+            "skills": [
+                {"slug": "iam", "name": "iam", "description": "", "content": "Repère le SSO."},
+            ],
+            "connectors": ["odoo"],
+            "repositories": ["acme/web"],
+        })
+    );
+
+    let (status, imported) = target.post("/api/v1/team/agents/import", file).await;
+    assert_eq!(status, StatusCode::CREATED, "{imported}");
+    assert_eq!(imported["slug"], "leads");
+    assert_eq!(imported["paused"], true);
+    assert_eq!(imported["connector_grants"], json!([]));
+    assert_eq!(imported["repository_grants"], json!([]));
+    assert_eq!(imported["skills"], json!(["iam"]));
+    assert_eq!(
+        imported["config"],
+        json!({"autonomy": "ask", "webAccess": true})
+    );
+    assert_eq!(skill_count(&target).await, 1);
+
+    let path = format!("/api/v1/team/agents/{}", imported["id"].as_str().unwrap());
+    let (_, identity) = target.get(&format!("{path}/identity")).await;
+    assert_eq!(identity["status"], "pending");
+    let (_, history) = target.get(&format!("{path}/revisions")).await;
+    assert_eq!(history["items"][0]["changed"], "Import");
+}
+
+#[tokio::test]
+async fn importing_beside_the_original_adds_a_copy_and_changes_nothing_else() {
+    let Some(fixture) = fixture(None).await else {
+        return;
+    };
+    let file = exported_agent(&fixture).await;
+
+    let (status, copy) = fixture.post("/api/v1/team/agents/import", file).await;
+
+    assert_eq!(status, StatusCode::CREATED, "{copy}");
+    assert_eq!(copy["slug"], "leads-2");
+    assert_eq!(copy["name"], "Leads (2)");
+    assert_eq!(skill_count(&fixture).await, 1);
+    let (_, list) = fixture.get("/api/v1/team/agents").await;
+    let original = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|agent| agent["slug"] == "leads")
+        .unwrap();
+    assert_eq!(original["connector_grants"], json!(["odoo"]));
+    assert_eq!(original["paused"], false);
+}
+
+#[tokio::test]
+async fn a_refused_import_leaves_no_skill_behind() {
+    let Some(fixture) = fixture(None).await else {
+        return;
+    };
+    let file = |version: u32, hue: i16, skill: &str| {
+        json!({
+            "format": "matos.agent",
+            "version": version,
+            "agent": {"slug": "leads", "name": "Leads", "hue": hue},
+            "skills": [
+                {"slug": "iam", "name": "iam", "content": "Repère le SSO."},
+                {"slug": skill, "name": "other"},
+            ],
+        })
+    };
+
+    for refused in [
+        file(2, 0, "ok"),
+        file(1, 900, "ok"),
+        file(1, 0, "Not A Slug"),
+        json!({"nodes": [], "connections": {}}),
+    ] {
+        let (status, body) = fixture.post("/api/v1/team/agents/import", refused).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+
+    assert_eq!(skill_count(&fixture).await, 0);
+    let (_, list) = fixture.get("/api/v1/team/agents").await;
+    assert!(specialized_slugs(&list).is_empty());
+}
+
+#[tokio::test]
+async fn a_file_over_two_megabytes_is_imported() {
+    let Some(fixture) = fixture(None).await else {
+        return;
+    };
+    let skills: Vec<Value> = (0..30)
+        .map(|n| json!({"slug": format!("s-{n}"), "name": "s", "content": "a".repeat(100_000)}))
+        .collect();
+
+    let (status, body) = fixture
+        .post(
+            "/api/v1/team/agents/import",
+            json!({
+                "format": "matos.agent",
+                "version": 1,
+                "agent": {"slug": "big", "name": "Big"},
+                "skills": skills,
+            }),
+        )
+        .await;
+
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(skill_count(&fixture).await, 30);
+}
+
+#[tokio::test]
+async fn a_member_exports_but_cannot_import_and_another_organization_exports_nothing() {
+    let Some(admin) = fixture(None).await else {
+        return;
+    };
+    let Some(member) = fixture_with_roles(None, &[]).await else {
+        return;
+    };
+    let file = exported_agent(&admin).await;
+    let (_, list) = admin.get("/api/v1/team/agents").await;
+    let id = list["items"][0]["id"].as_str().unwrap();
+
+    let (imported, _) = member.post("/api/v1/team/agents/import", file).await;
+    let (elsewhere, _) = member
+        .get(&format!("/api/v1/team/agents/{id}/export"))
+        .await;
+    let (_, own) = member.get("/api/v1/team/agents").await;
+    let own = own["items"][0]["id"].as_str().unwrap();
+    let (exported, _) = member
+        .get(&format!("/api/v1/team/agents/{own}/export"))
+        .await;
+
+    assert_eq!(imported, StatusCode::FORBIDDEN);
+    assert_eq!(elsewhere, StatusCode::NOT_FOUND);
+    assert_eq!(exported, StatusCode::OK);
+    assert_eq!(skill_count(&member).await, 0);
+}

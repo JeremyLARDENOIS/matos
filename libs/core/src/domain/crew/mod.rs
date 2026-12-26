@@ -1,3 +1,4 @@
+pub mod bundle;
 pub mod ports;
 pub mod service;
 
@@ -176,12 +177,10 @@ const GENERALIST_INSTRUCTIONS: &str =
 /// The slug the Généraliste takes: `generaliste`, or the first free
 /// `generaliste-<n>` when an agent of the organization already holds it.
 pub fn free_generalist_slug(taken: &[CrewAgent]) -> Result<Slug, CoreError> {
-    let free = |candidate: &str| taken.iter().all(|agent| agent.slug.as_str() != candidate);
-    std::iter::once(GENERALIST_SLUG.to_owned())
-        .chain((2..=taken.len() + 2).map(|n| format!("{GENERALIST_SLUG}-{n}")))
-        .find(|candidate| free(candidate))
+    Slug(GENERALIST_SLUG.to_owned())
+        .candidates()
+        .find(|candidate| taken.iter().all(|agent| agent.slug != *candidate))
         .ok_or_else(|| CoreError::Internal("no free slug for the Généraliste".into()))
-        .and_then(Slug::try_from)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -241,6 +240,15 @@ impl Slug {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    pub fn candidates(&self) -> impl Iterator<Item = Self> + '_ {
+        std::iter::once(self.clone()).chain((2_usize..).map(|n| {
+            let suffix = format!("-{n}");
+            let room = Self::MAX_CHARS - suffix.len();
+            let base = self.0.get(..room).unwrap_or(&self.0);
+            Self(format!("{}{suffix}", base.trim_end_matches('-')))
+        }))
     }
 }
 

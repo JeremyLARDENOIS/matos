@@ -2,10 +2,14 @@ import { InlineAlert } from '#/components/layout/inline-alert'
 import { Page } from '#/components/layout/page'
 import { Skeleton } from '#/components/ui/skeleton'
 import { parseConfig } from '#/domain/agent-team/agent-config'
+import { ImportAgent } from '#/domain/agent-team/feature/import-agent'
 import { useTeamAgents } from '#/domain/agent-team/hooks/use-team-agents'
 import { buildOrgTree } from '#/domain/agent-team/org-tree'
 import { AgentsEmpty } from '#/domain/agent-team/ui/agents-empty'
-import { AgentsHeader } from '#/domain/agent-team/ui/agents-header'
+import {
+	AgentsHeader,
+	HEADER_ACTION,
+} from '#/domain/agent-team/ui/agents-header'
 import { AgentsTabs } from '#/domain/agent-team/ui/agents-tabs'
 import {
 	type OrgEntry,
@@ -30,7 +34,10 @@ export function OrgChartPage() {
 	})
 	return (
 		<Page>
-			<AgentsHeader orgChart />
+			<AgentsHeader
+				orgChart
+				importAction={<ImportAgent className={HEADER_ACTION} />}
+			/>
 			<AgentsTabs />
 			{query.isSuccess && entries.length === 0 ? (
 				<AgentsEmpty filter="tous" />

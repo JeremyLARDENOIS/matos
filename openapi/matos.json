@@ -12535,6 +12535,97 @@
         ]
       }
     },
+    "/api/v1/team/agents/import": {
+      "post": {
+        "tags": [
+          "team"
+        ],
+        "operationId": "importTeamAgent",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Optional, 1 to 255 visible ASCII characters, kept 24 hours per member. The same key with the same method, path and body replays the first response (`Idempotent-Replayed: true`); while the first request runs it is a 409 `idempotency_in_progress`; with another body a 422 `idempotency_key_reused`. 5xx responses are not kept.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentBundleDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The new agent: paused, without grant nor provider key, asking before any write; a taken name or slug gets a number",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamAgentResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The policy refused to add the agent or one of its skills; agents may not manage the registry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The same agent or skill was added meanwhile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The file is over 8 MiB"
+          },
+          "422": {
+            "description": "Not an agent file, another version of the format, or an invalid field",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/api/v1/team/agents/{agent_id}": {
       "get": {
         "tags": [
@@ -12690,6 +12781,72 @@
           },
           "422": {
             "description": "Nothing to update, an invalid field, a manager that is not an agent of the organization, or a reporting loop",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/team/agents/{agent_id}/export": {
+      "get": {
+        "tags": [
+          "team"
+        ],
+        "operationId": "exportTeamAgent",
+        "parameters": [
+          {
+            "name": "agent_id",
+            "in": "path",
+            "description": "Agent identifier",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/AgentId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The agent as a file another organization can import, without its provider keys, memory or history",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentBundleDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The policy refused the read of the agent or of the skills",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent in the caller's organization",
             "content": {
               "application/json": {
                 "schema": {
@@ -13905,6 +14062,50 @@
           }
         }
       },
+      "AgentBundleDto": {
+        "type": "object",
+        "required": [
+          "format",
+          "version",
+          "agent"
+        ],
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/BundledAgentDto"
+          },
+          "connectors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Connectors the agent used where it was exported; an import grants none."
+          },
+          "format": {
+            "type": "string",
+            "description": "Always `matos.agent`."
+          },
+          "repositories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "GitHub repositories the agent worked on where it was exported; an import grants none."
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BundledSkillDto"
+            },
+            "description": "The active skills the agent follows, with their content."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version of this format, 1 today; another one is refused.",
+            "minimum": 0
+          }
+        }
+      },
       "AgentCostsResponse": {
         "type": "object",
         "required": [
@@ -14815,6 +15016,63 @@
             "type": "integer",
             "format": "int64",
             "description": "Spent by the organization this month, budgeted or not, in micro-dollars."
+          }
+        }
+      },
+      "BundledAgentDto": {
+        "type": "object",
+        "required": [
+          "slug",
+          "name"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "hue": {
+            "type": "integer",
+            "format": "int32",
+            "description": "0 to 360."
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "settings": {
+            "type": "object",
+            "description": "The settings that mean the same in another organization: never a provider key."
+          },
+          "slug": {
+            "type": "string"
+          }
+        }
+      },
+      "BundledSkillDto": {
+        "type": "object",
+        "required": [
+          "slug",
+          "name"
+        ],
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
           }
         }
       },

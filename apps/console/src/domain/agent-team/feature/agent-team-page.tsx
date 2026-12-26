@@ -4,6 +4,7 @@ import { Button } from '#/components/ui/button'
 import { Skeleton } from '#/components/ui/skeleton'
 import type { AgentFilter } from '#/domain/agent-team/agent-filters'
 import { hasUsableAgent } from '#/domain/agent-team/agent-template'
+import { ImportAgent } from '#/domain/agent-team/feature/import-agent'
 import { useAgentActivity } from '#/domain/agent-team/hooks/use-agent-activity'
 import {
 	useAgentTemplates,
@@ -13,7 +14,10 @@ import { lacksProvider } from '#/domain/agent-team/model-choice'
 import type { TeamAgent } from '#/domain/agent-team/team-agent'
 import { AgentGrid } from '#/domain/agent-team/ui/agent-grid'
 import { AgentsEmpty } from '#/domain/agent-team/ui/agents-empty'
-import { AgentsHeader } from '#/domain/agent-team/ui/agents-header'
+import {
+	AgentsHeader,
+	HEADER_ACTION,
+} from '#/domain/agent-team/ui/agents-header'
 import { AgentsTabs } from '#/domain/agent-team/ui/agents-tabs'
 import { ListState } from '#/domain/agent-team/ui/list-state'
 import { TemplateCatalog } from '#/domain/agent-team/ui/template-catalog'
@@ -46,7 +50,7 @@ export function AgentTeamPage({ filter = 'tous' }: Props) {
 	const templateItems = templates.data?.items ?? []
 	return (
 		<Page>
-			<AgentsHeader />
+			<AgentsHeader importAction={<ImportAgent className={HEADER_ACTION} />} />
 			<AgentsTabs active={filter} />
 			<div className="mt-5">
 				{query.isError ? (

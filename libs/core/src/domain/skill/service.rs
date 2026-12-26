@@ -1,5 +1,5 @@
 use chrono::Utc;
-use matos_common::{CoreError, SkillId};
+use matos_common::{CoreError, OrganizationId, SkillId};
 
 use super::{
     CONTENT_MAX_CHARS, CatalogSkill, DESCRIPTION_MAX_CHARS, Skill, SkillSource,
@@ -83,20 +83,7 @@ where
         let organization_id = subject.organization_id;
         self.require(subject.clone(), Action::SkillManage { owned: true }, None)
             .await?;
-        let now = Utc::now();
-        let skill = Skill {
-            id: SkillId::new(),
-            organization_id,
-            slug: Slug::try_from(command.slug)?,
-            name: Name::try_from(command.name)?.as_str().to_owned(),
-            description: description(command.description)?,
-            content: content(command.content)?,
-            source: SkillSource::try_from(command.source)?,
-            archived: false,
-            created_by: subject.id,
-            created_at: now,
-            updated_at: now,
-        };
+        let skill = new_skill(organization_id, subject.id, command)?;
         self.skills.insert(&skill).await?;
         self.skills
             .find(organization_id, skill.id)
@@ -190,6 +177,27 @@ where
     }
 }
 
+pub(crate) fn new_skill(
+    organization_id: OrganizationId,
+    author: String,
+    command: CreateSkill,
+) -> Result<Skill, CoreError> {
+    let now = Utc::now();
+    Ok(Skill {
+        id: SkillId::new(),
+        organization_id,
+        slug: Slug::try_from(command.slug)?,
+        name: Name::try_from(command.name)?.as_str().to_owned(),
+        description: description(command.description)?,
+        content: content(command.content)?,
+        source: SkillSource::try_from(command.source)?,
+        archived: false,
+        created_by: author,
+        created_at: now,
+        updated_at: now,
+    })
+}
+
 fn description(value: String) -> Result<String, CoreError> {
     bounded_text(
         value.trim().to_owned(),
@@ -205,8 +213,6 @@ fn content(value: String) -> Result<String, CoreError> {
 
 #[cfg(test)]
 mod tests {
-    use matos_common::OrganizationId;
-
     use super::*;
     use crate::domain::{
         authorization::{Decision, ports::MockAuthorizer},
