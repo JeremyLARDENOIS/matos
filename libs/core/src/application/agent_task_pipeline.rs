@@ -11,6 +11,7 @@ use tracing::Instrument;
 use super::{
     MatosUseCase,
     agent_run::{AgentTaskSource, TaskStage},
+    agent_task_trail::{Answered, Trail},
     delegate_tool::{DELEGATE_TOOL, delegate_spec, team_prompt},
     document_tool::{DocumentShelf, Documents, READ_DOCUMENT_TOOL, read_document_spec},
     execute_pipeline::{CANCEL_POLL_EVERY, defang_mentions},
@@ -477,6 +478,7 @@ impl<R: TaskRuntime, O: McpOAuth, G: McpGateway, H: CodeHost, D: FileReaders, W:
                 step,
                 records: Vec::new(),
             }),
+            trail: Trail::open(&self.usecase, run).await?,
         };
         let raced = match self
             .usecase
@@ -1135,6 +1137,7 @@ struct McpTools<'a, O, G, H, D, W> {
     documents: Documents<'a, D>,
     pages: Option<Pages<'a, W>>,
     progress: Mutex<Progress>,
+    trail: Trail<'a>,
 }
 
 fn failed(text: impl Into<String>, summary: impl Into<String>) -> ToolAnswer {
@@ -1161,7 +1164,16 @@ impl<O: McpOAuth, G: McpGateway, H: CodeHost, D: FileReaders, W: PageReader>
         }
     }
 
-    async fn answer(&self, name: &str, arguments: &Value) -> ToolAnswer {
+    async fn answer(&self, name: &str, arguments: &Value) -> Answered {
+        if name == READ_PAGE_TOOL
+            && let Some(pages) = &self.pages
+        {
+            return pages.read(arguments).await;
+        }
+        self.answer_privately(name, arguments).await.into()
+    }
+
+    async fn answer_privately(&self, name: &str, arguments: &Value) -> ToolAnswer {
         if name == DELEGATE_TOOL && self.source.agent.can_delegate() {
             return self
                 .usecase
@@ -1170,11 +1182,6 @@ impl<O: McpOAuth, G: McpGateway, H: CodeHost, D: FileReaders, W: PageReader>
         }
         if name == READ_DOCUMENT_TOOL && !self.documents.shelf.is_empty() {
             return self.documents.read(arguments).await;
-        }
-        if name == READ_PAGE_TOOL
-            && let Some(pages) = &self.pages
-        {
-            return pages.read(arguments).await;
         }
         let Some(tool) = self.exposed.iter().find(|tool| tool.name == name) else {
             return failed(
@@ -1406,9 +1413,11 @@ impl<O: McpOAuth, G: McpGateway, H: CodeHost, D: FileReaders, W: PageReader> Int
 
     async fn call(&self, name: &str, arguments: &Value) -> ToolAnswer {
         let started = Instant::now();
-        let answer = self.answer(name, arguments).await;
-        self.stamp(name, arguments, &answer, started).await;
-        answer
+        let call = self.trail.called(name, redacted_arguments(arguments)).await;
+        let answered = self.answer(name, arguments).await;
+        self.stamp(name, arguments, &answered.answer, started).await;
+        self.trail.answered(call, name, &answered).await;
+        answered.answer
     }
 }
 

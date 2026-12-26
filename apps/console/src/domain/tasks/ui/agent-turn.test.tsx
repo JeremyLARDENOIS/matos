@@ -84,6 +84,34 @@ describe('AgentTurn', () => {
 		expect(screen.getByText('introuvable')).toBeTruthy()
 	})
 
+	it('shows a page read by its address, and its text once opened', () => {
+		render(
+			<AgentTurn
+				active={false}
+				flat
+				events={[
+					event(1, 'tool_use', {
+						id: 'p',
+						tool: 'read_page',
+						input: '{"url":"https://exemple.fr/"}',
+					}),
+					event(2, 'tool_result', {
+						id: 'p',
+						succeeded: true,
+						output: 'https://exemple.fr/ → 200 (7 caractères)\n\nBonjour',
+					}),
+				]}
+				live=""
+			/>,
+		)
+		const row = screen.getByRole('button', { name: /Page.*exemple\.fr.*lue/ })
+		expect(screen.queryByText('Bonjour')).toBeNull()
+		fireEvent.click(row)
+		expect(screen.getByText('Bonjour')).toBeTruthy()
+		const link = screen.getByRole('link', { name: 'https://exemple.fr/' })
+		expect(link.getAttribute('rel')).toBe('noopener noreferrer')
+	})
+
 	it('shows the reading of a document by its name', () => {
 		render(
 			<AgentTurn

@@ -186,6 +186,20 @@ describe('TaskDetails', () => {
 			expect(onPatch).toHaveBeenCalledTimes(2)
 		})
 
+		it('draws a fenced block of the description as code and edits its source', async () => {
+			withCard({ description: 'Reçu\n\n```json\n{"a": 1}\n```' })
+			const user = userEvent.setup()
+			const edit = await screen.findByRole('button', {
+				name: 'Modifier la description',
+			})
+			expect(document.querySelector('pre code')?.textContent).toBe('{"a": 1}')
+			expect(edit.querySelector('pre')).toBeNull()
+			await user.click(edit)
+			expect(
+				(screen.getByLabelText('Description') as HTMLTextAreaElement).value,
+			).toContain('```json')
+		})
+
 		it('cancels the description on Escape without a request', async () => {
 			const onPatch = withCard({ description: 'Avant' })
 			const user = userEvent.setup()

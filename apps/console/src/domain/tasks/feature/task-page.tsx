@@ -644,7 +644,6 @@ export function TaskPage({ pathId }: Props) {
 										body={task.note}
 										at={task.card.created_at}
 										attachments={task.card.attachments}
-										plain
 									/>
 								) : null}
 								{thread.map((item) =>

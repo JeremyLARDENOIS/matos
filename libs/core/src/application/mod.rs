@@ -2,6 +2,7 @@ mod agent_identity;
 mod agent_memory;
 mod agent_run;
 mod agent_task_pipeline;
+mod agent_task_trail;
 mod api_token;
 mod approval;
 mod artifact;

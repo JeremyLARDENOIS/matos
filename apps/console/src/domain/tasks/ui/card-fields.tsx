@@ -1,6 +1,7 @@
 import { Plus, X } from 'lucide-react'
 import { type KeyboardEvent, useRef, useState } from 'react'
 import type { Schemas } from '#/api/api.client'
+import { Markdown } from '#/components/markdown'
 import { Button } from '#/components/ui/button'
 import { Checkbox } from '#/components/ui/checkbox'
 import { TextInput } from '#/components/ui/text-input'
@@ -61,14 +62,24 @@ export function DescriptionField({
 		<div className="mb-5">
 			<h2 className={SECTION_TITLE}>Description</h2>
 			{draft === null ? (
-				<button
-					type="button"
-					aria-label="Modifier la description"
-					onClick={start}
-					className={`${EDIT_TEXT} mt-2 block w-full whitespace-pre-wrap py-1 ${value ? '' : 'text-muted-foreground'}`}
-				>
-					{value || 'Ajoute une description'}
-				</button>
+				<div className="relative mt-2 rounded-md px-1 py-1 hover:bg-secondary/60">
+					<button
+						type="button"
+						aria-label="Modifier la description"
+						onClick={start}
+						className="absolute inset-0 cursor-text rounded-md focus-visible:outline-2 focus-visible:outline-ring"
+					/>
+					{value ? (
+						<Markdown
+							source={value}
+							className="pointer-events-none relative [overflow-wrap:anywhere] [&_a]:pointer-events-auto [&_pre]:pointer-events-auto"
+						/>
+					) : (
+						<span className="pointer-events-none relative text-muted-foreground">
+							Ajoute une description
+						</span>
+					)}
+				</div>
 			) : (
 				<Textarea
 					autoFocus

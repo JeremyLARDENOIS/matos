@@ -8,6 +8,7 @@ import {
 	groupLabel,
 	groupTools,
 	isNearBottom,
+	pageReading,
 	placeRuns,
 	subAgentOf,
 	subAgentReport,
@@ -92,6 +93,63 @@ describe('values', () => {
 		const chars = foldValue('x'.repeat(50), { maxLines: 10, maxChars: 20 })
 		expect(chars.shown).toHaveLength(20)
 		expect(chars.folded).toBe(true)
+	})
+})
+
+describe('pageReading', () => {
+	const read = (output?: string, succeeded = true) => {
+		const [block] = turnBlocks([
+			event(1, 'tool_use', {
+				id: 'a',
+				tool: 'read_page',
+				input: '{"url":"https://exemple.fr/"}',
+			}),
+			...(output === undefined
+				? []
+				: [event(2, 'tool_result', { id: 'a', succeeded, output })]),
+		])
+		return pageReading(block as ToolBlock)
+	}
+
+	it('tells the final address, the answer and the start of the text', () => {
+		expect(
+			read('https://www.exemple.fr/ → 200 (9 caractères)\n\nBonjour\n\nà'),
+		).toEqual({
+			url: 'https://www.exemple.fr/',
+			outcome: 'lue',
+			status: 'ok',
+			content: 'Bonjour\n\nà',
+		})
+		expect(read('https://exemple.fr/ → 200 (9 caractères)')?.content).toBeNull()
+	})
+
+	it('marks a page the site refused as failed', () => {
+		expect(read('https://exemple.fr/ → 404 (0 caractères)')).toMatchObject({
+			outcome: 'introuvable (404)',
+			status: 'failed',
+		})
+		expect(read('https://exemple.fr/ → 502 (3 caractères)')).toMatchObject({
+			outcome: 'erreur 502',
+			status: 'failed',
+		})
+	})
+
+	it('gives the reason of a page that was not read, and waits for the others', () => {
+		expect(
+			read('https://exemple.fr/ : pas de réponse à temps', false),
+		).toMatchObject({
+			url: 'https://exemple.fr/',
+			outcome: 'pas de réponse à temps',
+			status: 'failed',
+		})
+		expect(read()).toMatchObject({ outcome: 'lecture…', status: 'pending' })
+	})
+
+	it('ignores the other tools', () => {
+		const [block] = turnBlocks([
+			event(1, 'tool_use', { id: 'a', tool: 'Read', input: {} }),
+		])
+		expect(pageReading(block as ToolBlock)).toBeNull()
 	})
 })
 

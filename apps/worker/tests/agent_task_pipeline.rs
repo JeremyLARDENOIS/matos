@@ -49,7 +49,10 @@ use matos_core::{
             keys::{AddKey, KeyOwner},
             service::PutProvider,
         },
-        run::step::Pricing,
+        run::{
+            event::{RunEventDraft, SequencedRunEvent},
+            step::Pricing,
+        },
         skill::service::CreateSkill,
         transcription::{
             AudioClip, SpeakerTurn, TranscriptionText,
@@ -751,6 +754,165 @@ async fn decisions(world: &World) -> Vec<(String, Option<String>, bool)> {
     .fetch_all(&world.pool)
     .await
     .unwrap()
+}
+
+async fn trail(world: &World) -> Vec<(i64, String, Value)> {
+    world
+        .usecase
+        .list_run_events(human(world.organization_id), world.run_id, 0, 100)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|event| (event.seq, event.kind.as_str().to_owned(), event.payload))
+        .collect()
+}
+
+async fn forget_events(world: &World) {
+    sqlx::query("DELETE FROM run_events WHERE run_id = $1")
+        .bind(world.run_id.0)
+        .execute(&world.pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_detail_of_a_run_shows_the_page_read_and_the_start_of_its_content() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world_with_config(&oauth, json!({"webAccess": true})).await else {
+        return;
+    };
+    let script = script(vec![("read_page", json!({"url": OPENID}))], "Keycloak.");
+
+    pipeline(&world, &script, &oauth, &Gateway::default())
+        .execute(world.run_id, None)
+        .await
+        .unwrap();
+
+    let events = trail(&world).await;
+    assert_eq!(events.len(), 2);
+    let (_, kind, call) = &events[0];
+    assert_eq!(
+        (kind.as_str(), &call["tool"]),
+        ("tool_use", &json!("read_page"))
+    );
+    assert!(call["input"].as_str().unwrap().contains(OPENID));
+    let (_, kind, result) = &events[1];
+    assert_eq!(kind, "tool_result");
+    assert_eq!(
+        (&result["id"], &result["succeeded"]),
+        (&call["id"], &json!(true))
+    );
+    let output = result["output"].as_str().unwrap();
+    assert!(output.starts_with(&format!("{OPENID} → 200 (")), "{output}");
+    assert!(output.contains("realms/clients"), "{output}");
+}
+
+#[tokio::test]
+async fn the_detail_of_a_run_keeps_a_connectors_answer_and_a_secret_out() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world(Options::default(), &oauth).await else {
+        return;
+    };
+    let script = script(
+        vec![(
+            "mestier__list_orders",
+            json!({"q": "avril", "password": "hunter2"}),
+        )],
+        "Fait.",
+    );
+
+    pipeline(&world, &script, &oauth, &Gateway::default())
+        .execute(world.run_id, None)
+        .await
+        .unwrap();
+
+    let events = trail(&world).await;
+    assert_eq!(events[1].2["output"], "ok (21 caractères)");
+    let told = format!("{events:?}");
+    assert!(
+        told.contains("avril") && !told.contains("hunter2"),
+        "{told}"
+    );
+    assert!(!told.contains("result of"), "{told}");
+}
+
+#[tokio::test]
+async fn a_finished_run_without_events_shows_the_calls_its_step_kept() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world_with_config(&oauth, json!({"webAccess": true})).await else {
+        return;
+    };
+    let script = script(
+        vec![
+            ("read_page", json!({"url": OPENID})),
+            ("read_page", json!({"url": "http://exemple.fr/"})),
+        ],
+        "Keycloak.",
+    );
+    pipeline(&world, &script, &oauth, &Gateway::default())
+        .execute(world.run_id, None)
+        .await
+        .unwrap();
+
+    forget_events(&world).await;
+
+    let events = trail(&world).await;
+    assert_eq!(
+        events.iter().map(|event| event.0).collect::<Vec<_>>(),
+        [1, 2, 3, 4]
+    );
+    assert!(events[0].2["input"].as_str().unwrap().contains(OPENID));
+    assert!(
+        events[1].2["output"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("{OPENID} → 200 ("))
+    );
+    assert_eq!(events[2].2["id"], events[3].2["id"]);
+    assert_eq!(events[3].2["succeeded"], false);
+    let rest = world
+        .usecase
+        .list_run_events(human(world.organization_id), world.run_id, 2, 1)
+        .await
+        .unwrap();
+    assert_eq!(rest.iter().map(|event| event.seq).collect::<Vec<_>>(), [3]);
+}
+
+#[tokio::test]
+async fn a_resumed_run_adds_its_calls_after_those_already_shown() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world(Options::default(), &oauth).await else {
+        return;
+    };
+    let before = SequencedRunEvent {
+        seq: 1,
+        draft: RunEventDraft::ToolUse {
+            id: "call-1".into(),
+            tool: "mestier__fetch_invoice".into(),
+            input: "{}".into(),
+            parent: None,
+        },
+    };
+    world
+        .usecase
+        .append_run_events(world.organization_id, world.run_id, vec![before])
+        .await
+        .unwrap();
+    let script = script(vec![("mestier__list_orders", json!({}))], "Fait.");
+
+    pipeline(&world, &script, &oauth, &Gateway::default())
+        .execute(world.run_id, None)
+        .await
+        .unwrap();
+
+    let events = trail(&world).await;
+    assert_eq!(
+        events.iter().map(|event| event.0).collect::<Vec<_>>(),
+        [1, 2, 3]
+    );
+    assert_eq!(events[1].2["tool"], "mestier__list_orders");
+    assert_eq!(events[2].2["id"], events[1].2["id"]);
+    assert_ne!(events[1].2["id"], events[0].2["id"]);
 }
 
 #[tokio::test]

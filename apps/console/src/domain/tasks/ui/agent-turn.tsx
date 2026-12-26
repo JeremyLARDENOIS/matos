@@ -1,6 +1,6 @@
 import { Check, ChevronRight, Loader2, Square, X } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
-import { Markdown } from '#/components/markdown'
+import { Markdown, safeHref } from '#/components/markdown'
 import type { RunStreamEvent } from '#/domain/tasks/run-stream'
 import { AgentTile } from '#/domain/tasks/ui/agent-chip'
 import {
@@ -9,6 +9,8 @@ import {
 	foldValue,
 	formatElapsed,
 	groupTools,
+	type PageReading,
+	pageReading,
 	type SubAgent,
 	subAgentOf,
 	subAgentReport,
@@ -246,6 +248,59 @@ function ToolRow({ block }: { block: ToolBlock }) {
 	)
 }
 
+/** Une page web lue par l'agent : son adresse, la réponse du site, son texte. */
+function PageRow({ page }: { page: PageReading }) {
+	const [open, setOpen] = useState(false)
+	const href = safeHref(page.url)
+	return (
+		<li className="min-w-0">
+			<button
+				type="button"
+				aria-expanded={open}
+				onClick={() => setOpen(!open)}
+				className={ROW}
+			>
+				<StatusMark status={page.status} />
+				<span className="shrink-0 sm:w-[84px] text-muted-foreground">Page</span>
+				<span className="min-w-0 flex-1 truncate" title={page.url}>
+					{page.url.replace(/^https:\/\//, '')}
+				</span>
+				<span className="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground">
+					{page.outcome}
+				</span>
+				<ChevronRight
+					aria-hidden="true"
+					className={cn(
+						'size-3.5 shrink-0 transition-transform motion-reduce:transition-none',
+						open && 'rotate-90',
+					)}
+				/>
+			</button>
+			{open ? (
+				<div className="mt-1 mb-2 ml-6 grid gap-2">
+					{href ? (
+						<a
+							href={href}
+							target="_blank"
+							rel="noopener noreferrer"
+							className="justify-self-start text-[12.5px] text-primary-ink underline-offset-2 [overflow-wrap:anywhere] hover:underline"
+						>
+							{page.url}
+						</a>
+					) : null}
+					{page.content ? (
+						<FoldedValue label="Début du texte lu" value={page.content} />
+					) : page.status === 'ok' ? (
+						<span className="text-[12px] text-muted-foreground">
+							Le texte de cette page n'a pas été gardé.
+						</span>
+					) : null}
+				</div>
+			) : null}
+		</li>
+	)
+}
+
 /** Un sous-agent : une ligne repliée « nom · tâche », ses actions dessous. */
 function SubAgentReport({ source }: { source: string }) {
 	if (source === '') return null
@@ -318,6 +373,8 @@ function ToolList({ tools }: { tools: ToolBlock[] }) {
 	return (
 		<ul className="m-0 grid list-none p-0">
 			{tools.map((tool) => {
+				const page = pageReading(tool)
+				if (page) return <PageRow key={tool.key} page={page} />
 				const agent = subAgentOf(tool)
 				return agent ? (
 					<SubAgentRow key={tool.key} block={tool} agent={agent} />

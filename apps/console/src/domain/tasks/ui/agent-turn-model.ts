@@ -262,6 +262,51 @@ export function documentReading(block: ToolBlock): string | null {
 		: `Document ${number}${block.status === 'failed' ? ' non lu' : ''}`
 }
 
+export interface PageReading {
+	url: string
+	/** « lue », « introuvable (404) », ou la raison de l'échec. */
+	outcome: string
+	status: ToolStatus
+	/** Le début du texte de la page ; `null` quand il n'a pas été gardé. */
+	content: string | null
+}
+
+const PAGE_ANSWER = /^(\S+) → (\d{3}) \(\d+ caractères\)(?:\n\n([\s\S]+))?$/
+const PAGE_REFUSAL = /^\S+ : (.+)$/
+
+function pageOutcome(code: number): string {
+	if (code < 400) return 'lue'
+	return code === 404 || code === 410
+		? `introuvable (${code})`
+		: `erreur ${code}`
+}
+
+/** La page web lue par un appel `read_page`, avec ce que le site a répondu. */
+export function pageReading(block: ToolBlock): PageReading | null {
+	if (block.tool !== 'read_page') return null
+	const asked = summarizeInput(block.input, Number.POSITIVE_INFINITY)
+	const output = block.output ?? ''
+	const answer = PAGE_ANSWER.exec(output)
+	if (answer) {
+		const code = Number(answer[2])
+		return {
+			url: answer[1] ?? asked,
+			outcome: pageOutcome(code),
+			status: code < 400 ? block.status : 'failed',
+			content: answer[3] ?? null,
+		}
+	}
+	return {
+		url: asked,
+		outcome:
+			block.status === 'pending'
+				? 'lecture…'
+				: (PAGE_REFUSAL.exec(output)?.[1] ?? output),
+		status: block.status,
+		content: null,
+	}
+}
+
 export interface SubAgent {
 	name: string
 	task: string
@@ -342,6 +387,9 @@ export function groupLabel(tools: ReadonlyArray<ToolBlock>): string {
 	const commands = tools.every((tool) => tool.tool === 'Bash')
 	const n = tools.length
 	if (commands) return n === 1 ? '1 commande' : `${n} commandes`
+	if (n > 0 && tools.every((tool) => tool.tool === 'read_page')) {
+		return n === 1 ? '1 page consultée' : `${n} pages consultées`
+	}
 	return n === 1 ? '1 action' : `${n} actions`
 }
 
@@ -425,6 +473,8 @@ const TOOL_KIND: Record<string, string> = {
 	Task: 'Sous-agent',
 	WebFetch: 'Web',
 	WebSearch: 'Web',
+	read_page: 'Page',
+	read_document: 'Document',
 }
 
 /** Le genre d'un outil, en français ; un outil inconnu garde son nom. */

@@ -131,8 +131,6 @@ interface MessageProps {
 	speaker: Speaker
 	body: string
 	at: string
-	/** Le texte brut de la description, sans Markdown. */
-	plain?: boolean
 	attachments?: ReadonlyArray<Schemas.AttachmentResponse>
 	delivery?: 'pending' | 'failed'
 	queued?: boolean
@@ -202,7 +200,6 @@ export function ThreadMessage({
 	speaker,
 	body,
 	at,
-	plain = false,
 	attachments,
 	delivery,
 	queued = false,
@@ -213,11 +210,7 @@ export function ThreadMessage({
 }: MessageProps) {
 	const agent = speaker.kind === 'agent'
 	const mine = speaker.kind === 'human' && speaker.mine
-	const content = plain ? (
-		<p className="m-0 whitespace-pre-wrap">{body}</p>
-	) : (
-		<Markdown source={body} />
-	)
+	const content = <Markdown source={body} />
 	const time = (
 		<time
 			dateTime={at}
