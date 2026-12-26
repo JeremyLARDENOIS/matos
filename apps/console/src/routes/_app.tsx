@@ -10,6 +10,7 @@ import { AppRail, type RailBadges } from '#/components/layout/app-rail'
 import { BreadcrumbBar } from '#/components/layout/breadcrumb-bar'
 import { breadcrumbs, type EntityNames } from '#/components/layout/breadcrumbs'
 import { CommandPalette } from '#/components/layout/command-palette'
+import { fillsScreen } from '#/components/layout/fixed-height'
 import { NAV_SECTIONS } from '#/components/layout/nav-items'
 import type { PaletteCommand } from '#/components/layout/palette-filter'
 import { useCommandPalette } from '#/components/layout/use-command-palette'
@@ -54,7 +55,7 @@ function AppLayout() {
 	const [expanded, setExpanded] = usePersistedFlag(RAIL_STORAGE_KEY, true)
 	const canExpand = useMediaQuery('(min-width: 1024px)')
 	const mobile = !useMediaQuery('(min-width: 768px)')
-	const { pathname } = useLocation()
+	const { pathname, search } = useLocation()
 	const navigate = useNavigate()
 	const { open, setOpen } = useCommandPalette()
 	const newTask = () => void navigate({ to: '/tasks/nouvelle' })
@@ -145,7 +146,7 @@ function AppLayout() {
 	}
 
 	const crumbs = breadcrumbs(pathname, names)
-	const fixedHeight = pathname.startsWith('/tasks/')
+	const fixedHeight = fillsScreen(pathname, search)
 
 	return (
 		<AuthGate>

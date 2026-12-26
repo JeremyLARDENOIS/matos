@@ -13,6 +13,7 @@ import {
 	detailStructuralSharing,
 	invalidateCards,
 } from '#/domain/tasks/hooks/use-comment-thread'
+import { useLiveRefetchInterval } from '#/hooks/use-realtime'
 import { optimistic } from '#/lib/optimistic'
 
 export {
@@ -91,6 +92,16 @@ export function useCards() {
 	return useQuery({
 		...tanstackApi.get('/api/v1/cards', { query: {} }).queryOptions,
 		enabled: Boolean(accessToken),
+	})
+}
+
+export function useLiveCards() {
+	const accessToken = useAccessToken()
+	const refetchInterval = useLiveRefetchInterval()
+	return useQuery({
+		...tanstackApi.get('/api/v1/cards', { query: {} }).queryOptions,
+		enabled: Boolean(accessToken),
+		refetchInterval,
 	})
 }
 

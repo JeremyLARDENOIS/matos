@@ -307,6 +307,21 @@ describe('startRealtime', () => {
 		expect(MockSocket.instances).toHaveLength(4)
 	})
 
+	it('catches up on what it missed once reconnected', () => {
+		start()
+		latest().open()
+		latest().receive({ op: 'ready' })
+		expect(client.invalidateQueries).not.toHaveBeenCalled()
+		latest().drop()
+		vi.advanceTimersByTime(BACKOFF_MIN_MS)
+		latest().open()
+		expect(client.invalidateQueries).not.toHaveBeenCalled()
+		latest().receive({ op: 'ready' })
+		expect(client.invalidateQueries).toHaveBeenCalledTimes(1)
+		latest().receive({ op: 'ready' })
+		expect(client.invalidateQueries).toHaveBeenCalledTimes(1)
+	})
+
 	it('caps the backoff at 30 s', () => {
 		start()
 		for (let i = 0; i < 8; i++) {

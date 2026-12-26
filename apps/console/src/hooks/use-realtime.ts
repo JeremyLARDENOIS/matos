@@ -1,7 +1,13 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useSyncExternalStore } from 'react'
 import type { RealtimeState } from '#/lib/realtime'
-import { realtimeStore, realtimeUrl, startRealtime } from '#/lib/realtime'
+import {
+	FALLBACK_REFETCH_MS,
+	realtimeStore,
+	realtimeUrl,
+	SAFETY_REFETCH_MS,
+	startRealtime,
+} from '#/lib/realtime'
 import { getRuntimeConfig } from '#/lib/runtime-config'
 import { authStore } from '#/store/auth.store'
 
@@ -11,6 +17,12 @@ export function useRealtimeState(): RealtimeState {
 		() => realtimeStore.state.state,
 		() => 'offline',
 	)
+}
+
+export function useLiveRefetchInterval(): number {
+	return useRealtimeState() === 'connected'
+		? SAFETY_REFETCH_MS
+		: FALLBACK_REFETCH_MS
 }
 
 export function useRealtime(): void {

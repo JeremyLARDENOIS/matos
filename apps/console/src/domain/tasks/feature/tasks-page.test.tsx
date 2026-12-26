@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderAtPath } from '#/components/layout/test-router'
 import { TasksPage } from '#/domain/tasks/feature/tasks-page'
@@ -9,6 +9,7 @@ import {
 	card,
 	jsonBody,
 } from '#/domain/tasks/test-fixtures'
+import { FALLBACK_REFETCH_MS } from '#/lib/realtime'
 import { clearAuth } from '#/store/auth.store'
 import { mockApi, withQueryClient } from '#/test-utils/api-mock'
 import { changeField } from '#/test-utils/select'
@@ -58,6 +59,7 @@ const BASE = {
 }
 
 afterEach(() => {
+	vi.useRealTimers()
 	vi.unstubAllGlobals()
 	clearAuth()
 })
@@ -104,6 +106,67 @@ describe('TasksPage', () => {
 				.getByRole('link', { name: 'Tableau' })
 				.getAttribute('aria-current'),
 		).toBe('page')
+	})
+
+	it('moves a card between columns without a reload', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		const routes: Record<string, unknown> = { ...BASE }
+		mockApi(routes)
+		await render({ vue: 'tableau' })
+		await screen.findByText('Beta')
+		const column = (name: string) =>
+			within(screen.getByRole('region', { name }))
+		expect(column('À faire').getByText('Beta')).toBeTruthy()
+
+		routes['GET /api/v1/cards'] = {
+			items: [
+				card(ID_B, { title: 'Beta', column: 'in_progress', version: 2 }),
+				card(ID_C, { title: 'Delta', column: 'proposed' }),
+			],
+		}
+		await vi.advanceTimersByTimeAsync(FALLBACK_REFETCH_MS)
+		await waitFor(() =>
+			expect(column('En cours').getByText('Beta')).toBeTruthy(),
+		)
+		expect(column('À valider').getByText('Delta')).toBeTruthy()
+		expect(screen.queryByText('Alpha')).toBeNull()
+	})
+
+	it.each(['liste', 'tableau'] as const)(
+		'marks the cards an agent works on in the %s view',
+		async (vue) => {
+			mockApi({
+				...BASE,
+				'GET /api/v1/runs/active': {
+					items: [{ run: { id: 'r1', card_id: ID_A } }],
+				},
+			})
+			await render({ vue })
+			const marks = await screen.findAllByText('Agent en cours')
+			expect(marks).toHaveLength(1)
+			expect(
+				within(screen.getByRole('region', { name: 'En cours' })).getByText(
+					'Agent en cours',
+				),
+			).toBeTruthy()
+		},
+	)
+
+	it('keeps the ages up to date while the page stays open', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		vi.setSystemTime('2026-12-01T10:00:00Z')
+		mockApi({
+			...BASE,
+			'GET /api/v1/cards': {
+				items: [
+					card(ID_A, { title: 'Alpha', updated_at: '2026-12-01T09:58:00Z' }),
+				],
+			},
+		})
+		await render({ vue: 'tableau' })
+		expect(await screen.findByText('2 min')).toBeTruthy()
+		await vi.advanceTimersByTimeAsync(180_000)
+		expect(await screen.findByText('5 min')).toBeTruthy()
 	})
 
 	it('filters with the search field', async () => {

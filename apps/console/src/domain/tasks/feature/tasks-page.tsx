@@ -11,7 +11,7 @@ import { Skeleton } from '#/components/ui/skeleton'
 import { TextInput } from '#/components/ui/text-input'
 import { useAgentOf } from '#/domain/tasks/feature/use-agent-of'
 import { useRunningCardIds } from '#/domain/tasks/hooks/use-running-cards'
-import { useCards, useMoveCard } from '#/domain/tasks/hooks/use-tasks'
+import { useLiveCards, useMoveCard } from '#/domain/tasks/hooks/use-tasks'
 import { type Task, toTask } from '#/domain/tasks/model'
 import {
 	applyFilters,
@@ -35,12 +35,15 @@ import {
 	TasksBoard,
 	TasksList,
 } from '#/domain/tasks/ui/tasks-view'
+import { useNow } from '#/hooks/use-now'
 import { LOCALE } from '#/lib/format'
 import { cn } from '#/lib/utils'
 
 interface Props {
 	search: TasksSearch
 }
+
+const MINUTE_MS = 60_000
 
 const PILL =
 	'squircle h-8 w-auto max-w-60 rounded-sm bg-card px-3 text-[13px] text-foreground'
@@ -79,12 +82,13 @@ export function TasksPage({ search }: Props) {
 	const sort = search.tri ?? DEFAULT_SORT
 	const grouping = search.groupe ?? DEFAULT_GROUPING
 	const filters = filtersOf(search)
-	const cards = useCards()
+	const cards = useLiveCards()
+	const now = Math.max(useNow(true, MINUTE_MS), cards.dataUpdatedAt)
 	const move = useMoveCard()
 	const running = useRunningCardIds()
 	const tasks = useMemo(
-		() => (cards.data?.items ?? []).map((card) => toTask(card)),
-		[cards.data],
+		() => (cards.data?.items ?? []).map((card) => toTask(card, now)),
+		[cards.data, now],
 	)
 	const agentOf = useAgentOf()
 	const navigate = useNavigate()
@@ -145,7 +149,7 @@ export function TasksPage({ search }: Props) {
 		)
 
 	return (
-		<Page>
+		<Page className={board ? 'min-h-0 flex-1 overflow-y-auto' : undefined}>
 			<PageHeader
 				title="Tâches"
 				description="Ce que tes agents font, et ce qu'ils te proposent."
@@ -302,7 +306,7 @@ export function TasksPage({ search }: Props) {
 					/>
 				</div>
 			) : board ? (
-				<TasksBoard groups={groups} agentOf={agentOf} />
+				<TasksBoard groups={groups} agentOf={agentOf} running={running} />
 			) : (
 				<TasksList
 					groups={groups}

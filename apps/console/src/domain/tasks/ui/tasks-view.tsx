@@ -95,6 +95,16 @@ function AgentLabel({
 	)
 }
 
+function TaskAge({ task, running }: { task: Task; running: boolean }) {
+	if (!running) return shortAge(task.age)
+	return (
+		<>
+			<StatusIcon status="progress" className="inline-block" />
+			<span className="sr-only">Agent en cours</span>
+		</>
+	)
+}
+
 interface RowProps {
 	task: Task
 	agent: AgentView
@@ -138,7 +148,7 @@ function TaskRow({
 			</Link>
 			<AgentLabel task={task} agent={agent} className="w-[116px] text-[13px]" />
 			<span className="w-[52px] text-right text-xs whitespace-nowrap text-muted-foreground">
-				{shortAge(task.age)}
+				<TaskAge task={task} running={running && !showStatus} />
 			</span>
 			{decide ? (
 				<span className="relative z-10 flex gap-1.5">
@@ -233,20 +243,21 @@ export function TasksList({
 interface BoardProps {
 	groups: TaskGroup[]
 	agentOf: (agentId: string | null) => AgentView
+	running: ReadonlySet<string>
 }
 
-export function TasksBoard({ groups, agentOf }: BoardProps) {
+export function TasksBoard({ groups, agentOf, running }: BoardProps) {
 	return (
-		<div className="mt-5 overflow-x-auto pb-2">
-			<div className="grid auto-cols-[minmax(240px,1fr)] grid-flow-col gap-3.5">
+		<div className="mt-5 min-h-72 flex-1 overflow-x-auto pb-2">
+			<div className="grid h-full auto-cols-[minmax(240px,1fr)] grid-flow-col grid-rows-[minmax(0,1fr)] gap-3.5">
 				{groups.map((group) => (
 					<section
 						key={group.key}
 						aria-label={group.label}
-						className="squircle flex min-w-0 flex-col rounded-xl bg-tile p-3"
+						className="squircle flex min-h-0 min-w-0 flex-col rounded-xl bg-tile p-3"
 					>
 						<GroupHeading group={group} className="mx-1 mt-0.5 mb-3 text-sm" />
-						<div className="flex flex-col gap-2">
+						<div className="-mx-1 -mb-1 flex min-h-0 flex-col gap-2 overflow-y-auto p-1">
 							{group.tasks.length === 0 ? (
 								<p className="m-0 px-1 text-[13px] text-muted-foreground">
 									Aucune tâche
@@ -259,7 +270,7 @@ export function TasksBoard({ groups, agentOf }: BoardProps) {
 										key={task.id}
 										to="/tasks/$taskId"
 										params={{ taskId: taskPathId(task.id) }}
-										className="squircle block rounded-md bg-card p-3 text-foreground shadow-[0_1px_0_var(--border)] outline-none hover:shadow-raised focus-visible:outline-2 focus-visible:outline-ring"
+										className="squircle block shrink-0 rounded-md bg-card p-3 text-foreground shadow-[0_1px_0_var(--border)] outline-none hover:shadow-raised focus-visible:outline-2 focus-visible:outline-ring"
 									>
 										<span className="block font-mono text-[11.5px] text-muted-foreground">
 											{task.shortId}
@@ -270,7 +281,7 @@ export function TasksBoard({ groups, agentOf }: BoardProps) {
 										<span className="mt-2.5 flex items-center gap-1.5 text-xs">
 											<AgentLabel task={task} agent={agent} />
 											<span className="ml-auto whitespace-nowrap text-muted-foreground">
-												{shortAge(task.age)}
+												<TaskAge task={task} running={running.has(task.id)} />
 											</span>
 										</span>
 									</Link>
