@@ -21,7 +21,7 @@ use matos_args::{
 use matos_auth::{ExchangeArgs, ProvisionerArgs};
 use matos_bus_iggy::{IggyArgs, IggyEventBus};
 use matos_core::{
-    AgentTaskConfig, AgentTaskPipeline, ExecuteConfig, ExecutePipeline, Executor,
+    AgentReaders, AgentTaskConfig, AgentTaskPipeline, ExecuteConfig, ExecutePipeline, Executor,
     InterventionConfig, InterventionPipeline, MatosUseCase, MeetingPipeline, PipelineConfig,
     domain::{
         agent::SecretToken,
@@ -40,7 +40,7 @@ use matos_core::{
     },
 };
 use matos_github::{GithubApps, GithubBases};
-use matos_integrations::{HttpConnector, McpHttp, NetworkPolicy};
+use matos_integrations::{HttpConnector, McpHttp, NetworkPolicy, WebPages};
 use matos_runner_kube::{CacheConfig, KubeRunnerConfig, KubeTaskRunner};
 use matos_runtime_rig::{
     EmbeddingArgs, LlmArgs, RigAgentRuntime, RigDocumentReaders, RigEmbedder, RigIntegrator,
@@ -278,7 +278,10 @@ async fn main() -> anyhow::Result<()> {
         mcp_http.clone(),
         mcp_http,
         code_host,
-        (RigDocumentReaders::new()?, RigTranscribers::new()?),
+        AgentReaders {
+            files: (RigDocumentReaders::new()?, RigTranscribers::new()?),
+            pages: WebPages::new().context("building the web page reader")?,
+        },
         AgentTaskConfig::new(
             default_models.clone(),
             args.console_url.clone(),

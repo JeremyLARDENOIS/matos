@@ -18,6 +18,7 @@ use super::{
     intervene_pipeline::{
         carried_calls, fenced, format_cost, is_interruption, output_of, reason_of,
     },
+    page_tool::{Pages, READ_PAGE_TOOL, read_page_spec, web_prompt},
     pipeline::{CallSize, Failover, Hold, claim_decision, new_step},
 };
 use crate::domain::{
@@ -57,6 +58,7 @@ use crate::domain::{
     },
     skill::{PROMPT_SKILLS_MAX_CHARS, skills_prompt},
     user_provider::{NO_PROVIDER_MESSAGE, choose_model},
+    web::ports::PageReader,
 };
 
 const AGENT_TASK_SEQ: i32 = 0;
@@ -163,13 +165,18 @@ impl MatosUseCase {
     }
 }
 
-pub struct AgentTaskPipeline<R, O, G, H, D> {
+pub struct AgentReaders<D, W> {
+    pub files: D,
+    pub pages: W,
+}
+
+pub struct AgentTaskPipeline<R, O, G, H, D, W> {
     usecase: MatosUseCase,
     runtime: R,
     oauth: O,
     gateway: G,
     host: Option<H>,
-    readers: D,
+    readers: AgentReaders<D, W>,
     config: AgentTaskConfig,
 }
 
@@ -254,8 +261,8 @@ struct Outcome<'a> {
     agent_slug: Option<&'a str>,
 }
 
-impl<R: TaskRuntime, O: McpOAuth, G: McpGateway, H: CodeHost, D: FileReaders>
-    AgentTaskPipeline<R, O, G, H, D>
+impl<R: TaskRuntime, O: McpOAuth, G: McpGateway, H: CodeHost, D: FileReaders, W: PageReader>
+    AgentTaskPipeline<R, O, G, H, D, W>
 {
     pub fn new(
         usecase: MatosUseCase,
@@ -263,7 +270,7 @@ impl<R: TaskRuntime, O: McpOAuth, G: McpGateway, H: CodeHost, D: FileReaders>
         oauth: O,
         gateway: G,
         host: Option<H>,
-        readers: D,
+        readers: AgentReaders<D, W>,
         config: AgentTaskConfig,
     ) -> Self {
         Self {
@@ -458,10 +465,14 @@ impl<R: TaskRuntime, O: McpOAuth, G: McpGateway, H: CodeHost, D: FileReaders>
             exposed,
             documents: Documents {
                 usecase: &self.usecase,
-                readers: &self.readers,
+                readers: &self.readers.files,
                 organization_id: run.organization_id,
                 shelf,
             },
+            pages: source
+                .agent
+                .can_read_web()
+                .then(|| Pages::new(&self.readers.pages)),
             progress: Mutex::new(Progress {
                 step,
                 records: Vec::new(),
@@ -948,11 +959,16 @@ fn build_system(source: &AgentTaskSource, reports: &[CrewAgent]) -> String {
     } else {
         String::new()
     };
+    let web = if source.agent.can_read_web() {
+        format!("\n\n{}", web_prompt())
+    } else {
+        String::new()
+    };
     match skills_prompt(&source.skills, PROMPT_SKILLS_MAX_CHARS) {
         Some(skills) => {
-            format!("{identity}\n\n{skills}\n\n{GUARDRAILS}\n- {writes}{delegation}")
+            format!("{identity}\n\n{skills}\n\n{GUARDRAILS}\n- {writes}{web}{delegation}")
         }
-        None => format!("{identity}\n\n{GUARDRAILS}\n- {writes}{delegation}"),
+        None => format!("{identity}\n\n{GUARDRAILS}\n- {writes}{web}{delegation}"),
     }
 }
 
@@ -1108,7 +1124,7 @@ struct Progress {
     records: Vec<ToolRecord>,
 }
 
-struct McpTools<'a, O, G, H, D> {
+struct McpTools<'a, O, G, H, D, W> {
     usecase: &'a MatosUseCase,
     oauth: &'a O,
     gateway: &'a G,
@@ -1117,6 +1133,7 @@ struct McpTools<'a, O, G, H, D> {
     source: &'a AgentTaskSource,
     exposed: Vec<ExposedTool>,
     documents: Documents<'a, D>,
+    pages: Option<Pages<'a, W>>,
     progress: Mutex<Progress>,
 }
 
@@ -1128,7 +1145,9 @@ fn failed(text: impl Into<String>, summary: impl Into<String>) -> ToolAnswer {
     }
 }
 
-impl<O: McpOAuth, G: McpGateway, H: CodeHost, D: FileReaders> McpTools<'_, O, G, H, D> {
+impl<O: McpOAuth, G: McpGateway, H: CodeHost, D: FileReaders, W: PageReader>
+    McpTools<'_, O, G, H, D, W>
+{
     fn task(&self) -> &AgentTask {
         &self.source.task
     }
@@ -1151,6 +1170,11 @@ impl<O: McpOAuth, G: McpGateway, H: CodeHost, D: FileReaders> McpTools<'_, O, G,
         }
         if name == READ_DOCUMENT_TOOL && !self.documents.shelf.is_empty() {
             return self.documents.read(arguments).await;
+        }
+        if name == READ_PAGE_TOOL
+            && let Some(pages) = &self.pages
+        {
+            return pages.read(arguments).await;
         }
         let Some(tool) = self.exposed.iter().find(|tool| tool.name == name) else {
             return failed(
@@ -1355,8 +1379,8 @@ impl<O: McpOAuth, G: McpGateway, H: CodeHost, D: FileReaders> McpTools<'_, O, G,
     }
 }
 
-impl<O: McpOAuth, G: McpGateway, H: CodeHost, D: FileReaders> IntegratorTools
-    for McpTools<'_, O, G, H, D>
+impl<O: McpOAuth, G: McpGateway, H: CodeHost, D: FileReaders, W: PageReader> IntegratorTools
+    for McpTools<'_, O, G, H, D, W>
 {
     fn specs(&self) -> Vec<ToolSpec> {
         let mut specs: Vec<ToolSpec> = self
@@ -1373,6 +1397,9 @@ impl<O: McpOAuth, G: McpGateway, H: CodeHost, D: FileReaders> IntegratorTools
         }
         if !self.documents.shelf.is_empty() {
             specs.push(read_document_spec());
+        }
+        if self.pages.is_some() {
+            specs.push(read_page_spec());
         }
         specs
     }

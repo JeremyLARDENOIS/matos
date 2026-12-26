@@ -11,6 +11,7 @@ use matos_core::{
         integration::{intervention::IntegratorRuntime, ports::IntegrationConnector},
         mcp::ports::{McpGateway, McpOAuth},
         similarity::ports::{Embedder, VectorStore},
+        web::ports::PageReader,
     },
 };
 
@@ -99,13 +100,14 @@ where
     }
 }
 
-impl<R, O, G, H, D> RunPipelines for AgentTaskPipeline<R, O, G, H, D>
+impl<R, O, G, H, D, W> RunPipelines for AgentTaskPipeline<R, O, G, H, D, W>
 where
     R: TaskRuntime + 'static,
     O: McpOAuth + 'static,
     G: McpGateway + 'static,
     H: CodeHost + 'static,
     D: FileReaders + 'static,
+    W: PageReader + 'static,
 {
     fn usecase(&self) -> &MatosUseCase {
         AgentTaskPipeline::usecase(self)

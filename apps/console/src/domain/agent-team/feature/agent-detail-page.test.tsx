@@ -1082,6 +1082,20 @@ describe('agent detail page', () => {
 		})
 	})
 
+	it('web access is off until it is switched on', async () => {
+		const user = userEvent.setup()
+		const fetchMock = await open({ agentId: 'a-dev', tab: 'perms' })
+		const access = screen.getByRole('switch', { name: 'Accès web' })
+		expect(access.getAttribute('aria-checked')).toBe('false')
+		await user.click(access)
+		await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+		await waitFor(() => expect(patches(fetchMock)).toHaveLength(1))
+		expect(patches(fetchMock)[0]?.body).toMatchObject({
+			config: { webAccess: true },
+			change_summary: 'accès web',
+		})
+	})
+
 	describe('skills', () => {
 		const CATALOG = {
 			'GET /api/v1/skills': {

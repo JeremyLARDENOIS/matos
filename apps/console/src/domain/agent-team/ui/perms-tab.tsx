@@ -97,6 +97,16 @@ export function PermsTab({ form, onChange, canSetAutonomy }: Props) {
 						onChange={(pAssign) => onChange({ pAssign })}
 					/>
 				</FieldRow>
+				<FieldRow
+					label="Accès web"
+					hint="Lire des pages publiques, 20 par tâche. À éviter avec des connecteurs : une page piégée pourrait faire sortir leurs données"
+				>
+					<Toggle
+						label="Accès web"
+						checked={form.webAccess}
+						onChange={(webAccess) => onChange({ webAccess })}
+					/>
+				</FieldRow>
 			</DetailSection>
 		</>
 	)

@@ -61,6 +61,14 @@ impl CrewAgent {
             .unwrap_or(false)
     }
 
+    pub fn can_read_web(&self) -> bool {
+        self.config
+            .as_map()
+            .get(WEB_ACCESS_KEY)
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
+
     pub fn delegation_depth(&self) -> usize {
         self.config_count(DELEGATION_DEPTH_KEY)
             .unwrap_or(Self::DEFAULT_DELEGATION_DEPTH)
@@ -415,6 +423,7 @@ const PROVIDER_KEY_KEY: &str = "providerKey";
 const FALLBACK_PROVIDER_KEY_KEY: &str = "fallbackProviderKey";
 const FALLBACK_MODEL_KEY: &str = "fallbackModel";
 const EFFORT_KEY: &str = "effort";
+const WEB_ACCESS_KEY: &str = "webAccess";
 const FALLBACK_EFFORT_KEY: &str = "fallbackEffort";
 pub const MAX_DELEGATION_DEPTH: usize = 3;
 pub const MAX_DELEGATION_PARALLEL: usize = 10;

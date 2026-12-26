@@ -41,4 +41,5 @@ pub mod source;
 pub mod transcript;
 pub mod transcription;
 pub mod user_provider;
+pub mod web;
 pub mod worksite;

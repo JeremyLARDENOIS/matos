@@ -27,6 +27,7 @@ export interface AgentForm {
 	pCreate: boolean
 	pSkills: boolean
 	pAssign: boolean
+	webAccess: boolean
 	canDeleg: boolean
 	dScope: string
 	dDepth: string
@@ -66,6 +67,7 @@ export const FIELD_LABELS: Readonly<Record<keyof AgentForm, string>> = {
 	pCreate: 'droit de créer des agents',
 	pSkills: "droit d'importer des skills",
 	pAssign: "droit d'assigner",
+	webAccess: 'accès web',
 	canDeleg: 'droit de déléguer',
 	dScope: 'périmètre de délégation',
 	dDepth: 'profondeur de délégation',
@@ -136,6 +138,7 @@ export function buildDefaultConfig(
 		pCreate: false,
 		pSkills: false,
 		pAssign: true,
+		webAccess: false,
 		canDeleg: false,
 		dScope: 'Équipe directe',
 		dDepth: '2',

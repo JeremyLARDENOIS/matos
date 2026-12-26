@@ -73,6 +73,8 @@ opentelemetry-otlp = { version = "0.31.1", features = ["grpc-tonic", "metrics"] 
 opentelemetry_sdk = { version = "0.31.0", features = ["metrics"] }
 pdf-extract = "0.12.1"
 proc-macro2 = "1.0.103"
+encoding_rs = "0.8.35"
+html5ever = "0.40.1"
 http = "1.5.0"
 quote = "1.0.42"
 reqwest = { version = "0.12.24", default-features = false, features = ["json", "rustls-tls", "stream", "multipart"] }
@@ -149,3 +151,6 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
+
+[profile.dev.package."*"]
+debug = false

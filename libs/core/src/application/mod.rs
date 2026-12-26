@@ -33,6 +33,7 @@ mod intervention;
 mod mcp;
 mod notification;
 mod organization;
+mod page_tool;
 mod pipeline;
 mod provider;
 mod receipt;
@@ -70,7 +71,7 @@ pub use agent_identity::IdentitySweep;
 pub use agent_run::{
     AgentTaskSource, ExecutionAgentSource, RunDelegation, StartedAgentRun, TaskStage,
 };
-pub use agent_task_pipeline::{AgentTaskConfig, AgentTaskPipeline};
+pub use agent_task_pipeline::{AgentReaders, AgentTaskConfig, AgentTaskPipeline};
 pub use approval::DecidedApproval;
 pub use budget::{BudgetSweep, OverrideGranted, STALE_RESERVATION_AFTER};
 pub use client::RunCardLinks;

@@ -251,7 +251,7 @@ pub(crate) async fn send_limited(
     })
 }
 
-fn map_error(error: reqwest::Error) -> ConnectorFailure {
+pub(crate) fn map_error(error: reqwest::Error) -> ConnectorFailure {
     if let Some(blocked) = blocked_in_chain(&error) {
         return ConnectorFailure::Blocked(blocked.0.clone());
     }

@@ -8,7 +8,7 @@ use std::sync::{
 use chrono::{Duration, Utc};
 use matos_common::{CoreError, OrganizationId, RunId, UnavailableReason};
 use matos_core::{
-    AgentTaskConfig, AgentTaskPipeline, MatosUseCase,
+    AgentReaders, AgentTaskConfig, AgentTaskPipeline, MatosUseCase,
     domain::{
         agent::{SecretToken, Usage},
         agent_task::{
@@ -56,6 +56,7 @@ use matos_core::{
             ports::{Transcriber, TranscriberFactory},
         },
         user_provider::service::PutUserProvider,
+        web::{Page, PageError, PageUrl, ports::PageReader},
     },
     infrastructure::{
         attachment::{AttachmentStorage, MemoryAttachmentStore},
@@ -287,6 +288,20 @@ const DEVIS: &str = "Délai de paiement : 45 jours.";
 struct Readers {
     failing: bool,
     reads: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+#[derive(Clone, Default)]
+struct Web;
+
+impl PageReader for Web {
+    async fn read(&self, url: &PageUrl) -> Result<Page, PageError> {
+        Ok(Page {
+            url: url.as_url().clone(),
+            status: 200,
+            text: r#"{"issuer":"https://iam.exemple.fr/realms/clients"}"#.into(),
+            links: vec![],
+        })
+    }
 }
 
 struct Reader {
@@ -642,14 +657,17 @@ fn pipeline(
     script: &Script,
     oauth: &OAuth,
     gateway: &Gateway,
-) -> AgentTaskPipeline<Script, OAuth, Gateway, GithubApps, (Readers, Readers)> {
+) -> AgentTaskPipeline<Script, OAuth, Gateway, GithubApps, (Readers, Readers), Web> {
     AgentTaskPipeline::new(
         world.usecase.clone(),
         script.clone(),
         oauth.clone(),
         gateway.clone(),
         None,
-        (Readers::default(), Readers::default()),
+        AgentReaders {
+            files: (Readers::default(), Readers::default()),
+            pages: Web,
+        },
         AgentTaskConfig::new(
             ModelAssignments::defaults("chat", "embed"),
             None,
@@ -665,7 +683,10 @@ async fn run_with_readers(world: &World, script: &Script, oauth: &OAuth, readers
         oauth.clone(),
         Gateway::default(),
         None::<GithubApps>,
-        (readers.clone(), readers.clone()),
+        AgentReaders {
+            files: (readers.clone(), readers.clone()),
+            pages: Web,
+        },
         AgentTaskConfig::new(
             ModelAssignments::defaults("chat", "embed"),
             None,
@@ -1336,7 +1357,10 @@ async fn a_provider_refusal_about_a_file_is_shown_on_the_card() {
         oauth.clone(),
         Gateway::default(),
         None::<GithubApps>,
-        (Readers::default(), Readers::default()),
+        AgentReaders {
+            files: (Readers::default(), Readers::default()),
+            pages: Web,
+        },
         AgentTaskConfig::new(
             ModelAssignments::defaults("chat", "embed"),
             None,
@@ -1647,7 +1671,10 @@ async fn run_refusing_first_key(
         oauth.clone(),
         Gateway::default(),
         None::<GithubApps>,
-        (Readers::default(), Readers::default()),
+        AgentReaders {
+            files: (Readers::default(), Readers::default()),
+            pages: Web,
+        },
         AgentTaskConfig::new(
             ModelAssignments::defaults("chat", "embed"),
             None,
@@ -2575,7 +2602,10 @@ async fn cancelled_while_parked<R: TaskRuntime, G: McpGateway>(
         oauth.clone(),
         gateway,
         None::<GithubApps>,
-        (Readers::default(), Readers::default()),
+        AgentReaders {
+            files: (Readers::default(), Readers::default()),
+            pages: Web,
+        },
         AgentTaskConfig::new(
             ModelAssignments::defaults("chat", "embed"),
             None,
@@ -2717,6 +2747,79 @@ impl CodeHost for FakeHost {
         _: DraftPullRequest,
     ) -> Result<PullRequestUrl, CoreError> {
         unreachable!()
+    }
+}
+
+async fn world_with_config(oauth: &OAuth, config: Value) -> Option<World> {
+    let world = world(Options::default(), oauth).await?;
+    world
+        .usecase
+        .update_crew_agent(
+            Subject {
+                is_admin: true,
+                ..human(world.organization_id)
+            },
+            world.card.attributes.assignee_agent_id.unwrap(),
+            UpdateAgent {
+                config: Some(config),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    Some(world)
+}
+
+const OPENID: &str = "https://iam.exemple.fr/.well-known/openid-configuration";
+
+#[tokio::test]
+async fn spec_leads_10_an_agent_with_web_access_reads_a_public_page() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world_with_config(&oauth, json!({"webAccess": true})).await else {
+        return;
+    };
+    let script = script(vec![("read_page", json!({"url": OPENID}))], "Keycloak.");
+
+    pipeline(&world, &script, &oauth, &Gateway::default())
+        .execute(world.run_id, None)
+        .await
+        .unwrap();
+
+    let specs = script.seen.specs.lock().unwrap().clone();
+    assert!(specs.contains(&"read_page".to_owned()));
+    assert!(script.seen.system.lock().unwrap().contains("read_page"));
+    let answers = script.seen.answers.lock().unwrap().clone();
+    assert!(answers[0].succeeded && answers[0].text.contains("realms/clients"));
+    let (_, status, _, output) = step(&world).await;
+    assert_eq!(status, "succeeded");
+    assert!(output.to_string().contains(OPENID), "{output}");
+}
+
+#[tokio::test]
+async fn spec_leads_15_an_agent_without_web_access_never_reads_the_web() {
+    let oauth = OAuth::new(3600, true);
+    for config in [
+        json!({}),
+        json!({"webAccess": false}),
+        json!({"webAccess": "true"}),
+    ] {
+        let Some(world) = world_with_config(&oauth, config.clone()).await else {
+            return;
+        };
+        let script = script(vec![("read_page", json!({"url": OPENID}))], "Rien.");
+
+        pipeline(&world, &script, &oauth, &Gateway::default())
+            .execute(world.run_id, None)
+            .await
+            .unwrap();
+
+        let specs = script.seen.specs.lock().unwrap().clone();
+        assert!(!specs.contains(&"read_page".to_owned()), "{config}");
+        assert!(!script.seen.system.lock().unwrap().contains("read_page"));
+        assert!(
+            !script.seen.answers.lock().unwrap()[0].succeeded,
+            "{config}"
+        );
     }
 }
 
@@ -2939,7 +3042,10 @@ async fn delegating_with_a_repository_the_agent_holds_runs_the_subtask_on_it_alo
         oauth.clone(),
         Gateway::default(),
         Some(FakeHost),
-        (Readers::default(), Readers::default()),
+        AgentReaders {
+            files: (Readers::default(), Readers::default()),
+            pages: Web,
+        },
         AgentTaskConfig::new(
             ModelAssignments::defaults("chat", "embed"),
             None,
@@ -3161,7 +3267,10 @@ async fn a_rate_limited_key_hands_the_agent_task_to_the_next_key_and_the_step_sa
         oauth.clone(),
         Gateway::default(),
         None::<GithubApps>,
-        (Readers::default(), Readers::default()),
+        AgentReaders {
+            files: (Readers::default(), Readers::default()),
+            pages: Web,
+        },
         AgentTaskConfig::new(
             ModelAssignments::defaults("chat", "embed"),
             None,
@@ -3268,7 +3377,10 @@ async fn a_run_over_the_budget_pauses_without_calling_the_model_and_resumes_afte
         oauth.clone(),
         gateway.clone(),
         None::<GithubApps>,
-        (Readers::default(), Readers::default()),
+        AgentReaders {
+            files: (Readers::default(), Readers::default()),
+            pages: Web,
+        },
         AgentTaskConfig::new(ModelAssignments::defaults("chat", "embed"), None, prices),
     );
 
