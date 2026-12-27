@@ -5,32 +5,26 @@ interface Props {
 }
 
 /**
- * Le môle (arc ouvert sur le large), son feu (point jaune) et la marée (vague).
- * Les couleurs suivent le contexte : `currentColor` pour le môle et la vague,
- * le jaune de signal pour le feu.
+ * Un M en trois colonnes de tableau : la carte jaune, au milieu, attend une
+ * décision humaine. Les montants suivent `currentColor`, la carte reste jaune.
  */
 export function MatosMark({ className }: Props) {
 	return (
 		<svg
 			viewBox="0 0 32 32"
-			fill="none"
 			className={cn('size-8', className)}
 			aria-hidden="true"
 		>
-			<path
-				d="M21.6 8.4A9.6 9.6 0 1 0 21.6 23.6"
-				stroke="currentColor"
-				strokeWidth="2.6"
-				strokeLinecap="round"
+			<rect x="2" y="4" width="8" height="24" rx="2.4" fill="currentColor" />
+			<rect
+				x="12"
+				y="4"
+				width="8"
+				height="12"
+				rx="2.4"
+				fill="var(--crab-gold)"
 			/>
-			<path
-				d="M10.6 17.2c1.6-1.5 3.2-1.5 4.8 0s3.2 1.5 4.8 0"
-				stroke="currentColor"
-				strokeWidth="2.2"
-				strokeLinecap="round"
-				strokeLinejoin="round"
-			/>
-			<circle cx="23.4" cy="8.6" r="2.7" fill="var(--signal-attention)" />
+			<rect x="22" y="4" width="8" height="24" rx="2.4" fill="currentColor" />
 		</svg>
 	)
 }

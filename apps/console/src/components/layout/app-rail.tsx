@@ -315,7 +315,7 @@ export function AppRail({
 						aria-hidden="true"
 						className="squircle grid size-[26px] shrink-0 place-items-center rounded-sm bg-action text-action-foreground"
 					>
-						<MatosMark className="size-5" />
+						<MatosMark className="size-4" />
 					</span>
 					{organization ? (
 						<b className="min-w-0 flex-1 truncate text-[14px] font-semibold">
@@ -382,7 +382,7 @@ export function AppRail({
 						aria-hidden="true"
 						className="squircle grid size-[26px] shrink-0 place-items-center rounded-sm bg-action text-action-foreground"
 					>
-						<MatosMark className="size-5" />
+						<MatosMark className="size-4" />
 					</span>
 					{organization ? (
 						<b
