@@ -41,7 +41,7 @@ config:
   logJson: true
   # -- Value of OTLP_ENDPOINT. Empty disables the OTLP export.
   otlpEndpoint: ""
-  # -- Value of DATABASE_MAX_CONNECTIONS per pod.
+  # -- Value of DATABASE_MAX_CONNECTIONS per pod. Each pod opens up to 4 more, kept apart for authorization.
   databaseMaxConnections: 10
   # -- Value of MCP_AUDIENCE (audience of the delegated agent tokens).
   mcpAudience: matos-mcp
