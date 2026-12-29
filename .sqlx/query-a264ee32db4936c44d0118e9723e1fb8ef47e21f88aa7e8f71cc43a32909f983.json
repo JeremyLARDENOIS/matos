@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT c.seq, c.tool, c.files, c.insertions, c.deletions, c.truncated,\n                   octet_length(c.patch)::bigint AS \"patch_bytes!\", c.created_at\n            FROM execution_checkpoints c\n            JOIN runs r ON r.id = c.run_id\n            WHERE r.organization_id = $1 AND c.run_id = $2\n            ORDER BY c.seq\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "seq",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 1,
+        "name": "tool",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "files",
+        "type_info": "TextArray"
+      },
+      {
+        "ordinal": 3,
+        "name": "insertions",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 4,
+        "name": "deletions",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 5,
+        "name": "truncated",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 6,
+        "name": "patch_bytes!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 7,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      false
+    ]
+  },
+  "hash": "a264ee32db4936c44d0118e9723e1fb8ef47e21f88aa7e8f71cc43a32909f983"
+}

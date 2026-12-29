@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO github_routine_events (\n                delivery_id, event, installation_id, payload, status, received_at\n            )\n            VALUES ($1, $2, $3, $4, 'pending', $5)\n            ON CONFLICT DO NOTHING\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8",
+        "Jsonb",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "32994f33a5e6d51920de95a815406d82ff8b0c43bb7c4808c03749c1c044abd6"
+}

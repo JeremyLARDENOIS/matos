@@ -4,7 +4,12 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TF_DIR="${REPO_ROOT}/deploy/ferriskey/terraform"
+TF_SOURCE="${REPO_ROOT}/deploy/ferriskey/terraform"
+TF_DIR="${TF_DIR:-${TF_SOURCE}}"
+if [ "${TF_DIR}" != "${TF_SOURCE}" ]; then
+    mkdir -p "${TF_DIR}"
+    cp "${TF_SOURCE}"/*.tf "${TF_DIR}/"
+fi
 FERRISKEY_URL="${FERRISKEY_URL:-http://localhost:4110}"
 ORGANIZATION_NAME="${ORGANIZATION_NAME:-Matos Demo}"
 
@@ -20,6 +25,9 @@ TF_VAR_ferriskey_url="${FERRISKEY_URL}" \
 ISSUER="$(terraform -chdir="${TF_DIR}" output -raw issuer)"
 REALM="$(terraform -chdir="${TF_DIR}" output -raw realm)"
 CONSOLE_CLIENT_ID="$(terraform -chdir="${TF_DIR}" output -raw console_client_id)"
+CLI_CLIENT_ID="$(terraform -chdir="${TF_DIR}" output -raw cli_client_id)"
+CONSOLE_CLIENT_UUID="$(terraform -chdir="${TF_DIR}" output -raw console_client_uuid)"
+CONSOLE_POST_LOGOUT_URIS="$(terraform -chdir="${TF_DIR}" output -json console_post_logout_uris)"
 API_CLIENT_UUID="$(terraform -chdir="${TF_DIR}" output -raw api_client_uuid)"
 API_RESOURCE="$(terraform -chdir="${TF_DIR}" output -raw api_resource)"
 MCP_CLIENT_ID="$(terraform -chdir="${TF_DIR}" output -raw mcp_client_id)"
@@ -52,6 +60,17 @@ ensure_policy() {
     admin POST "/clients/${client_uuid}/token-exchange-policies" \
         "{\"target_audience\":\"${target}\",\"allow_impersonation\":${impersonation},\"allow_delegation\":${delegation}}" >/dev/null
 }
+
+# FerrisKey keeps the post-logout redirect URIs apart from the redirect URIs
+# and rejects a sign-out to any URI missing from that list.
+echo "🚪 post-logout redirects of ${CONSOLE_CLIENT_ID}"
+registered_logout_uris="$(admin GET "/clients/${CONSOLE_CLIENT_UUID}/post-logout-redirects" \
+    | jq -c '[(if type == "array" then . else .data end)[]?.value]')"
+for uri in $(jq -r '.[]' <<<"${CONSOLE_POST_LOGOUT_URIS}"); do
+    jq -e --arg u "${uri}" 'index($u)' <<<"${registered_logout_uris}" >/dev/null && continue
+    admin POST "/clients/${CONSOLE_CLIENT_UUID}/post-logout-redirects" \
+        "$(jq -cn --arg u "${uri}" '{value: $u, enabled: true}')" >/dev/null
+done
 
 echo "🔁 token exchange: ${API_RESOURCE} owned by matos-api, api -> agents -> ${MCP_CLIENT_ID}"
 admin PUT /settings "{\"allowed_resources\":[\"${API_RESOURCE}\"]}" >/dev/null
@@ -123,14 +142,32 @@ for agent in $(jq -r 'keys[]' <<<"${AGENT_CLIENTS}"); do
     AGENT_CREDENTIALS="${AGENT_CREDENTIALS}${AGENT_CREDENTIALS:+,}${agent}=${secret}"
 done
 
+if [ -n "${CREDENTIALS_FILE:-}" ]; then
+    (
+        umask 077
+        printf 'EXCHANGE_CLIENT_ID=matos-api\nEXCHANGE_CLIENT_SECRET=%s\nAGENT_CREDENTIALS=%s\nPROVISIONER_CLIENT_ID=%s\nPROVISIONER_CLIENT_SECRET=%s\n' \
+            "${API_SECRET}" "${AGENT_CREDENTIALS}" "${PROVISIONER_CLIENT_ID}" "${PROVISIONER_SECRET}" >"${CREDENTIALS_FILE}"
+    )
+fi
+
 echo "🏢 organization ${REALM} -> ${ISSUER}"
-docker compose -f "${REPO_ROOT}/docker-compose.yml" exec -T postgres \
-    psql -v ON_ERROR_STOP=1 -U matos -d matos \
+if [ -n "${MATOS_PSQL:-}" ]; then
+    # shellcheck disable=SC2206
+    psql_cmd=(${MATOS_PSQL})
+else
+    psql_cmd=(docker compose -f "${REPO_ROOT}/docker-compose.yml" exec -T postgres psql -U matos -d matos)
+fi
+"${psql_cmd[@]}" -v ON_ERROR_STOP=1 \
     -v slug="${REALM}" -v name="${ORGANIZATION_NAME}" -v issuer="${ISSUER}" >/dev/null <<'SQL'
 INSERT INTO organizations (id, slug, name, issuer_url)
 VALUES (gen_random_uuid(), :'slug', :'name', :'issuer')
 ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, issuer_url = EXCLUDED.issuer_url;
 SQL
+
+if [ -n "${CREDENTIALS_FILE:-}" ]; then
+    echo "✅ ready, credentials in ${CREDENTIALS_FILE}"
+    exit 0
+fi
 
 cat <<SUMMARY
 
@@ -140,6 +177,9 @@ cat <<SUMMARY
      VITE_OIDC_ISSUER_URL=${ISSUER}
      VITE_OIDC_CLIENT_ID=${CONSOLE_CLIENT_ID}
      VITE_OIDC_RESOURCE=${API_RESOURCE}
+
+   CLI (device authorization grant, public client):
+     client_id=${CLI_CLIENT_ID}  resource=${API_RESOURCE}
 
    API and worker (.env) — secrets are printed, not written: they belong in
    whatever holds your secrets, not in the working tree:

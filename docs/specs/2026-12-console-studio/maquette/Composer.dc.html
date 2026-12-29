@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Matos — Composer</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="position: relative; font-family: Inter, system-ui, sans-serif; color: #16181D; letter-spacing: -0.01em; padding-bottom: {{pad}}">
+  <div style="background: #FFFFFF; border: 1px solid #E8E8E4; border-radius: 18px; corner-shape: squircle; padding: 14px 14px 12px 16px">
+    <sc-if value="{{hasChips}}" hint-placeholder-val="{{true}}">
+      <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px">
+        <sc-for list="{{chips}}" as="c" hint-placeholder-count="3">
+          <span style="display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 4px 0 9px; border-radius: 8px; background: #F2F2EF; font-size: 12.5px">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#3B4049" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{c.d}}"></path></svg>
+            <span style="font-family: {{c.font}}">{{c.label}}</span>
+            <button type="button" onClick="{{c.remove}}" aria-label="Retirer {{c.label}}" style="width: 22px; height: 22px; border-radius: 6px; border: none; background: transparent; color: #6B6F76; cursor: pointer; font-size: 14px; line-height: 1">×</button>
+          </span>
+        </sc-for>
+      </div>
+    </sc-if>
+    <label for="{{fieldId}}" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Que veux-tu confier à {{agent}} ?</label>
+    <textarea id="{{fieldId}}" rows="{{rows}}" placeholder="{{placeholder}}" style="display: block; width: 100%; box-sizing: border-box; border: none; resize: none; outline: none; background: transparent; color: #16181D; font: 400 16px/1.5 Inter, sans-serif; padding: 0"></textarea>
+    <div style="display: flex; align-items: center; gap: 6px; margin-top: 10px">
+      <button type="button" onClick="{{toggleMenu}}" aria-label="Ajouter des fichiers, un projet ou des dépôts" aria-expanded="{{menuAttr}}" aria-haspopup="menu" style="width: 34px; height: 34px; border-radius: 10px; corner-shape: squircle; border: none; background: {{plusBg}}; color: #3B4049; display: flex; align-items: center; justify-content: center; cursor: pointer"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+      <button type="button" style="display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 10px 0 6px; border-radius: 10px; border: none; background: transparent; font: 500 13px Inter, sans-serif; color: #16181D; cursor: pointer">
+        <dc-import name="PixelCrab" hue="{{hue}}" scale="1" hint-size="20px,19px"></dc-import>{{agent}}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#6B6F76" stroke-width="2" aria-hidden="true"><path d="m7 10 5 5 5-5"></path></svg>
+      </button>
+      <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #6B6F76">{{model}}</span>
+      <span style="flex: 1"></span>
+      <button type="button" aria-label="Envoyer à {{agent}}" style="width: 34px; height: 34px; border-radius: 10px; corner-shape: squircle; border: none; background: #16181D; color: #FFFFFF; display: flex; align-items: center; justify-content: center; cursor: pointer"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"></path></svg></button>
+    </div>
+  </div>
+
+  <sc-if value="{{menu}}" hint-placeholder-val="{{false}}">
+    <div style="position: absolute; left: 12px; top: {{menuTop}}; display: flex; align-items: flex-start; gap: 6px; z-index: 5">
+      <div role="menu" aria-label="Ajouter au message" style="width: 220px; padding: 6px; background: #FFFFFF; border: 1px solid #E8E8E4; border-radius: 14px; corner-shape: squircle; box-shadow: 0 12px 32px rgba(22,24,29,0.12)">
+        <button type="button" role="menuitem" onClick="{{addFile}}" style="width: 100%; display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 10px; border-radius: 8px; border: none; background: transparent; font: 400 14px Inter, sans-serif; color: #16181D; text-align: left; cursor: pointer"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#3B4049" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 11-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7"></path></svg>Ajouter des fichiers</button>
+        <sc-for list="{{subs}}" as="s" hint-placeholder-count="2">
+          <button type="button" role="menuitem" aria-haspopup="menu" aria-expanded="{{s.open}}" onClick="{{s.pick}}" style="width: 100%; display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 10px; border-radius: 8px; border: none; background: {{s.bg}}; font: 400 14px Inter, sans-serif; color: #16181D; text-align: left; cursor: pointer"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#3B4049" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{s.d}}"></path></svg><span style="flex: 1">{{s.name}}</span><span style="font-size: 12px; color: #6B6F76">{{s.value}}</span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#8F949D" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg></button>
+        </sc-for>
+      </div>
+      <sc-if value="{{showSub}}" hint-placeholder-val="{{false}}">
+        <div role="menu" aria-label="{{subTitle}}" style="width: 280px; margin-top: {{subTop}}; background: #FFFFFF; border: 1px solid #E8E8E4; border-radius: 14px; corner-shape: squircle; box-shadow: 0 12px 32px rgba(22,24,29,0.12); overflow: hidden">
+          <div style="padding: 10px 12px; border-bottom: 1px solid #EFEFEB"><input type="search" aria-label="Rechercher" placeholder="Rechercher" style="width: 100%; border: none; outline: none; background: transparent; font: 400 13px Inter, sans-serif; color: #16181D"></div>
+          <div style="padding: 6px">
+            <sc-for list="{{options}}" as="o" hint-placeholder-count="4">
+              <button type="button" role="{{o.role}}" aria-checked="{{o.checked}}" onClick="{{o.pick}}" style="width: 100%; display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 10px; border-radius: 8px; border: none; background: {{o.bg}}; font: 400 14px Inter, sans-serif; color: #16181D; text-align: left; cursor: pointer">
+                <span aria-hidden="true" style="flex: none; width: 20px; height: 20px; border-radius: 6px; background: {{o.tileBg}}; color: {{o.tileInk}}; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700">{{o.initial}}</span>
+                <span style="flex: 1; font-family: {{o.font}}; font-size: 13.5px">{{o.label}}</span>
+                <sc-if value="{{o.on}}" hint-placeholder-val="{{false}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#3D5DF0" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"></path></svg></sc-if>
+              </button>
+            </sc-for>
+          </div>
+          <div style="padding: 8px 14px; border-top: 1px solid #EFEFEB; font-size: 12px; color: #6B6F76">{{subFoot}}</div>
+        </div>
+      </sc-if>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"agent":{"editor":"text","default":"Bernard"},"hue":{"editor":null},"model":{"editor":"text","default":"claude-opus-5-5"},"startOpen":{"editor":"boolean","default":true},"rows":{"editor":"int","default":2},"$preview":{"width":760,"height":480}}'>
+class Component extends DCLogic {
+  constructor(p) {
+    super(p);
+    const open = p.startOpen ?? true;
+    this.state = { menu: open, sub: open ? 'repos' : null, files: open ? ['transcript-18-dec.vtt'] : [], project: open ? 'FerrisKey' : null, repos: open ? ['autharie/console'] : [] };
+  }
+  renderVals() {
+    const st = this.state;
+    const agent = this.props.agent ?? 'Bernard';
+    const projects = ['FerrisKey', 'Matos', 'Mestier'];
+    const repos = ['autharie/console', 'autharie/autharie', 'autharie/mcp', 'matos-ai/matos'];
+    const MAX = 3;
+    const D = { file: 'm21 11-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7', folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', branch: 'M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9' };
+    const chips = [
+      ...st.files.map((f) => ({ label: f, d: D.file, font: "'JetBrains Mono', monospace", remove: () => this.setState({ files: st.files.filter((x) => x !== f) }) })),
+      ...(st.project ? [{ label: 'Projet ' + st.project, d: D.folder, font: 'Inter, sans-serif', remove: () => this.setState({ project: null }) }] : []),
+      ...st.repos.map((r) => ({ label: r, d: D.branch, font: "'JetBrains Mono', monospace", remove: () => this.setState({ repos: st.repos.filter((x) => x !== r) }) }))
+    ];
+    const subs = [
+      { id: 'project', name: 'Projet', d: D.folder, value: st.project || '' },
+      { id: 'repos', name: 'Dépôts', d: D.branch, value: st.repos.length ? String(st.repos.length) : '' }
+    ].map((s) => ({ ...s, open: st.sub === s.id ? 'true' : 'false', bg: st.sub === s.id ? '#F2F2EF' : 'transparent', pick: () => this.setState({ sub: st.sub === s.id ? null : s.id }) }));
+    const isRepos = st.sub === 'repos';
+    const options = (isRepos ? repos : projects).map((v) => {
+      const on = isRepos ? st.repos.includes(v) : st.project === v;
+      const owner = v.split('/')[0];
+      return {
+        label: v, on, checked: on ? 'true' : 'false', role: isRepos ? 'menuitemcheckbox' : 'menuitemradio',
+        bg: on ? '#F5F5F3' : 'transparent', font: isRepos ? "'JetBrains Mono', monospace" : 'Inter, sans-serif',
+        initial: isRepos ? owner.charAt(0).toUpperCase() : v.charAt(0), tileBg: isRepos ? (owner === 'autharie' ? '#E9E3FF' : '#16181D') : '#EAEAE6', tileInk: isRepos ? (owner === 'autharie' ? '#4B2FC9' : '#FFFFFF') : '#16181D',
+        pick: () => {
+          if (isRepos) {
+            const next = on ? st.repos.filter((x) => x !== v) : (st.repos.length < MAX ? [...st.repos, v] : st.repos);
+            this.setState({ repos: next });
+          } else this.setState({ project: v, sub: null });
+        }
+      };
+    });
+    const menu = !!st.menu;
+    return {
+      agent, hue: this.props.hue ?? 109, model: this.props.model ?? 'claude-opus-5-5',
+      placeholder: 'Que veux-tu confier à ' + agent + ' ?', fieldId: 'ask-' + agent.toLowerCase(), rows: this.props.rows ?? 2,
+      chips, hasChips: chips.length > 0,
+      menu, menuAttr: menu ? 'true' : 'false', plusBg: menu ? '#EAEAE6' : '#F2F2EF',
+      menuTop: (80 + (chips.length ? 38 : 0) + Number(this.props.rows ?? 2) * 24) + 'px',
+      pad: menu ? '230px' : '0px',
+      toggleMenu: () => this.setState({ menu: !menu, sub: null }),
+      addFile: () => this.setState({ files: st.files.includes('notes-equipe.md') ? st.files : [...st.files, 'notes-equipe.md'], menu: false }),
+      subs, showSub: !!st.sub, subTop: st.sub === 'repos' ? '42px' : '6px',
+      subTitle: isRepos ? 'Dépôts' : 'Projet', options,
+      subFoot: isRepos ? st.repos.length + ' sur ' + MAX + ' dépôts au plus' : 'Un seul projet par tâche'
+    };
+  }
+}
+</script>
+</body>
+</html>

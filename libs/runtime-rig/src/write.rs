@@ -546,9 +546,9 @@ async fn rig_loop(
             tracing::warn!(max_turns, "the writer ran out of turns");
             Ok(usage_of(model_name, &Default::default()))
         }
-        Err(error) => Err(CoreError::Internal(format!(
-            "the language model call failed: {error}"
-        ))),
+        Err(error) => Err(crate::refusal::of_prompt(&error).unwrap_or_else(|| {
+            CoreError::Internal(format!("the language model call failed: {error}"))
+        })),
     }
 }
 

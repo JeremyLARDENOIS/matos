@@ -4,7 +4,9 @@ use matos_events::card::{CardAuthor, CardUpdated};
 
 use super::{
     Author, Card, CardTitle, DESCRIPTION_MAX_CHARS,
-    attributes::{AcceptanceCriteria, Criterion, Estimate, Labels, Priority, Repositories},
+    attributes::{
+        AcceptanceCriteria, Criterion, Estimate, Labels, Priority, Repositories, TaskModel,
+    },
     bounded_text,
     link::resolve_links,
     ports::CardRepository,
@@ -36,6 +38,7 @@ pub struct EditCard {
     pub client: Change<ClientId>,
     pub project: Change<ProjectId>,
     pub assignee_agent: Change<AgentId>,
+    pub model: Change<String>,
     pub parent: Change<CardId>,
 }
 
@@ -55,6 +58,7 @@ impl EditCard {
             client: Change::Keep,
             project: Change::Keep,
             assignee_agent: Change::Keep,
+            model: Change::Keep,
             parent: Change::Keep,
         }
     }
@@ -72,6 +76,7 @@ impl EditCard {
             && self.client == Change::Keep
             && self.project == Change::Keep
             && self.assignee_agent == Change::Keep
+            && self.model == Change::Keep
             && self.parent == Change::Keep
     }
 }
@@ -143,6 +148,16 @@ where
             return Err(CoreError::Invalid(
                 "nothing to update: give at least one field".into(),
             ));
+        }
+
+        if subject.actor.is_some()
+            && (command.repositories != Change::Keep || command.model != Change::Keep)
+        {
+            return Err(CoreError::Forbidden {
+                reason: Some(
+                    "only a member chooses the repositories and the model of a card".into(),
+                ),
+            });
         }
 
         let before = card.clone();
@@ -242,11 +257,16 @@ where
         }
         match command.assignee_agent {
             Change::Keep => {}
-            Change::Clear => card.attributes.assignee_agent_id = None,
+            Change::Clear => card.attributes.assign_agent(None),
             Change::Set(agent) => {
                 check_agent(&mut self.crew, card.organization_id, agent).await?;
-                card.attributes.assignee_agent_id = Some(agent);
+                card.attributes.assign_agent(Some(agent));
             }
+        }
+        match command.model {
+            Change::Keep => {}
+            Change::Clear => card.attributes.model = None,
+            Change::Set(model) => card.attributes.model = Some(TaskModel::try_from(model)?),
         }
         match command.parent {
             Change::Keep => {}
@@ -374,9 +394,19 @@ mod tests {
         members: MockMemberRepository,
         command: EditCard,
     ) -> (Result<Card, CoreError>, Vec<String>) {
+        let subject = human(card.organization_id);
+        run_as(subject, card, writes, members, command).await
+    }
+
+    async fn run_as(
+        subject: Subject,
+        card: Card,
+        writes: bool,
+        members: MockMemberRepository,
+        command: EditCard,
+    ) -> (Result<Card, CoreError>, Vec<String>) {
         let emitter = RecordingEmitter::default();
         let authorizer = allow();
-        let organization_id = card.organization_id;
         let id = card.id;
         let result = CardEditService::new(
             cards_holding(card, writes),
@@ -387,10 +417,33 @@ mod tests {
             &emitter,
             &authorizer,
         )
-        .edit(human(organization_id), id, command)
+        .edit(subject, id, command)
         .await;
         let events = emitter.0.lock().unwrap().clone();
         (result, events)
+    }
+
+    #[tokio::test]
+    async fn an_agent_never_chooses_the_repositories_even_when_the_policy_lets_it_edit() {
+        let card = stored(OrganizationId::new());
+        let agent = Subject {
+            actor: Some("agent:lead".into()),
+            ..human(card.organization_id)
+        };
+        for repositories in [Change::Set(vec!["acme/web".into()]), Change::Clear] {
+            let mut command = EditCard::new(3);
+            command.repositories = repositories;
+            let (result, events) = run_as(
+                agent.clone(),
+                card.clone(),
+                false,
+                MockMemberRepository::new(),
+                command,
+            )
+            .await;
+            assert!(matches!(result, Err(CoreError::Forbidden { .. })));
+            assert!(events.is_empty());
+        }
     }
 
     #[tokio::test]

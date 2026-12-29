@@ -1,3 +1,5 @@
+import { formatDateUtc } from '#/lib/format'
+
 const DAY_MS = 86_400_000
 
 export interface DayCell {
@@ -64,15 +66,8 @@ export function previewRange(
 		: { from: draft.from, to: hover }
 }
 
-const LABEL = new Intl.DateTimeFormat('fr-FR', {
-	day: 'numeric',
-	month: 'short',
-	year: 'numeric',
-	timeZone: 'UTC',
-})
-
 export function formatRange(range: DraftRange): string {
 	if (!range.from) return 'Choisir des dates'
-	const from = LABEL.format(parse(range.from))
-	return range.to ? `${from} – ${LABEL.format(parse(range.to))}` : from
+	const from = formatDateUtc(parse(range.from))
+	return range.to ? `${from} – ${formatDateUtc(parse(range.to))}` : from
 }

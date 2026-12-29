@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                    UPDATE user_provider_credentials\n                    SET label = $3, nonce = $4, ciphertext = $5, base_url = $6, key_preview = $7,\n                        priority = $8, enabled = $9, updated_at = $10\n                    WHERE organization_id = $1 AND id = $2\n                    ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Bytea",
+        "Bytea",
+        "Text",
+        "Text",
+        "Int2",
+        "Bool",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "db756f6eccd7d8461463bb76aa402a46d16cda09aedff34a66c43ede55836e0c"
+}

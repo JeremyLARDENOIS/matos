@@ -4,15 +4,15 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
- * Matos: compact console.
- * Cool grey ground, one blue accent, state colours for state only.
+ * Matos Studio: warm off-white ground, flat surfaces, black primary
+ * buttons, one blue accent, state colours for state only.
  * See DESIGN.md.
  */
 
 :root {
   color-scheme: light;
 
-  --background: #f3f4f6;
+  --background: #fafaf9;
   --foreground: #16181d;
   --card: #ffffff;
   --card-foreground: #16181d;
@@ -20,25 +20,31 @@
   --popover-foreground: #16181d;
   --primary: #3d5df0;
   --primary-foreground: #ffffff;
-  --secondary: #eceef2;
+  --secondary: #f0f0ed;
   --secondary-foreground: #16181d;
-  --muted: #eceef2;
-  --muted-foreground: #5b606a;
-  --accent: #eceef2;
+  --muted: #f0f0ed;
+  --muted-foreground: #6b6f76;
+  --accent: #f0f0ed;
   --accent-foreground: #16181d;
   --destructive: #c8414a;
-  --border: #dcdfe5;
-  --input: #8f949d;
+  --border: #e8e8e4;
+  --hairline: #efefeb;
+  --tile: #f2f2ef;
+  --input: #84888f;
   --ring: #3d5df0;
-  --link: #3d5df0;
+  --link: #2b47d1;
+  --action: #16181d;
+  --action-foreground: #ffffff;
   --radius: 0.4375rem;
 
-  --rail: #ffffff;
+  --rail: #f7f7f5;
   --rail-foreground: #3b4049;
   --rail-foreground-active: #16181d;
-  --rail-label: #5b606a;
-  --rail-accent: #eceef2;
-  --rail-border: #dcdfe5;
+  --rail-label: #6b6f76;
+  --rail-accent: #eaeae6;
+  --rail-border: #e8e8e4;
+
+  --elevation-raised: 0 1px 0 #e3e3df, 0 8px 18px rgb(22 24 29 / 0.06);
 
   --signal-running: #3d5df0;
   --signal-running-soft: color-mix(in srgb, #3d5df0 12%, #ffffff);
@@ -46,16 +52,18 @@
   --signal-success-soft: color-mix(in srgb, #1f9a50 12%, #ffffff);
   --signal-danger: #c8414a;
   --signal-danger-soft: color-mix(in srgb, #c8414a 11%, #ffffff);
+  --signal-danger-ink: #b3261e;
   --signal-attention: #d49a2a;
   --signal-attention-ink: #8a6008;
   --signal-attention-foreground: #16181d;
   --signal-attention-soft: color-mix(in srgb, #d49a2a 16%, #ffffff);
   --signal-neutral: #5b606a;
-  --signal-neutral-soft: #eceef2;
+  --signal-neutral-soft: #f0f0ed;
   --signal-high: #b4500f;
   --signal-high-soft: color-mix(in srgb, #e0701f 13%, #ffffff);
 
-  --faint: #8f949d;
+  --faint: #686c73;
+  --primary-ink: #2b47d1;
 
   /* Graphes : palette catégorielle validée (clair), slots 1 à 6 puis « Autres ». */
   --chart-1: #2a78d6;
@@ -69,54 +77,77 @@
 
   --brand-from: #4fc36d;
   --brand-to: #2e8f4e;
+
+  --provider-claude: #d97757;
+  --provider-mistral: #fa520f;
+  --provider-google: #4285f4;
+
+  --code-background: #ffffff;
+  --code-foreground: #24292e;
+  --code-border: #e8e8e4;
+
+  /* PixelCrab: fixed pixel colours, the shell follows the agent's hue. */
+  --crab-ink: #1f2430;
+  --crab-eye: #ffffff;
+  --crab-gold: #f2b705;
+  --crab-gold-deep: #b98200;
+  --crab-paper: #9aa0aa;
 }
 
 .dark {
   color-scheme: dark;
 
-  --background: #141517;
-  --foreground: #e9eaec;
-  --card: #191a1d;
-  --card-foreground: #e9eaec;
-  --popover: #212327;
-  --popover-foreground: #e9eaec;
+  --background: #151513;
+  --foreground: #ecece8;
+  --card: #1c1c1a;
+  --card-foreground: #ecece8;
+  --popover: #232320;
+  --popover-foreground: #ecece8;
   --primary: #4964ee;
   --primary-foreground: #ffffff;
-  --secondary: #212327;
-  --secondary-foreground: #e9eaec;
-  --muted: #212327;
-  --muted-foreground: #8d9199;
-  --accent: #212327;
-  --accent-foreground: #e9eaec;
+  --secondary: #252522;
+  --secondary-foreground: #ecece8;
+  --muted: #252522;
+  --muted-foreground: #9c9c95;
+  --accent: #252522;
+  --accent-foreground: #ecece8;
   --destructive: #e8737a;
-  --border: #2b2d32;
-  --input: #62666e;
+  --border: #2e2e2a;
+  --hairline: #262623;
+  --tile: #242421;
+  --input: #787872;
   --ring: #7a93ff;
   --link: #8aa2ff;
+  --action: #ecece8;
+  --action-foreground: #16181d;
 
-  --rail: #191a1d;
-  --rail-foreground: #b5b9c1;
-  --rail-foreground-active: #e9eaec;
-  --rail-label: #8d9199;
-  --rail-accent: #212327;
-  --rail-border: #2b2d32;
+  --rail: #181816;
+  --rail-foreground: #bdbdb6;
+  --rail-foreground-active: #ecece8;
+  --rail-label: #9c9c95;
+  --rail-accent: #2a2a27;
+  --rail-border: #2e2e2a;
+
+  --elevation-raised: 0 1px 0 rgb(0 0 0 / 0.4), 0 8px 18px rgb(0 0 0 / 0.32);
 
   --signal-running: #8aa2ff;
-  --signal-running-soft: color-mix(in srgb, #5b7cff 18%, #191a1d);
+  --signal-running-soft: color-mix(in srgb, #5b7cff 18%, #1c1c1a);
   --signal-success: #3fb76a;
-  --signal-success-soft: color-mix(in srgb, #3fb76a 16%, #191a1d);
+  --signal-success-soft: color-mix(in srgb, #3fb76a 16%, #1c1c1a);
   --signal-danger: #e8737a;
-  --signal-danger-soft: color-mix(in srgb, #dc5860 18%, #191a1d);
+  --signal-danger-soft: color-mix(in srgb, #dc5860 18%, #1c1c1a);
+  --signal-danger-ink: #f0959a;
   --signal-attention: #d49a2a;
   --signal-attention-ink: #e3b04b;
   --signal-attention-foreground: #16181d;
-  --signal-attention-soft: color-mix(in srgb, #d49a2a 18%, #191a1d);
+  --signal-attention-soft: color-mix(in srgb, #d49a2a 18%, #1c1c1a);
   --signal-neutral: #8d9199;
-  --signal-neutral-soft: #212327;
+  --signal-neutral-soft: #252522;
   --signal-high: #f0965a;
-  --signal-high-soft: color-mix(in srgb, #e0701f 18%, #191a1d);
+  --signal-high-soft: color-mix(in srgb, #e0701f 18%, #1c1c1a);
 
-  --faint: #62666e;
+  --faint: #8a8d95;
+  --primary-ink: #8aa2ff;
 
   --chart-1: #3987e5;
   --chart-2: #d95926;
@@ -126,6 +157,10 @@
   --chart-6: #008300;
   --chart-other: #62666e;
   --violet: #9078f2;
+
+  --code-background: #303446;
+  --code-foreground: #c6d0f5;
+  --code-border: #414559;
 }
 
 @theme inline {
@@ -153,6 +188,10 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-link: var(--link);
+  --color-hairline: var(--hairline);
+  --color-tile: var(--tile);
+  --color-action: var(--action);
+  --color-action-foreground: var(--action-foreground);
 
   --color-rail: var(--rail);
   --color-rail-foreground: var(--rail-foreground);
@@ -167,6 +206,7 @@
   --color-signal-success-soft: var(--signal-success-soft);
   --color-signal-danger: var(--signal-danger);
   --color-signal-danger-soft: var(--signal-danger-soft);
+  --color-signal-danger-ink: var(--signal-danger-ink);
   --color-signal-attention: var(--signal-attention);
   --color-signal-attention-ink: var(--signal-attention-ink);
   --color-signal-attention-foreground: var(--signal-attention-foreground);
@@ -177,6 +217,7 @@
   --color-signal-high-soft: var(--signal-high-soft);
 
   --color-faint: var(--faint);
+  --color-primary-ink: var(--primary-ink);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
@@ -185,15 +226,31 @@
   --color-chart-6: var(--chart-6);
   --color-chart-other: var(--chart-other);
   --color-violet: var(--violet);
+  --color-code: var(--code-background);
+  --color-code-foreground: var(--code-foreground);
+  --color-code-border: var(--code-border);
   --color-brand-from: var(--brand-from);
   --color-brand-to: var(--brand-to);
+  --color-provider-claude: var(--provider-claude);
+  --color-provider-mistral: var(--provider-mistral);
+  --color-provider-google: var(--provider-google);
 
   --radius-sm: calc(var(--radius) - 2px);
   --radius-md: var(--radius);
-  --radius-lg: calc(var(--radius) + 2px);
-  --radius-xl: calc(var(--radius) + 4px);
+  --radius-lg: calc(var(--radius) + 1px);
+  --radius-xl: calc(var(--radius) + 1px);
 
   --shadow-float: 0 1px 2px rgb(0 0 0 / 0.08), 0 8px 24px -6px rgb(0 0 0 / 0.28);
+  --shadow-raised: var(--elevation-raised);
+
+  --text-page-title: 28px;
+  --text-page-title--line-height: 1.1;
+  --text-page-title--letter-spacing: -0.04em;
+  --text-page-title--font-weight: 600;
+  --text-section-title: 18px;
+  --text-section-title--line-height: 1.25;
+  --text-section-title--letter-spacing: -0.025em;
+  --text-section-title--font-weight: 600;
 
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -261,6 +318,27 @@ body {
   samp {
     font-family: var(--font-mono);
   }
+}
+
+@layer components {
+  .code-token {
+    color: var(--code-light);
+    background-color: var(--code-light-bg, transparent);
+    font-style: var(--code-light-font-style, inherit);
+    font-weight: var(--code-light-font-weight, inherit);
+  }
+
+  .dark .code-token {
+    color: var(--code-dark);
+    background-color: var(--code-dark-bg, transparent);
+    font-style: var(--code-dark-font-style, inherit);
+    font-weight: var(--code-dark-font-weight, inherit);
+  }
+}
+
+/* Continuous corners where supported; border-radius is the fallback. */
+@utility squircle {
+  corner-shape: squircle;
 }
 
 @utility figures {

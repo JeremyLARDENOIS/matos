@@ -1,7 +1,9 @@
 use chrono::{DateTime, Utc};
-use matos_common::{ApprovalId, CardId, CoreError, OrganizationId, RunId};
+use matos_common::{
+    AgentId, ApprovalEnvelopeId, ApprovalId, CardId, CoreError, OrganizationId, RunId,
+};
 
-use super::{Approval, ApprovalStatus, ToolGrant};
+use super::{Approval, ApprovalStatus, ToolGrant, envelope::ApprovalEnvelope};
 
 #[cfg_attr(any(test, feature = "mock"), mockall::automock)]
 pub trait ApprovalRepository: Send {
@@ -85,4 +87,58 @@ pub trait ApprovalRepository: Send {
         &mut self,
         organization_id: OrganizationId,
     ) -> impl Future<Output = Result<i64, CoreError>> + Send;
+
+    fn insert_envelope(
+        &mut self,
+        envelope: &ApprovalEnvelope,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    fn find_envelope(
+        &mut self,
+        organization_id: OrganizationId,
+        id: ApprovalEnvelopeId,
+    ) -> impl Future<Output = Result<Option<ApprovalEnvelope>, CoreError>> + Send;
+
+    /// Newest first; only the envelopes that can still cover a call unless
+    /// `include_inactive`.
+    fn list_envelopes(
+        &mut self,
+        organization_id: OrganizationId,
+        include_inactive: bool,
+        now: DateTime<Utc>,
+    ) -> impl Future<Output = Result<Vec<ApprovalEnvelope>, CoreError>> + Send;
+
+    /// The envelopes of the member's runs of the agent that can still cover a
+    /// call, the soonest to expire first.
+    fn covering_envelopes(
+        &mut self,
+        organization_id: OrganizationId,
+        agent_id: AgentId,
+        member: &str,
+        now: DateTime<Utc>,
+    ) -> impl Future<Output = Result<Vec<ApprovalEnvelope>, CoreError>> + Send;
+
+    /// Spends one call of the envelope in a single conditional update; false
+    /// when it is spent, revoked or expired.
+    fn consume_envelope(
+        &mut self,
+        organization_id: OrganizationId,
+        id: ApprovalEnvelopeId,
+        now: DateTime<Utc>,
+    ) -> impl Future<Output = Result<bool, CoreError>> + Send;
+
+    /// False when the envelope is revoked already or does not exist.
+    fn revoke_envelope(
+        &mut self,
+        organization_id: OrganizationId,
+        id: ApprovalEnvelopeId,
+        by: &str,
+        now: DateTime<Utc>,
+    ) -> impl Future<Output = Result<bool, CoreError>> + Send;
+
+    /// Marks `expired` every approval still pending whose time is up.
+    fn expire_due(
+        &mut self,
+        now: DateTime<Utc>,
+    ) -> impl Future<Output = Result<Vec<Approval>, CoreError>> + Send;
 }

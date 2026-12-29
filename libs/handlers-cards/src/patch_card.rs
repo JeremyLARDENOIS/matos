@@ -11,6 +11,7 @@ use crate::{
     auto_run::{AgentRunOutcome, Handoff, hand_off},
     execute_card::CodeHostHandle,
     response::{CardResponse, CriterionDto, EstimateDto, PriorityDto},
+    run_agent::checked_model,
 };
 
 #[derive(TypedPath, Deserialize)]
@@ -58,6 +59,12 @@ pub struct PatchCardRequest {
     #[serde(default)]
     #[schema(value_type = Option<AgentId>)]
     pub assignee_agent_id: Patch<AgentId>,
+    /// The model of every run of the agent on the card from the next one on,
+    /// in place of the agent's; null goes back to the agent's. Assigning
+    /// another agent clears it unless it is given as well.
+    #[serde(default)]
+    #[schema(value_type = Option<String>)]
+    pub model: Patch<String>,
     #[serde(default)]
     #[schema(value_type = Option<CardId>)]
     pub parent_id: Patch<CardId>,
@@ -84,7 +91,7 @@ pub struct PatchedCardResponse {
         (status = 403, description = "The policy refused the change; agents may never edit a card through this route", body = matos_handlers::errors::ApiErrorResponse),
         (status = 404, description = "No such card in the caller's organization", body = matos_handlers::errors::ApiErrorResponse),
         (status = 409, description = "The card changed since it was read", body = matos_handlers::errors::ApiErrorResponse),
-        (status = 422, description = "An invalid value (criteria, labels, title), an assignee who is not a member, an unknown or archived client or project, one of another organization, a client that is not the project's, an unknown or archived agent, or a parent that would make a loop, is not in the organization or nests over three levels", body = matos_handlers::errors::ApiErrorResponse),
+        (status = 422, description = "model_not_available (no harness with a connected provider serves `model`), an invalid value (criteria, labels, title), an assignee who is not a member, an unknown or archived client or project, one of another organization, a client that is not the project's, an unknown or archived agent, or a parent that would make a loop, is not in the organization or nests over three levels", body = matos_handlers::errors::ApiErrorResponse),
     ),
     security(("bearer_auth" = []))
 )]
@@ -98,6 +105,12 @@ pub async fn handler(
 ) -> Result<Json<PatchedCardResponse>, ApiError> {
     let runner = runner.map(|Extension(runner)| runner);
     let assigned = matches!(request.assignee_agent_id, Patch::Value(_));
+    let model = match request.model.change() {
+        Change::Set(model) => checked_model(&state, &caller, Some(model))
+            .await?
+            .map_or(Change::Keep, Change::Set),
+        unchecked => unchecked,
+    };
     let card = state
         .usecase
         .edit_card(
@@ -123,6 +136,7 @@ pub async fn handler(
                 client: request.client_id.change(),
                 project: request.project_id.change(),
                 assignee_agent: request.assignee_agent_id.change(),
+                model,
                 parent: request.parent_id.change(),
             },
         )

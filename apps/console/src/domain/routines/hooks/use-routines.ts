@@ -6,6 +6,7 @@ import {
 	useQueryClient,
 } from '@tanstack/react-query'
 import { tanstackApi } from '#/api'
+import { useIdempotentMutation } from '#/api/idempotency'
 import { useAccessToken } from '#/domain/identity/hooks/use-access-token'
 
 export const ROUTINES_ID = '/api/v1/routines'
@@ -56,7 +57,7 @@ export function useRoutineRuns(
 
 export function useCreateRoutine() {
 	const client = useQueryClient()
-	return useMutation({
+	return useIdempotentMutation({
 		...tanstackApi.mutation('post', '/api/v1/routines').mutationOptions,
 		onSuccess: () => invalidateRoutines(client),
 	})
@@ -91,7 +92,7 @@ export function useLaunchRoutine() {
 
 export function useAddTrigger() {
 	const client = useQueryClient()
-	return useMutation({
+	return useIdempotentMutation({
 		...tanstackApi.mutation('post', '/api/v1/routines/{routine_id}/triggers')
 			.mutationOptions,
 		onSuccess: () => invalidateRoutines(client),

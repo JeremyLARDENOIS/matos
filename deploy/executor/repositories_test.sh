@@ -100,7 +100,7 @@ check "an extra is on the run branch" "$BRANCH" "$(git -C "$COMPANION_WORKSPACE/
 check "an extra has a pushable remote" "file://$remote/acme/sdk.git" "$(git -C "$COMPANION_WORKSPACE/sdk" remote get-url --push origin)"
 
 bad_line="acme/sdk${tab}$COMPANION_WORKSPACE/x${tab}main${tab}ten${tab}100${tab}"
-rm -rf "$COMPANION_WORKSPACE/sdk" "$COMPANION_WORKSPACE/lib"
+rm -rf "${COMPANION_WORKSPACE:?}/sdk" "${COMPANION_WORKSPACE:?}/lib"
 rc=0
 bad_out="$(EXTRA_REPOSITORIES="$bad_line" extras_clone 2>"$work/stderr")" || rc=$?
 check "an invalid line fails the run" 1 "$rc"
@@ -125,8 +125,8 @@ check "two changed repositories succeed" 0 "$rc"
 check "the primary is pushed" yes "$(pushed app)"
 check "the changed extra is pushed" yes "$(pushed sdk)"
 check "the unchanged extra is not pushed" no "$(pushed lib)"
-check "one pushed marker for the primary" 1 "$(count '"event":"pushed","sha":"[0-9a-f]*"}')"
-check "one pushed marker for the extra with its repository" 1 "$(count '"event":"pushed","sha":"[0-9a-f]*","repository":"acme/sdk"}')"
+check "one pushed marker for the primary" 1 "$(count '"event":"pushed","sha":"[0-9a-f]*","files":\["app.txt"\],"more":0}')"
+check "one pushed marker for the extra with its repository" 1 "$(count '"event":"pushed","sha":"[0-9a-f]*","repository":"acme/sdk","files":\["sdk.txt"\],"more":0}')"
 check "no pushed marker for the unchanged one" 0 "$(count 'acme/lib')"
 check "no no_changes marker" 0 "$(count no_changes)"
 check "the extra quality marker names the repository" 1 "$(count '"event":"quality","lint":"not_run","repository":"acme/sdk"')"
@@ -199,7 +199,22 @@ extra_bases=()
 echo changed >"$COMPANION_WORKSPACE/repo/app.txt"
 publish
 check "without extras the primary is pushed as before" yes "$(pushed app)"
-check "the pushed marker is the historic shape" 1 "$(count '^{"type":"matos","event":"pushed","sha":"[0-9a-f]*"}$')"
+check "the pushed marker lists the changed file" 1 "$(count '^{"type":"matos","event":"pushed","sha":"[0-9a-f]*","files":\["app.txt"\],"more":0}$')"
+setup
+unset EXTRA_REPOSITORIES
+extra_repos=()
+extra_paths=()
+extra_files=()
+extra_lines=()
+extra_allow=()
+extra_bases=()
+GUARD_MAX_FILES=200
+mkdir -p "$COMPANION_WORKSPACE/repo/src"
+for n in $(seq 1 53); do echo x >"$COMPANION_WORKSPACE/repo/src/f$n.txt"; done
+publish
+check "a long file list is capped at fifty" 50 "$(printf '%s\n' "$out" | grep -o '"src/f[0-9]*.txt"' | wc -l | tr -d ' ')"
+check "the cap reports how many more" 1 "$(count '"more":3}$')"
+GUARD_MAX_FILES=50
 setup
 unset EXTRA_REPOSITORIES
 extra_repos=()
@@ -212,6 +227,43 @@ mkdir -p "$COMPANION_WORKSPACE/repo/deploy"
 echo x >"$COMPANION_WORKSPACE/repo/deploy/a.yaml"
 publish
 check "without extras a block reason is not prefixed" 1 "$(count '"reasons":\["chemin sensible : deploy/a.yaml"\]')"
+
+unset ISSUE_CONTEXT_MOUNT
+export ISSUE_CONTEXT_PATH="$work/ctx/issues"
+status=0
+issue_context_install || status=$?
+check "without a mount the install is a no-op" "0 absent" "$status $([ -e "$ISSUE_CONTEXT_PATH" ] || echo absent)"
+mount="$work/mount"
+mkdir -p "$mount/..2026_data"
+echo index >"$mount/..2026_data/index.md"
+echo twelve >"$mount/..2026_data/12.md"
+echo hidden >"$mount/..2026_data/..hidden.md"
+ln -s ..2026_data "$mount/..data"
+ln -s ..data/index.md "$mount/index.md"
+ln -s ..data/12.md "$mount/12.md"
+echo plain >"$mount/7.md"
+echo other >"$mount/notes.txt"
+export ISSUE_CONTEXT_MOUNT="$mount"
+status=0
+issue_context_install || status=$?
+check "the install succeeds" 0 "$status"
+check "the md files are installed" "12.md 7.md index.md" "$(ls "$ISSUE_CONTEXT_PATH" | tr '\n' ' ' | sed 's/ $//')"
+check "the hidden entries are not copied" 0 "$(find "$ISSUE_CONTEXT_PATH" -mindepth 1 -maxdepth 1 -name ".*" | wc -l | tr -d " ")"
+check "a symlinked file is copied as a regular file" regular "$([ -f "$ISSUE_CONTEXT_PATH/index.md" ] && [ ! -L "$ISSUE_CONTEXT_PATH/index.md" ] && echo regular)"
+check "the content is kept" twelve "$(cat "$ISSUE_CONTEXT_PATH/12.md")"
+if [ "$(id -u)" = 0 ]; then
+  echo "skip the copies are not writable: root ignores file permissions"
+else
+  check "the copies are not writable" "no no" "$([ -w "$ISSUE_CONTEXT_PATH/index.md" ] && echo yes || echo no) $([ -w "$ISSUE_CONTEXT_PATH" ] && echo yes || echo no)"
+fi
+chmod -R u+w "$work/ctx"
+rm -rf "$work/ctx" "$mount"
+mkdir -p "$mount"
+status=0
+issue_context_install || status=$?
+check "an empty mount does not fail" 0 "$status"
+chmod -R u+w "$work/ctx"
+unset ISSUE_CONTEXT_MOUNT
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures failure(s)"

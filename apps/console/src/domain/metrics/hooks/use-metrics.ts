@@ -67,3 +67,23 @@ export function useDayCosts(query: MetricsQuery) {
 		enabled: Boolean(accessToken),
 	})
 }
+
+export function useModelCosts(query: MetricsQuery) {
+	const accessToken = useAccessToken()
+	return useQuery({
+		...tanstackApi.get('/api/v1/analytics/costs/models', {
+			query: params(query),
+		}).queryOptions,
+		enabled: Boolean(accessToken),
+	})
+}
+
+export function useCardFlow(window: Window) {
+	const accessToken = useAccessToken()
+	return useQuery({
+		...tanstackApi.get('/api/v1/analytics/cards', {
+			query: { from: window.from, to: window.to },
+		}).queryOptions,
+		enabled: Boolean(accessToken),
+	})
+}

@@ -1,0 +1,66 @@
+name: Helm
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - deploy/helm/**
+      - .github/workflows/helm.yaml
+  pull_request:
+    paths:
+      - deploy/helm/**
+      - .github/workflows/helm.yaml
+
+concurrency:
+  group: helm-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CHART: deploy/helm/matos
+  KUBECONFORM_VERSION: v0.7.0
+  KUBECONFORM_SHA256: c31518ddd122663b3f3aa874cfe8178cb0988de944f29c74a0b9260920d115d3
+  CRD_SCHEMAS: https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
+
+jobs:
+  chart:
+    name: helm (lint, render, kubeconform)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+        with:
+          version: v3.17.3
+
+      - name: Install kubeconform
+        run: |
+          curl -fsSL -o /tmp/kubeconform.tar.gz \
+            "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "${KUBECONFORM_SHA256}  /tmp/kubeconform.tar.gz" | sha256sum -c -
+          sudo tar -xzf /tmp/kubeconform.tar.gz -C /usr/local/bin kubeconform
+
+      - name: Lint
+        run: |
+          helm lint "$CHART"
+          helm lint "$CHART" -f "$CHART/values-example.yaml"
+
+      - name: Render and validate
+        run: |
+          set -euo pipefail
+          render() {
+            local name="$1"
+            shift
+            echo "::group::$name"
+            helm template matos "$CHART" -f deploy/helm/ci/base.yaml "$@" >"/tmp/$name.yaml"
+            kubeconform -strict -summary \
+              -schema-location default -schema-location "$CRD_SCHEMAS" \
+              "/tmp/$name.yaml"
+            echo "::endgroup::"
+          }
+          render defaults
+          render executor -f deploy/helm/ci/executor.yaml
+          render analytics -f deploy/helm/ci/analytics.yaml
+          render example -f "$CHART/values-example.yaml"

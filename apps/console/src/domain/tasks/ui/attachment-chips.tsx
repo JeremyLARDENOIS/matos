@@ -1,16 +1,21 @@
 import { FileText, LoaderCircle, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
-import type { Schemas } from '#/api/api.client'
+import { useState } from 'react'
 import {
 	Dialog,
 	DialogContent,
 	DialogDescription,
 	DialogTitle,
 } from '#/components/ui/dialog'
-import { isImage } from '#/domain/tasks/attachments'
-import { fetchAttachmentBlob } from '#/domain/tasks/hooks/use-attachment-api'
+import { isAudio, isImage, isVideo } from '#/domain/tasks/attachments'
 import { useAttachmentBlobUrl } from '#/domain/tasks/hooks/use-attachment-blob'
-import type { AttachmentDraft } from '#/domain/tasks/hooks/use-attachment-drafts'
+import type {
+	AttachmentDraft,
+	MessageFile,
+} from '#/domain/tasks/hooks/use-attachment-drafts'
+import { AudioAttachment } from '#/domain/tasks/ui/audio-attachment'
+import { FileIcon } from '#/domain/tasks/ui/file-icon'
+import { PdfSheet } from '#/domain/tasks/ui/pdf-preview'
+import { VideoAttachment } from '#/domain/tasks/ui/video-attachment'
 import { cn } from '#/lib/utils'
 
 const TILE =
@@ -44,7 +49,7 @@ function DraftChip({
 					/>
 				) : (
 					<span className="flex min-w-0 items-center gap-2.5 text-[13px]">
-						<FileText aria-hidden="true" className="size-5 shrink-0" />
+						<FileIcon mediaType={draft.mediaType} className="size-5 shrink-0" />
 						<span className="truncate font-medium text-foreground">
 							{draft.name}
 						</span>
@@ -113,15 +118,11 @@ export function DraftChips({
 	)
 }
 
-function ImageAttachment({
-	attachment,
-}: {
-	attachment: Schemas.AttachmentResponse
-}) {
+function ImageAttachment({ attachment }: { attachment: MessageFile }) {
 	const blob = useAttachmentBlobUrl(attachment.id, true)
 	const [open, setOpen] = useState(false)
 	return (
-		<li>
+		<>
 			<button
 				type="button"
 				aria-label={`Agrandir ${attachment.name}`}
@@ -161,78 +162,88 @@ function ImageAttachment({
 					) : null}
 				</DialogContent>
 			</Dialog>
-		</li>
+		</>
 	)
 }
 
 function PdfAttachment({
 	attachment,
+	opened,
+	onOpen,
 }: {
-	attachment: Schemas.AttachmentResponse
+	attachment: MessageFile
+	opened: boolean
+	onOpen: (file: MessageFile) => void
 }) {
-	const [busy, setBusy] = useState(false)
-	const urls = useRef<string[]>([])
-	useEffect(
-		() => () => {
-			for (const url of urls.current) URL.revokeObjectURL(url)
-		},
-		[],
-	)
-	const open = () => {
-		if (busy) return
-		const tab = window.open('', '_blank')
-		setBusy(true)
-		fetchAttachmentBlob(attachment.id)
-			.then((blob) => {
-				const url = URL.createObjectURL(blob)
-				urls.current.push(url)
-				if (tab) tab.location.href = url
-			})
-			.catch(() => tab?.close())
-			.finally(() => setBusy(false))
-	}
 	return (
-		<li>
-			<button
-				type="button"
-				aria-label={`Ouvrir ${attachment.name}`}
-				aria-busy={busy}
-				onClick={open}
-				className="flex h-14 max-w-56 cursor-pointer items-center gap-2.5 rounded-xl border bg-secondary pr-3.5 pl-3 text-left text-[13px] hover:bg-secondary/70 focus-visible:outline-2 focus-visible:outline-ring"
-			>
-				<FileText
-					aria-hidden="true"
-					className="size-5 shrink-0 text-muted-foreground"
-				/>
-				<span className="truncate font-medium">{attachment.name}</span>
-			</button>
-		</li>
+		<button
+			type="button"
+			aria-label={`Ouvrir ${attachment.name}`}
+			aria-expanded={opened}
+			onClick={() => onOpen(attachment)}
+			className="flex h-14 max-w-56 cursor-pointer items-center gap-2.5 rounded-xl border bg-secondary pr-3.5 pl-3 text-left text-[13px] hover:bg-secondary/70 focus-visible:outline-2 focus-visible:outline-ring"
+		>
+			<FileText
+				aria-hidden="true"
+				className="size-5 shrink-0 text-muted-foreground"
+			/>
+			<span className="truncate font-medium">{attachment.name}</span>
+		</button>
 	)
+}
+
+/** Où s'ouvrent les PDF d'une page qui a son propre aperçu. */
+export interface PdfOpener {
+	openId: string | undefined
+	open: (file: MessageFile) => void
 }
 
 export function MessageAttachments({
 	attachments,
 	end = false,
+	pdf,
 }: {
-	attachments: ReadonlyArray<Schemas.AttachmentResponse> | undefined
+	attachments: ReadonlyArray<MessageFile> | undefined
 	end?: boolean
+	/** Absent : chaque PDF s'ouvre par-dessus la page. */
+	pdf?: PdfOpener
 }) {
+	const [sheet, setSheet] = useState<MessageFile | null>(null)
 	if (!attachments || attachments.length === 0) return null
 	return (
-		<ul
-			aria-label="Pièces jointes"
-			className={cn(
-				'm-0 mt-1 mb-1 flex list-none flex-wrap gap-2 p-0',
-				end && 'justify-end',
-			)}
-		>
-			{attachments.map((attachment) =>
-				isImage(attachment.media_type) ? (
-					<ImageAttachment key={attachment.id} attachment={attachment} />
-				) : (
-					<PdfAttachment key={attachment.id} attachment={attachment} />
-				),
-			)}
-		</ul>
+		<>
+			<ul
+				aria-label="Pièces jointes"
+				className={cn(
+					'm-0 mt-1 mb-1 flex max-w-full list-none flex-wrap gap-2 p-0',
+					end && 'justify-end',
+				)}
+			>
+				{attachments.map((attachment) => (
+					<li
+						key={attachment.id}
+						className={cn(
+							!isImage(attachment.media_type) && 'flex w-full',
+							end && 'justify-end',
+						)}
+					>
+						{isImage(attachment.media_type) ? (
+							<ImageAttachment attachment={attachment} />
+						) : isAudio(attachment.media_type) ? (
+							<AudioAttachment attachment={attachment} />
+						) : isVideo(attachment.media_type) ? (
+							<VideoAttachment attachment={attachment} />
+						) : (
+							<PdfAttachment
+								attachment={attachment}
+								opened={(pdf ? pdf.openId : sheet?.id) === attachment.id}
+								onOpen={pdf?.open ?? setSheet}
+							/>
+						)}
+					</li>
+				))}
+			</ul>
+			{pdf ? null : <PdfSheet file={sheet} onClose={() => setSheet(null)} />}
+		</>
 	)
 }

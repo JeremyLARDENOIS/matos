@@ -13,9 +13,14 @@ use crate::{
         card::{Column, attributes::Priority},
         crew::Slug,
         routine::{
-            IfMissed, IfOpen, Routine, RoutineListing, RoutineRun, RoutineRunStatus,
-            RoutineRunView, RunCounts, RunOrigin, TitleTemplate, Trigger, TriggerKind,
-            ports::{RoutineRepository, RoutineRunRepository},
+            IfMissed, IfOpen, REASON_MAX_CHARS, Routine, RoutineListing, RoutineRun,
+            RoutineRunStatus, RoutineRunView, RunCounts, RunOrigin, TitleTemplate, Trigger,
+            TriggerKind,
+            github::{
+                GithubRoutineEvent, GithubTrigger, GithubTriggerSpec, PendingReply, REPLY_ATTEMPTS,
+                RunEnd, Settlement,
+            },
+            ports::{GithubRoutineEventRepository, RoutineRepository, RoutineRunRepository},
             schedule::{Schedule, ScheduleSpec, parse_timezone},
         },
         run::RunStatus,
@@ -46,7 +51,7 @@ impl<'tx> PgRoutineRepository<'tx> {
             r#"
             SELECT id, organization_id, routine_id, kind, enabled, frequency, every_hours,
                    at_time, weekdays, cron, next_run_at, webhook_token_hash, webhook_token_hint,
-                   created_at
+                   github_config, created_at
             FROM routine_triggers
             WHERE routine_id = ANY($1)
             ORDER BY created_at, id
@@ -70,7 +75,7 @@ impl<'tx> PgRoutineRepository<'tx> {
             SELECT DISTINCT ON (rr.routine_id)
                    rr.id, rr.organization_id, rr.routine_id, rr.trigger_id, rr.origin,
                    rr.scheduled_for, rr.started_at, rr.status, rr.card_id, rr.run_id, rr.reason,
-                   c."column" AS "card_column?", r.status AS "run_status?",
+                   rr.subject, c."column" AS "card_column?", r.status AS "run_status?",
                    r.started_at AS run_started_at, r.finished_at AS run_finished_at
             FROM routine_runs rr
             LEFT JOIN cards c ON c.id = rr.card_id
@@ -273,9 +278,9 @@ impl RoutineRepository for PgRoutineRepository<'_> {
             INSERT INTO routine_triggers (
                 id, organization_id, routine_id, kind, enabled, frequency, every_hours,
                 at_time, weekdays, cron, next_run_at, webhook_token_hash, webhook_token_hint,
-                created_at
+                github_config, created_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
             "#,
             trigger.id.0,
             trigger.organization_id.0,
@@ -290,6 +295,7 @@ impl RoutineRepository for PgRoutineRepository<'_> {
             trigger.next_run_at,
             columns.token_hash,
             columns.token_hint,
+            columns.github_config,
             trigger.created_at,
         )
         .execute(&mut ***tx)
@@ -305,7 +311,8 @@ impl RoutineRepository for PgRoutineRepository<'_> {
             r#"
             UPDATE routine_triggers
             SET enabled = $3, frequency = $4, every_hours = $5, at_time = $6, weekdays = $7,
-                cron = $8, next_run_at = $9, webhook_token_hash = $10, webhook_token_hint = $11
+                cron = $8, next_run_at = $9, webhook_token_hash = $10, webhook_token_hint = $11,
+                github_config = $12
             WHERE organization_id = $1 AND id = $2
             "#,
             trigger.organization_id.0,
@@ -319,6 +326,7 @@ impl RoutineRepository for PgRoutineRepository<'_> {
             trigger.next_run_at,
             columns.token_hash,
             columns.token_hint,
+            columns.github_config,
         )
         .execute(&mut ***tx)
         .await
@@ -365,7 +373,8 @@ impl RoutineRepository for PgRoutineRepository<'_> {
                    r.updated_at,
                    t.id AS trigger_id, t.kind, t.enabled AS trigger_enabled, t.frequency,
                    t.every_hours, t.at_time, t.weekdays, t.cron, t.next_run_at,
-                   t.webhook_token_hash, t.webhook_token_hint, t.created_at AS trigger_created_at
+                   t.webhook_token_hash, t.webhook_token_hint, t.github_config,
+                   t.created_at AS trigger_created_at
             FROM routine_triggers t
             JOIN routines r ON r.id = t.routine_id
             WHERE t.webhook_token_hash = $1
@@ -395,7 +404,8 @@ impl RoutineRepository for PgRoutineRepository<'_> {
                    r.updated_at,
                    t.id AS trigger_id, t.kind, t.enabled AS trigger_enabled, t.frequency,
                    t.every_hours, t.at_time, t.weekdays, t.cron, t.next_run_at,
-                   t.webhook_token_hash, t.webhook_token_hint, t.created_at AS trigger_created_at
+                   t.webhook_token_hash, t.webhook_token_hint, t.github_config,
+                   t.created_at AS trigger_created_at
             FROM routine_triggers t
             JOIN routines r ON r.id = t.routine_id
             WHERE t.enabled AND r.enabled AND NOT r.archived
@@ -421,6 +431,39 @@ impl RoutineRepository for PgRoutineRepository<'_> {
             "#,
             now,
             limit,
+        )
+        .fetch_all(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?
+        .into_iter()
+        .map(ClaimRow::split)
+        .collect()
+    }
+
+    async fn github_triggers(
+        &mut self,
+        organization_id: OrganizationId,
+    ) -> Result<Vec<(Routine, Trigger)>, CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query_as!(
+            ClaimRow,
+            r#"
+            SELECT r.id, r.organization_id, r.slug, r.name, r.prompt, r.agent_id, r.project_id,
+                   r.priority, r.title_template, r.timezone, r.enabled, r.if_open, r.if_missed,
+                   r.allow_writes, r.last_run_at, r.archived, r.created_by, r.created_at,
+                   r.updated_at,
+                   t.id AS trigger_id, t.kind, t.enabled AS trigger_enabled, t.frequency,
+                   t.every_hours, t.at_time, t.weekdays, t.cron, t.next_run_at,
+                   t.webhook_token_hash, t.webhook_token_hint, t.github_config,
+                   t.created_at AS trigger_created_at
+            FROM routine_triggers t
+            JOIN routines r ON r.id = t.routine_id
+            WHERE t.organization_id = $1 AND t.kind = 'github'
+              AND t.enabled AND r.enabled AND NOT r.archived
+            ORDER BY t.created_at, t.id
+            FOR UPDATE OF t, r
+            "#,
+            organization_id.0,
         )
         .fetch_all(&mut ***tx)
         .await
@@ -522,6 +565,7 @@ struct TriggerColumns {
     cron: Option<String>,
     token_hash: Option<String>,
     token_hint: Option<String>,
+    github_config: Option<serde_json::Value>,
 }
 
 impl TriggerColumns {
@@ -537,6 +581,7 @@ impl TriggerColumns {
                     cron: spec.cron,
                     token_hash: None,
                     token_hint: None,
+                    github_config: None,
                 }
             }
             TriggerKind::Webhook {
@@ -550,6 +595,17 @@ impl TriggerColumns {
                 cron: None,
                 token_hash: Some(token_hash.as_str().to_owned()),
                 token_hint: Some(token_hint.clone()),
+                github_config: None,
+            },
+            TriggerKind::Github(github) => Self {
+                frequency: None,
+                every_hours: None,
+                at_time: None,
+                weekdays: Vec::new(),
+                cron: None,
+                token_hash: None,
+                token_hint: None,
+                github_config: serde_json::to_value(GithubTriggerSpec::from(github)).ok(),
             },
         }
     }
@@ -569,6 +625,7 @@ struct TriggerRow {
     next_run_at: Option<DateTime<Utc>>,
     webhook_token_hash: Option<String>,
     webhook_token_hint: Option<String>,
+    github_config: Option<serde_json::Value>,
     created_at: DateTime<Utc>,
 }
 
@@ -593,6 +650,14 @@ impl TryFrom<TriggerRow> for Trigger {
                 token_hash: TokenHash::from_stored(hash).map_err(stored)?,
                 token_hint: row.webhook_token_hint.unwrap_or_default(),
             },
+            ("github", None, None) => {
+                let config = row.github_config.ok_or_else(|| {
+                    CoreError::Internal(format!("stored trigger {} has no GitHub filters", row.id))
+                })?;
+                let spec: GithubTriggerSpec = serde_json::from_value(config)
+                    .map_err(|error| stored(CoreError::Invalid(error.to_string())))?;
+                TriggerKind::Github(GithubTrigger::try_from(spec).map_err(stored)?)
+            }
             _ => {
                 return Err(CoreError::Internal(format!(
                     "stored trigger {} is malformed",
@@ -643,6 +708,7 @@ struct ClaimRow {
     next_run_at: Option<DateTime<Utc>>,
     webhook_token_hash: Option<String>,
     webhook_token_hint: Option<String>,
+    github_config: Option<serde_json::Value>,
     trigger_created_at: DateTime<Utc>,
 }
 
@@ -662,6 +728,7 @@ impl ClaimRow {
             next_run_at: self.next_run_at,
             webhook_token_hash: self.webhook_token_hash,
             webhook_token_hint: self.webhook_token_hint,
+            github_config: self.github_config,
             created_at: self.trigger_created_at,
         })?;
         let routine = Routine::try_from(RoutineRow {
@@ -707,9 +774,9 @@ impl RoutineRunRepository for PgRoutineRunRepository<'_> {
             r#"
             INSERT INTO routine_runs (
                 id, organization_id, routine_id, trigger_id, origin, scheduled_for,
-                started_at, status, card_id, run_id, reason
+                started_at, status, card_id, run_id, reason, subject
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
             "#,
             run.id.0,
             run.organization_id.0,
@@ -722,6 +789,7 @@ impl RoutineRunRepository for PgRoutineRunRepository<'_> {
             run.card_id.map(|id| id.0),
             run.run_id.map(|id| id.0),
             run.reason,
+            run.subject,
         )
         .execute(&mut ***tx)
         .await
@@ -763,7 +831,7 @@ impl RoutineRunRepository for PgRoutineRunRepository<'_> {
             RunRow,
             r#"
             SELECT id, organization_id, routine_id, trigger_id, origin, scheduled_for,
-                   started_at, status, card_id, run_id, reason
+                   started_at, status, card_id, run_id, reason, subject
             FROM routine_runs
             WHERE trigger_id = $1 AND status = 'queued'
             ORDER BY started_at, id
@@ -778,6 +846,25 @@ impl RoutineRunRepository for PgRoutineRunRepository<'_> {
         .transpose()
     }
 
+    async fn count_triggered_since(
+        &mut self,
+        trigger_id: RoutineTriggerId,
+        since: DateTime<Utc>,
+    ) -> Result<i64, CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query_scalar!(
+            r#"
+            SELECT count(*) AS "count!" FROM routine_runs
+            WHERE trigger_id = $1 AND origin IN ('webhook', 'github') AND started_at > $2
+            "#,
+            trigger_id.0,
+            since,
+        )
+        .fetch_one(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)
+    }
+
     async fn previous_card_open(&mut self, routine_id: RoutineId) -> Result<bool, CoreError> {
         let mut tx = self.tx.lock().await;
         let column = sqlx::query_scalar!(
@@ -790,6 +877,30 @@ impl RoutineRunRepository for PgRoutineRunRepository<'_> {
             LIMIT 1
             "#,
             routine_id.0,
+        )
+        .fetch_optional(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(column.is_some_and(|column| column != "done" && column != "rejected"))
+    }
+
+    async fn subject_card_open(
+        &mut self,
+        routine_id: RoutineId,
+        subject: &str,
+    ) -> Result<bool, CoreError> {
+        let mut tx = self.tx.lock().await;
+        let column = sqlx::query_scalar!(
+            r#"
+            SELECT c."column"
+            FROM routine_runs rr
+            JOIN cards c ON c.id = rr.card_id
+            WHERE rr.routine_id = $1 AND rr.subject = $2
+            ORDER BY rr.started_at DESC, rr.id DESC
+            LIMIT 1
+            "#,
+            routine_id.0,
+            subject,
         )
         .fetch_optional(&mut ***tx)
         .await
@@ -821,7 +932,7 @@ impl RoutineRunRepository for PgRoutineRunRepository<'_> {
             r#"
             SELECT rr.id, rr.organization_id, rr.routine_id, rr.trigger_id, rr.origin,
                    rr.scheduled_for, rr.started_at, rr.status, rr.card_id, rr.run_id, rr.reason,
-                   c."column" AS "card_column?", r.status AS "run_status?",
+                   rr.subject, c."column" AS "card_column?", r.status AS "run_status?",
                    r.started_at AS run_started_at, r.finished_at AS run_finished_at
             FROM routine_runs rr
             LEFT JOIN cards c ON c.id = rr.card_id
@@ -842,6 +953,115 @@ impl RoutineRunRepository for PgRoutineRunRepository<'_> {
         .map(RoutineRunView::try_from)
         .collect::<Result<Vec<_>, _>>()?;
         Ok((runs, total))
+    }
+
+    async fn claim_replies(
+        &mut self,
+        now: DateTime<Utc>,
+        stale_before: DateTime<Utc>,
+        not_before: DateTime<Utc>,
+        limit: i64,
+    ) -> Result<Vec<PendingReply>, CoreError> {
+        let mut tx = self.tx.lock().await;
+        let ids: Vec<Uuid> = sqlx::query_scalar!(
+            r#"
+            UPDATE routine_runs SET reply_claimed_at = $1
+            WHERE id IN (
+                SELECT rr.id
+                FROM routine_runs rr
+                JOIN routine_triggers t ON t.id = rr.trigger_id
+                LEFT JOIN runs r ON r.id = rr.run_id
+                WHERE rr.origin = 'github' AND rr.status = 'created' AND rr.replied_at IS NULL
+                  AND rr.card_id IS NOT NULL AND rr.subject IS NOT NULL
+                  AND rr.started_at > $3 AND rr.reply_attempts < $4
+                  AND (rr.reply_claimed_at IS NULL OR rr.reply_claimed_at < $2)
+                  AND t.kind = 'github'
+                  AND COALESCE((t.github_config ->> 'reply')::boolean, FALSE)
+                  AND (rr.run_id IS NULL OR r.status IN ('succeeded', 'failed', 'cancelled'))
+                ORDER BY rr.started_at, rr.id
+                LIMIT $5
+                FOR UPDATE OF rr SKIP LOCKED
+            )
+            RETURNING id
+            "#,
+            now,
+            stale_before,
+            not_before,
+            REPLY_ATTEMPTS,
+            limit,
+        )
+        .fetch_all(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        let rows = sqlx::query!(
+            r#"
+            SELECT rr.id, rr.organization_id, ro.name AS routine_name,
+                   rr.subject AS "subject!", rr.card_id AS "card_id!", rr.reason,
+                   rr.reply_attempts, r.status AS "run_status?", r.failure AS "failure?",
+                   (SELECT e.payload ->> 'text' FROM run_events e
+                    WHERE e.run_id = rr.run_id AND e.kind = 'assistant_text'
+                      AND e.payload ->> 'parent' IS NULL
+                    ORDER BY e.seq DESC
+                    LIMIT 1) AS final_text
+            FROM routine_runs rr
+            JOIN routines ro ON ro.id = rr.routine_id
+            LEFT JOIN runs r ON r.id = rr.run_id
+            WHERE rr.id = ANY($1)
+            ORDER BY rr.started_at, rr.id
+            "#,
+            &ids,
+        )
+        .fetch_all(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(rows
+            .into_iter()
+            .map(|row| PendingReply {
+                routine_run_id: RoutineRunId(row.id),
+                organization_id: OrganizationId(row.organization_id),
+                routine_name: row.routine_name,
+                subject: row.subject,
+                card_id: CardId(row.card_id),
+                end: match row.run_status.as_deref() {
+                    None => RunEnd::NotStarted(row.reason),
+                    Some("succeeded") => RunEnd::Succeeded,
+                    Some("cancelled") => RunEnd::Cancelled,
+                    Some(_) => RunEnd::Failed(row.failure),
+                },
+                final_text: row.final_text,
+                attempts: row.reply_attempts,
+            })
+            .collect())
+    }
+
+    async fn settle_reply(
+        &mut self,
+        id: RoutineRunId,
+        outcome: Result<DateTime<Utc>, String>,
+    ) -> Result<(), CoreError> {
+        let mut tx = self.tx.lock().await;
+        let (replied_at, error) = match outcome {
+            Ok(at) => (Some(at), None),
+            Err(error) => (
+                None,
+                Some(error.chars().take(REASON_MAX_CHARS).collect::<String>()),
+            ),
+        };
+        sqlx::query!(
+            r#"
+            UPDATE routine_runs
+            SET replied_at = $2, reply_error = $3, reply_claimed_at = NULL,
+                reply_attempts = reply_attempts + 1
+            WHERE id = $1
+            "#,
+            id.0,
+            replied_at,
+            error,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map(|_| ())
+        .map_err(map_sqlx_error)
     }
 
     async fn fail_stale(&mut self, before: DateTime<Utc>, reason: &str) -> Result<u64, CoreError> {
@@ -873,6 +1093,7 @@ struct RunRow {
     card_id: Option<Uuid>,
     run_id: Option<Uuid>,
     reason: Option<String>,
+    subject: Option<String>,
 }
 
 impl TryFrom<RunRow> for RoutineRun {
@@ -894,6 +1115,7 @@ impl TryFrom<RunRow> for RoutineRun {
             card_id: row.card_id.map(CardId),
             run_id: row.run_id.map(RunId),
             reason: row.reason,
+            subject: row.subject,
         })
     }
 }
@@ -910,6 +1132,7 @@ struct RunViewRow {
     card_id: Option<Uuid>,
     run_id: Option<Uuid>,
     reason: Option<String>,
+    subject: Option<String>,
     card_column: Option<String>,
     run_status: Option<String>,
     run_started_at: Option<DateTime<Utc>>,
@@ -948,11 +1171,124 @@ impl TryFrom<RunViewRow> for RoutineRunView {
                 card_id: row.card_id,
                 run_id: row.run_id,
                 reason: row.reason,
+                subject: row.subject,
             })?,
             card_column,
             agent_run_status,
             agent_run_started_at: row.run_started_at,
             agent_run_finished_at: row.run_finished_at,
         })
+    }
+}
+
+#[repository(domain = GithubRoutineEvent, backend = Postgres)]
+pub struct PgGithubRoutineEventRepository<'tx> {
+    tx: SharedTx<'tx>,
+}
+
+impl<'tx> PgGithubRoutineEventRepository<'tx> {
+    pub fn new(tx: &SharedTx<'tx>) -> Self {
+        Self { tx: tx.clone() }
+    }
+}
+
+impl GithubRoutineEventRepository for PgGithubRoutineEventRepository<'_> {
+    async fn enqueue(
+        &mut self,
+        event: &GithubRoutineEvent,
+        forget_before: DateTime<Utc>,
+    ) -> Result<(), CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query!(
+            "DELETE FROM github_routine_events WHERE status <> 'pending' AND settled_at < $1",
+            forget_before,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        sqlx::query!(
+            r#"
+            INSERT INTO github_routine_events (
+                delivery_id, event, installation_id, payload, status, received_at
+            )
+            VALUES ($1, $2, $3, $4, 'pending', $5)
+            ON CONFLICT DO NOTHING
+            "#,
+            event.delivery_id,
+            event.event,
+            event.installation_id,
+            event.payload,
+            event.received_at,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map(|_| ())
+        .map_err(map_sqlx_error)
+    }
+
+    async fn claim(
+        &mut self,
+        now: DateTime<Utc>,
+        stale_before: DateTime<Utc>,
+        limit: i64,
+    ) -> Result<Vec<GithubRoutineEvent>, CoreError> {
+        let mut tx = self.tx.lock().await;
+        let rows = sqlx::query!(
+            r#"
+            UPDATE github_routine_events SET claimed_at = $1
+            WHERE delivery_id IN (
+                SELECT delivery_id FROM github_routine_events
+                WHERE status = 'pending' AND (claimed_at IS NULL OR claimed_at < $2)
+                ORDER BY received_at, delivery_id
+                LIMIT $3
+                FOR UPDATE SKIP LOCKED
+            )
+            RETURNING delivery_id, event, installation_id, payload AS "payload!", received_at
+            "#,
+            now,
+            stale_before,
+            limit,
+        )
+        .fetch_all(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        let mut events: Vec<GithubRoutineEvent> = rows
+            .into_iter()
+            .map(|row| GithubRoutineEvent {
+                delivery_id: row.delivery_id,
+                event: row.event,
+                installation_id: row.installation_id,
+                payload: row.payload,
+                received_at: row.received_at,
+            })
+            .collect();
+        events
+            .sort_by(|a, b| (a.received_at, &a.delivery_id).cmp(&(b.received_at, &b.delivery_id)));
+        Ok(events)
+    }
+
+    async fn settle(
+        &mut self,
+        delivery_id: &str,
+        settlement: &Settlement,
+        now: DateTime<Utc>,
+    ) -> Result<(), CoreError> {
+        let reason: String = settlement.reason().chars().take(REASON_MAX_CHARS).collect();
+        let mut tx = self.tx.lock().await;
+        sqlx::query!(
+            r#"
+            UPDATE github_routine_events
+            SET status = $2, reason = $3, payload = NULL, settled_at = $4
+            WHERE delivery_id = $1
+            "#,
+            delivery_id,
+            settlement.status(),
+            reason,
+            now,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map(|_| ())
+        .map_err(map_sqlx_error)
     }
 }

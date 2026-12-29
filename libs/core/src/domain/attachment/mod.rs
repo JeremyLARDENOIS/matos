@@ -1,11 +1,16 @@
 pub mod ports;
+pub mod reading;
 pub mod service;
+pub mod video;
 
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
-use matos_common::{CardCommentId, CardId, CoreError, OrganizationId};
+use matos_common::{CardCommentId, CardId, ConversationMessageId, CoreError, OrganizationId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+use self::video::VideoMime;
+use crate::domain::transcription::AudioMime;
 
 pub const DEFAULT_MAX_BYTES: u64 = 10 * 1024 * 1024;
 pub const MAX_PER_MESSAGE: usize = 5;
@@ -40,6 +45,8 @@ pub enum MediaType {
     Png,
     Jpeg,
     Webp,
+    Audio(AudioMime),
+    Video(VideoMime),
 }
 
 impl MediaType {
@@ -49,6 +56,8 @@ impl MediaType {
             Self::Png => "image/png",
             Self::Jpeg => "image/jpeg",
             Self::Webp => "image/webp",
+            Self::Audio(mime) => mime.as_str(),
+            Self::Video(mime) => mime.as_str(),
         }
     }
 
@@ -62,7 +71,9 @@ impl MediaType {
         } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
             Some(Self::Webp)
         } else {
-            None
+            VideoMime::sniff(bytes)
+                .map(Self::Video)
+                .or_else(|| AudioMime::sniff(bytes).map(Self::Audio))
         }
     }
 }
@@ -76,7 +87,10 @@ impl TryFrom<&str> for MediaType {
             "image/png" => Ok(Self::Png),
             "image/jpeg" => Ok(Self::Jpeg),
             "image/webp" => Ok(Self::Webp),
-            other => Err(CoreError::Internal(format!("unknown media type {other}"))),
+            other => VideoMime::from_content_type(other)
+                .map(Self::Video)
+                .or_else(|| AudioMime::from_content_type(other).map(Self::Audio))
+                .ok_or_else(|| CoreError::Internal(format!("unknown media type {other}"))),
         }
     }
 }
@@ -87,6 +101,7 @@ pub struct Attachment {
     pub organization_id: OrganizationId,
     pub card_id: Option<CardId>,
     pub comment_id: Option<CardCommentId>,
+    pub message_id: Option<ConversationMessageId>,
     pub name: String,
     pub media_type: MediaType,
     pub size_bytes: u64,
@@ -94,6 +109,13 @@ pub struct Attachment {
     pub storage_key: String,
     pub created_by_subject: String,
     pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Home {
+    Card(CardId),
+    Comment(CardId, CardCommentId),
+    Message(ConversationMessageId),
 }
 
 #[derive(Debug, Clone)]
@@ -147,7 +169,46 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+impl Home {
+    pub fn card_id(self) -> Option<CardId> {
+        match self {
+            Self::Card(card_id) | Self::Comment(card_id, _) => Some(card_id),
+            Self::Message(_) => None,
+        }
+    }
+
+    pub fn comment_id(self) -> Option<CardCommentId> {
+        match self {
+            Self::Comment(_, comment_id) => Some(comment_id),
+            Self::Card(_) | Self::Message(_) => None,
+        }
+    }
+
+    pub fn message_id(self) -> Option<ConversationMessageId> {
+        match self {
+            Self::Message(message_id) => Some(message_id),
+            Self::Card(_) | Self::Comment(..) => None,
+        }
+    }
+}
+
 impl Attachment {
+    pub fn is_free(&self) -> bool {
+        self.card_id.is_none() && self.message_id.is_none()
+    }
+
+    pub fn one_line_name(&self) -> String {
+        self.name
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(NAME_MAX_CHARS)
+            .collect()
+    }
+
+    pub fn size_kib(&self) -> u64 {
+        self.size_bytes.div_ceil(1024)
+    }
+
     pub fn free(
         organization_id: OrganizationId,
         author: &str,
@@ -167,6 +228,7 @@ impl Attachment {
             organization_id,
             card_id: None,
             comment_id: None,
+            message_id: None,
             name: clean_name(&upload.name),
             media_type,
             size_bytes,
@@ -203,7 +265,10 @@ mod tests {
             MediaType::sniff(b"RIFF\x24\x00\x00\x00WEBPVP8 "),
             Some(MediaType::Webp)
         );
-        assert_eq!(MediaType::sniff(b"RIFF\x24\x00\x00\x00WAVEfmt "), None);
+        assert_eq!(
+            MediaType::sniff(b"RIFF\x24\x00\x00\x00WAVEfmt "),
+            Some(MediaType::Audio(AudioMime::Wav))
+        );
         assert_eq!(MediaType::sniff(b"GIF89a"), None);
         assert_eq!(MediaType::sniff(b"MZ\x90\x00"), None);
         assert_eq!(MediaType::sniff(b""), None);
@@ -216,6 +281,14 @@ mod tests {
             MediaType::Png,
             MediaType::Jpeg,
             MediaType::Webp,
+            MediaType::Audio(AudioMime::Mpeg),
+            MediaType::Audio(AudioMime::Mp4),
+            MediaType::Audio(AudioMime::Wav),
+            MediaType::Audio(AudioMime::Webm),
+            MediaType::Audio(AudioMime::Ogg),
+            MediaType::Audio(AudioMime::Aac),
+            MediaType::Video(VideoMime::Mp4),
+            MediaType::Video(VideoMime::Webm),
         ] {
             assert_eq!(MediaType::try_from(media.as_str()).unwrap(), media);
         }

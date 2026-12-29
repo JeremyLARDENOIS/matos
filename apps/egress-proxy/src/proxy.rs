@@ -12,6 +12,7 @@ use axum::{
 use chrono::Utc;
 use matos_common::RunId;
 use matos_core::domain::{
+    budget::prices::PriceBook,
     execution::{TaskGrant, harness::Harness},
     provider::ProviderKind,
 };
@@ -19,7 +20,9 @@ use matos_core::domain::{
 use crate::{
     anthropic, attachments, auth,
     credentials::Credentials,
+    documents,
     error::ProxyError,
+    failover::Pauses,
     git, google, mistral, openai,
     registry::{self, RegistryConfig},
 };
@@ -58,6 +61,7 @@ pub struct ProxyConfig {
     pub github_base: String,
     pub registries: RegistryConfig,
     pub attachments_base: Option<String>,
+    pub api_base: Option<String>,
 }
 
 pub struct Proxy<C> {
@@ -67,6 +71,8 @@ pub struct Proxy<C> {
     cache: Mutex<HashMap<[u8; 32], (TaskGrant, Instant)>>,
     unknown: Mutex<HashMap<[u8; 32], Instant>>,
     in_flight: InFlight,
+    pub(crate) pauses: Pauses,
+    pub(crate) prices: PriceBook,
 }
 
 impl<C: Credentials> Proxy<C> {
@@ -93,10 +99,16 @@ impl<C: Credentials> Proxy<C> {
                     .attachments_base
                     .as_deref()
                     .and_then(attachments::origin_of),
+                api_base: config
+                    .api_base
+                    .map(|base| base.trim_end_matches('/').to_owned())
+                    .filter(|base| !base.is_empty()),
             },
             cache: Mutex::new(HashMap::new()),
             unknown: Mutex::new(HashMap::new()),
             in_flight: Arc::new(Mutex::new(HashMap::new())),
+            pauses: Pauses::default(),
+            prices: matos_runtime_rig::price_book(),
         }
     }
 
@@ -206,8 +218,11 @@ pub fn router<C: Credentials>(proxy: Proxy<C>) -> Router {
         .route("/mistral/{*path}", any(mistral::handle::<C>))
         .route("/git/{owner}/{repo}/{*rest}", any(git::handle::<C>))
         .route("/attachments/{*path}", any(attachments::handle::<C>))
+        .route("/documents/{id}", any(documents::handle::<C>))
         .route("/crates-index/{*path}", get(registry::crates_index::<C>))
         .route("/crates/{*path}", get(registry::crates::<C>))
         .route("/npm/{*path}", get(registry::npm::<C>))
+        .route("/rustup/{*path}", get(registry::rustup::<C>))
+        .layer(axum::middleware::from_fn(matos_telemetry::http_metrics))
         .with_state(Arc::new(proxy))
 }

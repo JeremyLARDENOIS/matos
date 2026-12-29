@@ -4,9 +4,10 @@ import type { Schemas } from '#/api/api.client'
 import { Markdown } from '#/components/markdown'
 import { relativeAge } from '#/domain/dashboard/format'
 import { pullRequestLinks } from '#/domain/tasks/pull-request'
-import { AgentAvatar } from '#/domain/tasks/ui/agent-chip'
+import { AgentTile } from '#/domain/tasks/ui/agent-chip'
 import { MessageAttachments } from '#/domain/tasks/ui/attachment-chips'
 import { useCopyToClipboard } from '#/hooks/use-copy-to-clipboard'
+import { formatDateTimeSeconds } from '#/lib/format'
 import { cn } from '#/lib/utils'
 
 /** Au-delà de cette hauteur, un message est replié derrière « Afficher plus ». */
@@ -24,18 +25,11 @@ function initials(name: string): string {
 }
 
 function SpeakerAvatar({ speaker }: { speaker: Speaker }) {
-	if (speaker.kind === 'agent') {
-		return <AgentAvatar hue={speaker.hue} size={28} />
-	}
+	if (speaker.kind === 'agent') return <AgentTile hue={speaker.hue} />
 	return (
 		<span
 			aria-hidden="true"
-			className={cn(
-				'inline-grid size-7 shrink-0 place-items-center rounded-full text-[11px] font-semibold',
-				speaker.mine
-					? 'bg-primary text-primary-foreground'
-					: 'bg-secondary text-muted-foreground',
-			)}
+			className="inline-grid size-9 shrink-0 place-items-center rounded-full bg-secondary text-xs font-semibold text-muted-foreground"
 		>
 			{initials(speaker.name)}
 		</span>
@@ -137,8 +131,6 @@ interface MessageProps {
 	speaker: Speaker
 	body: string
 	at: string
-	/** Le texte brut de la description, sans Markdown. */
-	plain?: boolean
 	attachments?: ReadonlyArray<Schemas.AttachmentResponse>
 	delivery?: 'pending' | 'failed'
 	queued?: boolean
@@ -200,15 +192,14 @@ function DeliveryState({
 }
 
 /**
- * Un message du fil : avatar et nom, puis le texte. Un agent parle à plat,
- * une personne dans un encadré discret. Le message d'un agent s'affiche en
- * entier ; celui d'une personne, s'il est long, se replie.
+ * Un message du fil. Le mien est une bulle à droite ; un agent parle à plat
+ * sous son crabe, une autre personne dans un encadré. Le message d'un agent
+ * s'affiche en entier ; celui d'une personne, s'il est long, se replie.
  */
 export function ThreadMessage({
 	speaker,
 	body,
 	at,
-	plain = false,
 	attachments,
 	delivery,
 	queued = false,
@@ -219,61 +210,76 @@ export function ThreadMessage({
 }: MessageProps) {
 	const agent = speaker.kind === 'agent'
 	const mine = speaker.kind === 'human' && speaker.mine
-	const content = plain ? (
-		<p className="m-0 text-[13px] leading-[1.55] whitespace-pre-wrap">{body}</p>
-	) : (
-		<Markdown source={body} />
+	const content = <Markdown source={body} />
+	const time = (
+		<time
+			dateTime={at}
+			title={formatDateTimeSeconds(at)}
+			className="text-xs text-muted-foreground"
+		>
+			{relativeAge(at)}
+		</time>
 	)
+	const delivered = (
+		<DeliveryState
+			delivery={delivery}
+			queued={queued}
+			onSendNow={onSendNow}
+			onRetry={onRetry}
+			onDiscard={onDiscard}
+		/>
+	)
+	if (mine) {
+		return (
+			<li
+				className={cn(
+					'group flex min-w-0 flex-col items-end',
+					delivery === 'pending' && 'opacity-60',
+				)}
+			>
+				{delivery ? null : <MessageAttachments attachments={attachments} end />}
+				<div className="squircle mt-1 max-w-[min(520px,100%)] rounded-xl bg-secondary px-4 py-3 text-[15px] leading-normal">
+					<Foldable>{content}</Foldable>
+					<PullRequestChips body={body} />
+				</div>
+				{delivered}
+				<div className="mt-0.5 flex h-7 items-center gap-1">
+					{time}
+					<CopyButton text={body} />
+				</div>
+			</li>
+		)
+	}
 	return (
 		<li
 			className={cn(
-				'group grid gap-x-3',
-				mine
-					? 'grid-cols-[minmax(0,1fr)_28px]'
-					: 'grid-cols-[28px_minmax(0,1fr)]',
+				'group grid grid-cols-[36px_minmax(0,1fr)] gap-x-3.5',
 				delivery === 'pending' && 'opacity-60',
 			)}
 		>
-			<div className={cn(mine && 'order-last')}>
-				<SpeakerAvatar speaker={speaker} />
-			</div>
-			<div className={cn('min-w-0', mine && 'flex flex-col items-end')}>
-				<p className="m-0 flex h-7 items-center gap-2">
+			<SpeakerAvatar speaker={speaker} />
+			<div className="min-w-0">
+				<p className="m-0 flex min-h-7 items-center gap-2 text-[13px]">
 					<b className="font-semibold">{speaker.name}</b>
-					<time
-						dateTime={at}
-						title={new Date(at).toLocaleString('fr-FR')}
-						className="text-xs text-muted-foreground"
-					>
-						{relativeAge(at)}
-					</time>
+					{time}
 					{agent ? (
 						<span className="ml-auto">
 							<CopyButton text={body} />
 						</span>
 					) : null}
 				</p>
-				{activity}
-				{delivery ? null : (
-					<MessageAttachments attachments={attachments} end={mine} />
-				)}
+				{activity ? <div className="mt-1 mb-3">{activity}</div> : null}
+				{delivery ? null : <MessageAttachments attachments={attachments} />}
 				<div
 					className={cn(
-						'mt-1 text-[14.5px] leading-relaxed',
-						!agent && 'rounded-xl border bg-card px-4 py-3',
-						mine && 'w-fit max-w-[85%]',
+						'mt-1 text-[15px] leading-[1.55]',
+						!agent && 'squircle rounded-xl border bg-card px-4 py-3',
 					)}
 				>
 					{agent ? content : <Foldable>{content}</Foldable>}
 					<PullRequestChips body={body} />
 				</div>
-				<DeliveryState
-					delivery={delivery}
-					queued={queued}
-					onSendNow={onSendNow}
-					onRetry={onRetry}
-					onDiscard={onDiscard}
-				/>
+				{delivered}
 				{agent ? null : (
 					<div className="mt-0.5 flex h-7 items-center">
 						<CopyButton text={body} />
@@ -286,7 +292,7 @@ export function ThreadMessage({
 
 export function Thread({ children }: { children: ReactNode }) {
 	return (
-		<ol aria-label="Fil de la tâche" className="m-0 grid list-none gap-4 p-0">
+		<ol aria-label="Fil de la tâche" className="m-0 grid list-none gap-5 p-0">
 			{children}
 		</ol>
 	)

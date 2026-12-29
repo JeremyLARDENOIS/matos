@@ -81,6 +81,24 @@ describe('fetcher', () => {
 
 		expect(error).toMatchObject({ status: 502, code: 'http_502' })
 	})
+
+	it('refuses a web page served in place of the API', async () => {
+		fetchMock.mockResolvedValue(
+			new Response('<!DOCTYPE html><html></html>', {
+				status: 200,
+				headers: { 'Content-Type': 'text/html; charset=utf-8' },
+			}),
+		)
+
+		const error = await fetcher({
+			method: 'get',
+			path: '/api/v1/me',
+			url: new URL('http://api.test/api/v1/me'),
+		}).catch((e: unknown) => e)
+
+		expect(error).toMatchObject({ code: 'api_unreachable' })
+		expect(shouldRetry(0, error)).toBe(true)
+	})
 })
 
 describe('shouldRetry', () => {

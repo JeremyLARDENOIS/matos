@@ -12,12 +12,16 @@ use matos_runner_protocol::{
     TurnStart, Workspace,
 };
 
-use super::{MatosUseCase, agent_run::delegating_parents, execute_pipeline::card_block};
+use super::{
+    MatosUseCase,
+    agent_run::{asked_model, assignee_autonomy, delegating_parents, holder_of},
+    execute_pipeline::card_block,
+};
 use crate::{
     domain::{
         agent_task::{
             AgentRunError, AgentRunRefusal, AgentTask, RepositoryTarget, StartAgentRun, actor_of,
-            delegated_access::{Delegator, delegated},
+            delegated_access::{Delegator, delegated, may_work_on},
             ports::AgentTaskRepository,
         },
         authorization::{AccessRequest, Action, ResourceKind, Subject, require},
@@ -225,11 +229,15 @@ impl MatosUseCase {
         id: SessionId,
     ) -> Result<Session, CoreError> {
         let organization_id = subject.organization_id;
+        let ceiling = assignee_autonomy(&tx, organization_id, card_id).await?;
         require(
             authz,
             AccessRequest::new(
                 subject,
-                Action::AgentRun,
+                Action::AgentRun {
+                    autonomy: ceiling,
+                    allow_writes: false,
+                },
                 ResourceKind::Card,
                 Some(card_id.0),
             ),
@@ -278,11 +286,15 @@ impl MatosUseCase {
         settings: &RunnerSettings,
     ) -> Result<QueuedIntegration, CoreError> {
         let organization_id = subject.organization_id;
+        let ceiling = assignee_autonomy(&tx, organization_id, card_id).await?;
         require(
             authz,
             AccessRequest::new(
                 subject,
-                Action::AgentRun,
+                Action::AgentRun {
+                    autonomy: ceiling,
+                    allow_writes: false,
+                },
                 ResourceKind::Card,
                 Some(card_id.0),
             ),
@@ -498,11 +510,15 @@ impl MatosUseCase {
         let mut session_repository = session_repository;
         let mut model_assignment_repository = model_assignment_repository;
         let organization_id = subject.organization_id;
+        let ceiling = assignee_autonomy(&tx, organization_id, card_id).await?;
         require(
             authz,
             AccessRequest::new(
                 subject.clone(),
-                Action::AgentRun,
+                Action::AgentRun {
+                    autonomy: ceiling,
+                    allow_writes: command.allow_writes,
+                },
                 ResourceKind::Card,
                 Some(card_id.0),
             ),
@@ -528,14 +544,23 @@ impl MatosUseCase {
         if agent.paused {
             return Ok(Err(AgentRunRefusal::AgentPaused));
         }
+        // A turn commits and pushes the session's branch.
+        if !agent.autonomy().permits_approved_writes() {
+            return Ok(Err(AgentRunRefusal::AgentReadOnly));
+        }
+        if let Some(spent) = self.spent_budget_of(&tx, &agent).await? {
+            return Ok(Err(AgentRunRefusal::BudgetSpent(holder_of(&spent, &agent))));
+        }
         if !granted(&tx, organization_id, &card, &agent, &target).await? {
             return Ok(Err(AgentRunRefusal::RepositoryNotGranted(
                 target.repository.to_string(),
             )));
         }
-        let Some(harness) = runner_harness_of(&agent.model) else {
+        let model = asked_model(command.model.as_deref(), &card).map(str::to_owned);
+        let harness_model = model.as_deref().unwrap_or(&agent.model);
+        let Some(harness) = runner_harness_of(harness_model) else {
             return Ok(Err(AgentRunRefusal::HarnessNotSupported(
-                agent.model.clone(),
+                harness_model.to_owned(),
             )));
         };
         if run_repository.has_active_execution(card_id).await? {
@@ -589,6 +614,7 @@ impl MatosUseCase {
                 base_branch,
                 initiated_by: subject.id.clone(),
                 allow_writes: command.allow_writes,
+                model,
                 role: TurnRole::Author,
                 prompt,
                 instructions,
@@ -628,6 +654,7 @@ impl MatosUseCase {
         let command = StartAgentRun {
             expected_version: version,
             allow_writes: false,
+            model: None,
         };
         match self
             .start_runner_turn(subject, *card_id, command, target, settings)
@@ -818,7 +845,9 @@ impl MatosUseCase {
         match run.status {
             RunStatus::Queued => run.start(now)?,
             RunStatus::Running => {}
-            RunStatus::Succeeded | RunStatus::Failed | RunStatus::Cancelled => return Ok(None),
+            RunStatus::Paused | RunStatus::Succeeded | RunStatus::Failed | RunStatus::Cancelled => {
+                return Ok(None);
+            }
         }
         let summary = finished
             .summary
@@ -1074,7 +1103,7 @@ async fn granted(
     agent: &CrewAgent,
     target: &RepositoryTarget,
 ) -> Result<bool, CoreError> {
-    if agent.repository_grants.allows(&target.repository) {
+    if may_work_on(agent, &target.repository, card) {
         return Ok(true);
     }
     let parents = delegating_parents(tx, organization_id, card).await?;
@@ -1095,6 +1124,8 @@ pub(super) struct NewTurn {
     pub initiated_by: String,
     pub allow_writes: bool,
     pub harness: RunnerHarness,
+    /// The model asked for the run or the card; `None` leaves it to the CLI.
+    pub model: Option<String>,
     pub role: TurnRole,
     /// The CLI session to resume; `None` for a new one.
     pub cli_session_id: Option<String>,
@@ -1148,7 +1179,7 @@ pub(super) async fn queue_turn(
             session_id: turn.session.id.0,
             runner_id: turn.session.runner_id.clone(),
             harness: turn.harness,
-            model: None,
+            model: turn.model,
             workspace: Workspace {
                 repository: settings.clone_url(&turn.repository.to_string()),
                 base_branch: turn.base_branch,

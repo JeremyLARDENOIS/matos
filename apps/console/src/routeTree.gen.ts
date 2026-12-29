@@ -9,48 +9,55 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as CallbackRouteImport } from './routes/callback'
 import { Route as AppRouteImport } from './routes/_app'
+import { Route as CallbackRouteImport } from './routes/callback'
 import { Route as AppIndexRouteImport } from './routes/_app.index'
-import { Route as DevUiRouteImport } from './routes/[_]dev.ui'
-import { Route as AppWorksitesRouteImport } from './routes/_app.worksites'
-import { Route as AppSkillsRouteImport } from './routes/_app.skills'
-import { Route as AppRunnersRouteImport } from './routes/_app.runners'
-import { Route as AppProvidersRouteImport } from './routes/_app.providers'
-import { Route as AppProjectsRouteImport } from './routes/_app.projects'
 import { Route as AppApprovalsRouteImport } from './routes/_app.approvals'
-import { Route as AppTasksIndexRouteImport } from './routes/_app.tasks.index'
-import { Route as AppSourcesIndexRouteImport } from './routes/_app.sources.index'
-import { Route as AppRoutinesIndexRouteImport } from './routes/_app.routines.index'
-import { Route as AppArtifactsIndexRouteImport } from './routes/_app.artifacts.index'
-import { Route as AppAgentsIndexRouteImport } from './routes/_app.agents.index'
-import { Route as AppTasksNouvelleRouteImport } from './routes/_app.tasks.nouvelle'
-import { Route as AppTasksTaskIdRouteImport } from './routes/_app.tasks.$taskId'
-import { Route as AppSourcesNouvelleRouteImport } from './routes/_app.sources.nouvelle'
-import { Route as AppSettingsOrganizationRouteImport } from './routes/_app.settings.organization'
-import { Route as AppRoutinesNouvelleRouteImport } from './routes/_app.routines.nouvelle'
-import { Route as AppMetricsChar123TabChar125RouteImport } from './routes/_app.metrics.{-$tab}'
-import { Route as AppInboxChar123TabChar125RouteImport } from './routes/_app.inbox.{-$tab}'
-import { Route as AppConnectorsChar123TabChar125RouteImport } from './routes/_app.connectors.{-$tab}'
-import { Route as AppAuditChar123TabChar125RouteImport } from './routes/_app.audit.{-$tab}'
-import { Route as AppArtifactsArtifactIdRouteImport } from './routes/_app.artifacts.$artifactId'
+import { Route as AppProjectsRouteImport } from './routes/_app.projects'
+import { Route as AppProvidersRouteImport } from './routes/_app.providers'
+import { Route as AppRunnersRouteImport } from './routes/_app.runners'
+import { Route as AppSkillsRouteImport } from './routes/_app.skills'
+import { Route as AppWorksitesRouteImport } from './routes/_app.worksites'
+import { Route as DevUiRouteImport } from './routes/[_]dev.ui'
+import { Route as AppAgentsListRouteImport } from './routes/_app.agents._list'
 import { Route as AppAgentsOrganigrammeRouteImport } from './routes/_app.agents.organigramme'
-import { Route as AppAgentsNouveauRouteImport } from './routes/_app.agents.nouveau'
-import { Route as AppSourcesSourceIdChar123TabChar125RouteImport } from './routes/_app.sources.$sourceId.{-$tab}'
-import { Route as AppRoutinesRoutineIdChar123TabChar125RouteImport } from './routes/_app.routines.$routineId.{-$tab}'
+import { Route as AppArtifactsIndexRouteImport } from './routes/_app.artifacts.index'
+import { Route as AppArtifactsArtifactIdRouteImport } from './routes/_app.artifacts.$artifactId'
+import { Route as AppAuditChar123TabChar125RouteImport } from './routes/_app.audit.{-$tab}'
+import { Route as AppChatIndexRouteImport } from './routes/_app.chat.index'
+import { Route as AppChatConversationIdRouteImport } from './routes/_app.chat.$conversationId'
+import { Route as AppClientsIndexRouteImport } from './routes/_app.clients.index'
+import { Route as AppClientsClientIdRouteImport } from './routes/_app.clients.$clientId'
+import { Route as AppConnectorsChar123TabChar125RouteImport } from './routes/_app.connectors.{-$tab}'
+import { Route as AppInboxChar123TabChar125RouteImport } from './routes/_app.inbox.{-$tab}'
+import { Route as AppMetricsChar123TabChar125RouteImport } from './routes/_app.metrics.{-$tab}'
+import { Route as AppRoutinesIndexRouteImport } from './routes/_app.routines.index'
+import { Route as AppRoutinesNouvelleRouteImport } from './routes/_app.routines.nouvelle'
+import { Route as AppSettingsOrganizationRouteImport } from './routes/_app.settings.organization'
+import { Route as AppSettingsProvidersRouteImport } from './routes/_app.settings.providers'
+import { Route as AppSourcesIndexRouteImport } from './routes/_app.sources.index'
+import { Route as AppSourcesNouvelleRouteImport } from './routes/_app.sources.nouvelle'
+import { Route as AppTasksIndexRouteImport } from './routes/_app.tasks.index'
+import { Route as AppTasksTaskIdRouteImport } from './routes/_app.tasks.$taskId'
+import { Route as AppTasksNouvelleRouteImport } from './routes/_app.tasks.nouvelle'
+import { Route as AppTranscriptsNouveauRouteImport } from './routes/_app.transcripts.nouveau'
+import { Route as AppAgentsListIndexRouteImport } from './routes/_app.agents._list.index'
+import { Route as AppAgentsListNouveauRouteImport } from './routes/_app.agents._list.nouveau'
 import { Route as AppConnectorsOauthCallbackRouteImport } from './routes/_app.connectors.oauth.callback'
-import { Route as AppAgentsAgentIdChar123TabChar125RouteImport } from './routes/_app.agents.$agentId.{-$tab}'
+import { Route as AppRoutinesRoutineIdChar123TabChar125RouteImport } from './routes/_app.routines.$routineId.{-$tab}'
+import { Route as AppSourcesSourceIdChar123TabChar125RouteImport } from './routes/_app.sources.$sourceId.{-$tab}'
+import { Route as AppAgentsListAgentIdChar123TabChar125RouteImport } from './routes/_app.agents._list.$agentId.{-$tab}'
 import { Route as AppSettingsIntegrationsGithubIndexRouteImport } from './routes/_app.settings.integrations.github.index'
-import { Route as AppSettingsIntegrationsGithubCallbackRouteImport } from './routes/_app.settings.integrations.github.callback'
 import { Route as AppSettingsIntegrationsGithubAppCallbackRouteImport } from './routes/_app.settings.integrations.github.app-callback'
+import { Route as AppSettingsIntegrationsGithubCallbackRouteImport } from './routes/_app.settings.integrations.github.callback'
 
+const AppRoute = AppRouteImport.update({
+  id: '/_app',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const CallbackRoute = CallbackRouteImport.update({
   id: '/callback',
   path: '/callback',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AppRoute = AppRouteImport.update({
-  id: '/_app',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AppIndexRoute = AppIndexRouteImport.update({
@@ -58,29 +65,9 @@ const AppIndexRoute = AppIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppRoute,
 } as any)
-const DevUiRoute = DevUiRouteImport.update({
-  id: '/_dev/ui',
-  path: '/_dev/ui',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AppWorksitesRoute = AppWorksitesRouteImport.update({
-  id: '/worksites',
-  path: '/worksites',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppSkillsRoute = AppSkillsRouteImport.update({
-  id: '/skills',
-  path: '/skills',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppRunnersRoute = AppRunnersRouteImport.update({
-  id: '/runners',
-  path: '/runners',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppProvidersRoute = AppProvidersRouteImport.update({
-  id: '/providers',
-  path: '/providers',
+const AppApprovalsRoute = AppApprovalsRouteImport.update({
+  id: '/approvals',
+  path: '/approvals',
   getParentRoute: () => AppRoute,
 } as any)
 const AppProjectsRoute = AppProjectsRouteImport.update({
@@ -88,24 +75,39 @@ const AppProjectsRoute = AppProjectsRouteImport.update({
   path: '/projects',
   getParentRoute: () => AppRoute,
 } as any)
-const AppApprovalsRoute = AppApprovalsRouteImport.update({
-  id: '/approvals',
-  path: '/approvals',
+const AppProvidersRoute = AppProvidersRouteImport.update({
+  id: '/providers',
+  path: '/providers',
   getParentRoute: () => AppRoute,
 } as any)
-const AppTasksIndexRoute = AppTasksIndexRouteImport.update({
-  id: '/tasks/',
-  path: '/tasks/',
+const AppRunnersRoute = AppRunnersRouteImport.update({
+  id: '/runners',
+  path: '/runners',
   getParentRoute: () => AppRoute,
 } as any)
-const AppSourcesIndexRoute = AppSourcesIndexRouteImport.update({
-  id: '/sources/',
-  path: '/sources/',
+const AppSkillsRoute = AppSkillsRouteImport.update({
+  id: '/skills',
+  path: '/skills',
   getParentRoute: () => AppRoute,
 } as any)
-const AppRoutinesIndexRoute = AppRoutinesIndexRouteImport.update({
-  id: '/routines/',
-  path: '/routines/',
+const AppWorksitesRoute = AppWorksitesRouteImport.update({
+  id: '/worksites',
+  path: '/worksites',
+  getParentRoute: () => AppRoute,
+} as any)
+const DevUiRoute = DevUiRouteImport.update({
+  id: '/_dev/ui',
+  path: '/_dev/ui',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppAgentsListRoute = AppAgentsListRouteImport.update({
+  id: '/agents/_list',
+  path: '/agents',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAgentsOrganigrammeRoute = AppAgentsOrganigrammeRouteImport.update({
+  id: '/agents/organigramme',
+  path: '/agents/organigramme',
   getParentRoute: () => AppRoute,
 } as any)
 const AppArtifactsIndexRoute = AppArtifactsIndexRouteImport.update({
@@ -113,40 +115,41 @@ const AppArtifactsIndexRoute = AppArtifactsIndexRouteImport.update({
   path: '/artifacts/',
   getParentRoute: () => AppRoute,
 } as any)
-const AppAgentsIndexRoute = AppAgentsIndexRouteImport.update({
-  id: '/agents/',
-  path: '/agents/',
+const AppArtifactsArtifactIdRoute = AppArtifactsArtifactIdRouteImport.update({
+  id: '/artifacts/$artifactId',
+  path: '/artifacts/$artifactId',
   getParentRoute: () => AppRoute,
 } as any)
-const AppTasksNouvelleRoute = AppTasksNouvelleRouteImport.update({
-  id: '/tasks/nouvelle',
-  path: '/tasks/nouvelle',
+const AppAuditChar123TabChar125Route =
+  AppAuditChar123TabChar125RouteImport.update({
+    id: '/audit/{-$tab}',
+    path: '/audit/{-$tab}',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppChatIndexRoute = AppChatIndexRouteImport.update({
+  id: '/chat/',
+  path: '/chat/',
   getParentRoute: () => AppRoute,
 } as any)
-const AppTasksTaskIdRoute = AppTasksTaskIdRouteImport.update({
-  id: '/tasks/$taskId',
-  path: '/tasks/$taskId',
+const AppChatConversationIdRoute = AppChatConversationIdRouteImport.update({
+  id: '/chat/$conversationId',
+  path: '/chat/$conversationId',
   getParentRoute: () => AppRoute,
 } as any)
-const AppSourcesNouvelleRoute = AppSourcesNouvelleRouteImport.update({
-  id: '/sources/nouvelle',
-  path: '/sources/nouvelle',
+const AppClientsIndexRoute = AppClientsIndexRouteImport.update({
+  id: '/clients/',
+  path: '/clients/',
   getParentRoute: () => AppRoute,
 } as any)
-const AppSettingsOrganizationRoute = AppSettingsOrganizationRouteImport.update({
-  id: '/settings/organization',
-  path: '/settings/organization',
+const AppClientsClientIdRoute = AppClientsClientIdRouteImport.update({
+  id: '/clients/$clientId',
+  path: '/clients/$clientId',
   getParentRoute: () => AppRoute,
 } as any)
-const AppRoutinesNouvelleRoute = AppRoutinesNouvelleRouteImport.update({
-  id: '/routines/nouvelle',
-  path: '/routines/nouvelle',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppMetricsChar123TabChar125Route =
-  AppMetricsChar123TabChar125RouteImport.update({
-    id: '/metrics/{-$tab}',
-    path: '/metrics/{-$tab}',
+const AppConnectorsChar123TabChar125Route =
+  AppConnectorsChar123TabChar125RouteImport.update({
+    id: '/connectors/{-$tab}',
+    path: '/connectors/{-$tab}',
     getParentRoute: () => AppRoute,
   } as any)
 const AppInboxChar123TabChar125Route =
@@ -155,37 +158,76 @@ const AppInboxChar123TabChar125Route =
     path: '/inbox/{-$tab}',
     getParentRoute: () => AppRoute,
   } as any)
-const AppConnectorsChar123TabChar125Route =
-  AppConnectorsChar123TabChar125RouteImport.update({
-    id: '/connectors/{-$tab}',
-    path: '/connectors/{-$tab}',
+const AppMetricsChar123TabChar125Route =
+  AppMetricsChar123TabChar125RouteImport.update({
+    id: '/metrics/{-$tab}',
+    path: '/metrics/{-$tab}',
     getParentRoute: () => AppRoute,
   } as any)
-const AppAuditChar123TabChar125Route =
-  AppAuditChar123TabChar125RouteImport.update({
-    id: '/audit/{-$tab}',
-    path: '/audit/{-$tab}',
-    getParentRoute: () => AppRoute,
-  } as any)
-const AppArtifactsArtifactIdRoute = AppArtifactsArtifactIdRouteImport.update({
-  id: '/artifacts/$artifactId',
-  path: '/artifacts/$artifactId',
+const AppRoutinesIndexRoute = AppRoutinesIndexRouteImport.update({
+  id: '/routines/',
+  path: '/routines/',
   getParentRoute: () => AppRoute,
 } as any)
-const AppAgentsOrganigrammeRoute = AppAgentsOrganigrammeRouteImport.update({
-  id: '/agents/organigramme',
-  path: '/agents/organigramme',
+const AppRoutinesNouvelleRoute = AppRoutinesNouvelleRouteImport.update({
+  id: '/routines/nouvelle',
+  path: '/routines/nouvelle',
   getParentRoute: () => AppRoute,
 } as any)
-const AppAgentsNouveauRoute = AppAgentsNouveauRouteImport.update({
-  id: '/agents/nouveau',
-  path: '/agents/nouveau',
+const AppSettingsOrganizationRoute = AppSettingsOrganizationRouteImport.update({
+  id: '/settings/organization',
+  path: '/settings/organization',
   getParentRoute: () => AppRoute,
 } as any)
-const AppSourcesSourceIdChar123TabChar125Route =
-  AppSourcesSourceIdChar123TabChar125RouteImport.update({
-    id: '/sources/$sourceId/{-$tab}',
-    path: '/sources/$sourceId/{-$tab}',
+const AppSettingsProvidersRoute = AppSettingsProvidersRouteImport.update({
+  id: '/settings/providers',
+  path: '/settings/providers',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSourcesIndexRoute = AppSourcesIndexRouteImport.update({
+  id: '/sources/',
+  path: '/sources/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSourcesNouvelleRoute = AppSourcesNouvelleRouteImport.update({
+  id: '/sources/nouvelle',
+  path: '/sources/nouvelle',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppTasksIndexRoute = AppTasksIndexRouteImport.update({
+  id: '/tasks/',
+  path: '/tasks/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppTasksTaskIdRoute = AppTasksTaskIdRouteImport.update({
+  id: '/tasks/$taskId',
+  path: '/tasks/$taskId',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppTasksNouvelleRoute = AppTasksNouvelleRouteImport.update({
+  id: '/tasks/nouvelle',
+  path: '/tasks/nouvelle',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppTranscriptsNouveauRoute = AppTranscriptsNouveauRouteImport.update({
+  id: '/transcripts/nouveau',
+  path: '/transcripts/nouveau',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAgentsListIndexRoute = AppAgentsListIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppAgentsListRoute,
+} as any)
+const AppAgentsListNouveauRoute = AppAgentsListNouveauRouteImport.update({
+  id: '/nouveau',
+  path: '/nouveau',
+  getParentRoute: () => AppAgentsListRoute,
+} as any)
+const AppConnectorsOauthCallbackRoute =
+  AppConnectorsOauthCallbackRouteImport.update({
+    id: '/connectors/oauth/callback',
+    path: '/connectors/oauth/callback',
     getParentRoute: () => AppRoute,
   } as any)
 const AppRoutinesRoutineIdChar123TabChar125Route =
@@ -194,17 +236,17 @@ const AppRoutinesRoutineIdChar123TabChar125Route =
     path: '/routines/$routineId/{-$tab}',
     getParentRoute: () => AppRoute,
   } as any)
-const AppConnectorsOauthCallbackRoute =
-  AppConnectorsOauthCallbackRouteImport.update({
-    id: '/connectors/oauth/callback',
-    path: '/connectors/oauth/callback',
+const AppSourcesSourceIdChar123TabChar125Route =
+  AppSourcesSourceIdChar123TabChar125RouteImport.update({
+    id: '/sources/$sourceId/{-$tab}',
+    path: '/sources/$sourceId/{-$tab}',
     getParentRoute: () => AppRoute,
   } as any)
-const AppAgentsAgentIdChar123TabChar125Route =
-  AppAgentsAgentIdChar123TabChar125RouteImport.update({
-    id: '/agents/$agentId/{-$tab}',
-    path: '/agents/$agentId/{-$tab}',
-    getParentRoute: () => AppRoute,
+const AppAgentsListAgentIdChar123TabChar125Route =
+  AppAgentsListAgentIdChar123TabChar125RouteImport.update({
+    id: '/$agentId/{-$tab}',
+    path: '/$agentId/{-$tab}',
+    getParentRoute: () => AppAgentsListRoute,
   } as any)
 const AppSettingsIntegrationsGithubIndexRoute =
   AppSettingsIntegrationsGithubIndexRouteImport.update({
@@ -212,16 +254,16 @@ const AppSettingsIntegrationsGithubIndexRoute =
     path: '/settings/integrations/github/',
     getParentRoute: () => AppRoute,
   } as any)
-const AppSettingsIntegrationsGithubCallbackRoute =
-  AppSettingsIntegrationsGithubCallbackRouteImport.update({
-    id: '/settings/integrations/github/callback',
-    path: '/settings/integrations/github/callback',
-    getParentRoute: () => AppRoute,
-  } as any)
 const AppSettingsIntegrationsGithubAppCallbackRoute =
   AppSettingsIntegrationsGithubAppCallbackRouteImport.update({
     id: '/settings/integrations/github/app-callback',
     path: '/settings/integrations/github/app-callback',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppSettingsIntegrationsGithubCallbackRoute =
+  AppSettingsIntegrationsGithubCallbackRouteImport.update({
+    id: '/settings/integrations/github/callback',
+    path: '/settings/integrations/github/callback',
     getParentRoute: () => AppRoute,
   } as any)
 
@@ -235,27 +277,34 @@ export interface FileRoutesByFullPath {
   '/skills': typeof AppSkillsRoute
   '/worksites': typeof AppWorksitesRoute
   '/_dev/ui': typeof DevUiRoute
-  '/agents/nouveau': typeof AppAgentsNouveauRoute
+  '/agents': typeof AppAgentsListRouteWithChildren
   '/agents/organigramme': typeof AppAgentsOrganigrammeRoute
   '/artifacts/$artifactId': typeof AppArtifactsArtifactIdRoute
   '/audit/{-$tab}': typeof AppAuditChar123TabChar125Route
+  '/chat/$conversationId': typeof AppChatConversationIdRoute
+  '/clients/$clientId': typeof AppClientsClientIdRoute
   '/connectors/{-$tab}': typeof AppConnectorsChar123TabChar125Route
   '/inbox/{-$tab}': typeof AppInboxChar123TabChar125Route
   '/metrics/{-$tab}': typeof AppMetricsChar123TabChar125Route
   '/routines/nouvelle': typeof AppRoutinesNouvelleRoute
   '/settings/organization': typeof AppSettingsOrganizationRoute
+  '/settings/providers': typeof AppSettingsProvidersRoute
   '/sources/nouvelle': typeof AppSourcesNouvelleRoute
   '/tasks/$taskId': typeof AppTasksTaskIdRoute
   '/tasks/nouvelle': typeof AppTasksNouvelleRoute
-  '/agents/': typeof AppAgentsIndexRoute
+  '/transcripts/nouveau': typeof AppTranscriptsNouveauRoute
   '/artifacts/': typeof AppArtifactsIndexRoute
+  '/chat/': typeof AppChatIndexRoute
+  '/clients/': typeof AppClientsIndexRoute
   '/routines/': typeof AppRoutinesIndexRoute
   '/sources/': typeof AppSourcesIndexRoute
   '/tasks/': typeof AppTasksIndexRoute
-  '/agents/$agentId/{-$tab}': typeof AppAgentsAgentIdChar123TabChar125Route
+  '/agents/nouveau': typeof AppAgentsListNouveauRoute
   '/connectors/oauth/callback': typeof AppConnectorsOauthCallbackRoute
   '/routines/$routineId/{-$tab}': typeof AppRoutinesRoutineIdChar123TabChar125Route
   '/sources/$sourceId/{-$tab}': typeof AppSourcesSourceIdChar123TabChar125Route
+  '/agents/': typeof AppAgentsListIndexRoute
+  '/agents/$agentId/{-$tab}': typeof AppAgentsListAgentIdChar123TabChar125Route
   '/settings/integrations/github/app-callback': typeof AppSettingsIntegrationsGithubAppCallbackRoute
   '/settings/integrations/github/callback': typeof AppSettingsIntegrationsGithubCallbackRoute
   '/settings/integrations/github/': typeof AppSettingsIntegrationsGithubIndexRoute
@@ -270,27 +319,33 @@ export interface FileRoutesByTo {
   '/worksites': typeof AppWorksitesRoute
   '/_dev/ui': typeof DevUiRoute
   '/': typeof AppIndexRoute
-  '/agents/nouveau': typeof AppAgentsNouveauRoute
   '/agents/organigramme': typeof AppAgentsOrganigrammeRoute
   '/artifacts/$artifactId': typeof AppArtifactsArtifactIdRoute
   '/audit/{-$tab}': typeof AppAuditChar123TabChar125Route
+  '/chat/$conversationId': typeof AppChatConversationIdRoute
+  '/clients/$clientId': typeof AppClientsClientIdRoute
   '/connectors/{-$tab}': typeof AppConnectorsChar123TabChar125Route
   '/inbox/{-$tab}': typeof AppInboxChar123TabChar125Route
   '/metrics/{-$tab}': typeof AppMetricsChar123TabChar125Route
   '/routines/nouvelle': typeof AppRoutinesNouvelleRoute
   '/settings/organization': typeof AppSettingsOrganizationRoute
+  '/settings/providers': typeof AppSettingsProvidersRoute
   '/sources/nouvelle': typeof AppSourcesNouvelleRoute
   '/tasks/$taskId': typeof AppTasksTaskIdRoute
   '/tasks/nouvelle': typeof AppTasksNouvelleRoute
-  '/agents': typeof AppAgentsIndexRoute
+  '/transcripts/nouveau': typeof AppTranscriptsNouveauRoute
   '/artifacts': typeof AppArtifactsIndexRoute
+  '/chat': typeof AppChatIndexRoute
+  '/clients': typeof AppClientsIndexRoute
   '/routines': typeof AppRoutinesIndexRoute
   '/sources': typeof AppSourcesIndexRoute
   '/tasks': typeof AppTasksIndexRoute
-  '/agents/$agentId/{-$tab}': typeof AppAgentsAgentIdChar123TabChar125Route
+  '/agents/nouveau': typeof AppAgentsListNouveauRoute
   '/connectors/oauth/callback': typeof AppConnectorsOauthCallbackRoute
   '/routines/$routineId/{-$tab}': typeof AppRoutinesRoutineIdChar123TabChar125Route
   '/sources/$sourceId/{-$tab}': typeof AppSourcesSourceIdChar123TabChar125Route
+  '/agents': typeof AppAgentsListIndexRoute
+  '/agents/$agentId/{-$tab}': typeof AppAgentsListAgentIdChar123TabChar125Route
   '/settings/integrations/github/app-callback': typeof AppSettingsIntegrationsGithubAppCallbackRoute
   '/settings/integrations/github/callback': typeof AppSettingsIntegrationsGithubCallbackRoute
   '/settings/integrations/github': typeof AppSettingsIntegrationsGithubIndexRoute
@@ -307,27 +362,34 @@ export interface FileRoutesById {
   '/_app/worksites': typeof AppWorksitesRoute
   '/_dev/ui': typeof DevUiRoute
   '/_app/': typeof AppIndexRoute
-  '/_app/agents/nouveau': typeof AppAgentsNouveauRoute
+  '/_app/agents/_list': typeof AppAgentsListRouteWithChildren
   '/_app/agents/organigramme': typeof AppAgentsOrganigrammeRoute
   '/_app/artifacts/$artifactId': typeof AppArtifactsArtifactIdRoute
   '/_app/audit/{-$tab}': typeof AppAuditChar123TabChar125Route
+  '/_app/chat/$conversationId': typeof AppChatConversationIdRoute
+  '/_app/clients/$clientId': typeof AppClientsClientIdRoute
   '/_app/connectors/{-$tab}': typeof AppConnectorsChar123TabChar125Route
   '/_app/inbox/{-$tab}': typeof AppInboxChar123TabChar125Route
   '/_app/metrics/{-$tab}': typeof AppMetricsChar123TabChar125Route
   '/_app/routines/nouvelle': typeof AppRoutinesNouvelleRoute
   '/_app/settings/organization': typeof AppSettingsOrganizationRoute
+  '/_app/settings/providers': typeof AppSettingsProvidersRoute
   '/_app/sources/nouvelle': typeof AppSourcesNouvelleRoute
   '/_app/tasks/$taskId': typeof AppTasksTaskIdRoute
   '/_app/tasks/nouvelle': typeof AppTasksNouvelleRoute
-  '/_app/agents/': typeof AppAgentsIndexRoute
+  '/_app/transcripts/nouveau': typeof AppTranscriptsNouveauRoute
   '/_app/artifacts/': typeof AppArtifactsIndexRoute
+  '/_app/chat/': typeof AppChatIndexRoute
+  '/_app/clients/': typeof AppClientsIndexRoute
   '/_app/routines/': typeof AppRoutinesIndexRoute
   '/_app/sources/': typeof AppSourcesIndexRoute
   '/_app/tasks/': typeof AppTasksIndexRoute
-  '/_app/agents/$agentId/{-$tab}': typeof AppAgentsAgentIdChar123TabChar125Route
+  '/_app/agents/_list/nouveau': typeof AppAgentsListNouveauRoute
   '/_app/connectors/oauth/callback': typeof AppConnectorsOauthCallbackRoute
   '/_app/routines/$routineId/{-$tab}': typeof AppRoutinesRoutineIdChar123TabChar125Route
   '/_app/sources/$sourceId/{-$tab}': typeof AppSourcesSourceIdChar123TabChar125Route
+  '/_app/agents/_list/': typeof AppAgentsListIndexRoute
+  '/_app/agents/_list/$agentId/{-$tab}': typeof AppAgentsListAgentIdChar123TabChar125Route
   '/_app/settings/integrations/github/app-callback': typeof AppSettingsIntegrationsGithubAppCallbackRoute
   '/_app/settings/integrations/github/callback': typeof AppSettingsIntegrationsGithubCallbackRoute
   '/_app/settings/integrations/github/': typeof AppSettingsIntegrationsGithubIndexRoute
@@ -344,27 +406,34 @@ export interface FileRouteTypes {
     | '/skills'
     | '/worksites'
     | '/_dev/ui'
-    | '/agents/nouveau'
+    | '/agents'
     | '/agents/organigramme'
     | '/artifacts/$artifactId'
     | '/audit/{-$tab}'
+    | '/chat/$conversationId'
+    | '/clients/$clientId'
     | '/connectors/{-$tab}'
     | '/inbox/{-$tab}'
     | '/metrics/{-$tab}'
     | '/routines/nouvelle'
     | '/settings/organization'
+    | '/settings/providers'
     | '/sources/nouvelle'
     | '/tasks/$taskId'
     | '/tasks/nouvelle'
-    | '/agents/'
+    | '/transcripts/nouveau'
     | '/artifacts/'
+    | '/chat/'
+    | '/clients/'
     | '/routines/'
     | '/sources/'
     | '/tasks/'
-    | '/agents/$agentId/{-$tab}'
+    | '/agents/nouveau'
     | '/connectors/oauth/callback'
     | '/routines/$routineId/{-$tab}'
     | '/sources/$sourceId/{-$tab}'
+    | '/agents/'
+    | '/agents/$agentId/{-$tab}'
     | '/settings/integrations/github/app-callback'
     | '/settings/integrations/github/callback'
     | '/settings/integrations/github/'
@@ -379,27 +448,33 @@ export interface FileRouteTypes {
     | '/worksites'
     | '/_dev/ui'
     | '/'
-    | '/agents/nouveau'
     | '/agents/organigramme'
     | '/artifacts/$artifactId'
     | '/audit/{-$tab}'
+    | '/chat/$conversationId'
+    | '/clients/$clientId'
     | '/connectors/{-$tab}'
     | '/inbox/{-$tab}'
     | '/metrics/{-$tab}'
     | '/routines/nouvelle'
     | '/settings/organization'
+    | '/settings/providers'
     | '/sources/nouvelle'
     | '/tasks/$taskId'
     | '/tasks/nouvelle'
-    | '/agents'
+    | '/transcripts/nouveau'
     | '/artifacts'
+    | '/chat'
+    | '/clients'
     | '/routines'
     | '/sources'
     | '/tasks'
-    | '/agents/$agentId/{-$tab}'
+    | '/agents/nouveau'
     | '/connectors/oauth/callback'
     | '/routines/$routineId/{-$tab}'
     | '/sources/$sourceId/{-$tab}'
+    | '/agents'
+    | '/agents/$agentId/{-$tab}'
     | '/settings/integrations/github/app-callback'
     | '/settings/integrations/github/callback'
     | '/settings/integrations/github'
@@ -415,27 +490,34 @@ export interface FileRouteTypes {
     | '/_app/worksites'
     | '/_dev/ui'
     | '/_app/'
-    | '/_app/agents/nouveau'
+    | '/_app/agents/_list'
     | '/_app/agents/organigramme'
     | '/_app/artifacts/$artifactId'
     | '/_app/audit/{-$tab}'
+    | '/_app/chat/$conversationId'
+    | '/_app/clients/$clientId'
     | '/_app/connectors/{-$tab}'
     | '/_app/inbox/{-$tab}'
     | '/_app/metrics/{-$tab}'
     | '/_app/routines/nouvelle'
     | '/_app/settings/organization'
+    | '/_app/settings/providers'
     | '/_app/sources/nouvelle'
     | '/_app/tasks/$taskId'
     | '/_app/tasks/nouvelle'
-    | '/_app/agents/'
+    | '/_app/transcripts/nouveau'
     | '/_app/artifacts/'
+    | '/_app/chat/'
+    | '/_app/clients/'
     | '/_app/routines/'
     | '/_app/sources/'
     | '/_app/tasks/'
-    | '/_app/agents/$agentId/{-$tab}'
+    | '/_app/agents/_list/nouveau'
     | '/_app/connectors/oauth/callback'
     | '/_app/routines/$routineId/{-$tab}'
     | '/_app/sources/$sourceId/{-$tab}'
+    | '/_app/agents/_list/'
+    | '/_app/agents/_list/$agentId/{-$tab}'
     | '/_app/settings/integrations/github/app-callback'
     | '/_app/settings/integrations/github/callback'
     | '/_app/settings/integrations/github/'
@@ -449,18 +531,18 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/callback': {
-      id: '/callback'
-      path: '/callback'
-      fullPath: '/callback'
-      preLoaderRoute: typeof CallbackRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/_app': {
       id: '/_app'
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof AppRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/callback': {
+      id: '/callback'
+      path: '/callback'
+      fullPath: '/callback'
+      preLoaderRoute: typeof CallbackRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_app/': {
@@ -470,39 +552,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppIndexRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_dev/ui': {
-      id: '/_dev/ui'
-      path: '/_dev/ui'
-      fullPath: '/_dev/ui'
-      preLoaderRoute: typeof DevUiRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/_app/worksites': {
-      id: '/_app/worksites'
-      path: '/worksites'
-      fullPath: '/worksites'
-      preLoaderRoute: typeof AppWorksitesRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/skills': {
-      id: '/_app/skills'
-      path: '/skills'
-      fullPath: '/skills'
-      preLoaderRoute: typeof AppSkillsRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/runners': {
-      id: '/_app/runners'
-      path: '/runners'
-      fullPath: '/runners'
-      preLoaderRoute: typeof AppRunnersRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/providers': {
-      id: '/_app/providers'
-      path: '/providers'
-      fullPath: '/providers'
-      preLoaderRoute: typeof AppProvidersRouteImport
+    '/_app/approvals': {
+      id: '/_app/approvals'
+      path: '/approvals'
+      fullPath: '/approvals'
+      preLoaderRoute: typeof AppApprovalsRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/projects': {
@@ -512,116 +566,46 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppProjectsRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/approvals': {
-      id: '/_app/approvals'
-      path: '/approvals'
-      fullPath: '/approvals'
-      preLoaderRoute: typeof AppApprovalsRouteImport
+    '/_app/providers': {
+      id: '/_app/providers'
+      path: '/providers'
+      fullPath: '/providers'
+      preLoaderRoute: typeof AppProvidersRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/tasks/': {
-      id: '/_app/tasks/'
-      path: '/tasks'
-      fullPath: '/tasks/'
-      preLoaderRoute: typeof AppTasksIndexRouteImport
+    '/_app/runners': {
+      id: '/_app/runners'
+      path: '/runners'
+      fullPath: '/runners'
+      preLoaderRoute: typeof AppRunnersRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/sources/': {
-      id: '/_app/sources/'
-      path: '/sources'
-      fullPath: '/sources/'
-      preLoaderRoute: typeof AppSourcesIndexRouteImport
+    '/_app/skills': {
+      id: '/_app/skills'
+      path: '/skills'
+      fullPath: '/skills'
+      preLoaderRoute: typeof AppSkillsRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/routines/': {
-      id: '/_app/routines/'
-      path: '/routines'
-      fullPath: '/routines/'
-      preLoaderRoute: typeof AppRoutinesIndexRouteImport
+    '/_app/worksites': {
+      id: '/_app/worksites'
+      path: '/worksites'
+      fullPath: '/worksites'
+      preLoaderRoute: typeof AppWorksitesRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/artifacts/': {
-      id: '/_app/artifacts/'
-      path: '/artifacts'
-      fullPath: '/artifacts/'
-      preLoaderRoute: typeof AppArtifactsIndexRouteImport
-      parentRoute: typeof AppRoute
+    '/_dev/ui': {
+      id: '/_dev/ui'
+      path: '/_dev/ui'
+      fullPath: '/_dev/ui'
+      preLoaderRoute: typeof DevUiRouteImport
+      parentRoute: typeof rootRouteImport
     }
-    '/_app/agents/': {
-      id: '/_app/agents/'
+    '/_app/agents/_list': {
+      id: '/_app/agents/_list'
       path: '/agents'
-      fullPath: '/agents/'
-      preLoaderRoute: typeof AppAgentsIndexRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/tasks/nouvelle': {
-      id: '/_app/tasks/nouvelle'
-      path: '/tasks/nouvelle'
-      fullPath: '/tasks/nouvelle'
-      preLoaderRoute: typeof AppTasksNouvelleRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/tasks/$taskId': {
-      id: '/_app/tasks/$taskId'
-      path: '/tasks/$taskId'
-      fullPath: '/tasks/$taskId'
-      preLoaderRoute: typeof AppTasksTaskIdRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/sources/nouvelle': {
-      id: '/_app/sources/nouvelle'
-      path: '/sources/nouvelle'
-      fullPath: '/sources/nouvelle'
-      preLoaderRoute: typeof AppSourcesNouvelleRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/settings/organization': {
-      id: '/_app/settings/organization'
-      path: '/settings/organization'
-      fullPath: '/settings/organization'
-      preLoaderRoute: typeof AppSettingsOrganizationRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/routines/nouvelle': {
-      id: '/_app/routines/nouvelle'
-      path: '/routines/nouvelle'
-      fullPath: '/routines/nouvelle'
-      preLoaderRoute: typeof AppRoutinesNouvelleRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/metrics/{-$tab}': {
-      id: '/_app/metrics/{-$tab}'
-      path: '/metrics/{-$tab}'
-      fullPath: '/metrics/{-$tab}'
-      preLoaderRoute: typeof AppMetricsChar123TabChar125RouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/inbox/{-$tab}': {
-      id: '/_app/inbox/{-$tab}'
-      path: '/inbox/{-$tab}'
-      fullPath: '/inbox/{-$tab}'
-      preLoaderRoute: typeof AppInboxChar123TabChar125RouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/connectors/{-$tab}': {
-      id: '/_app/connectors/{-$tab}'
-      path: '/connectors/{-$tab}'
-      fullPath: '/connectors/{-$tab}'
-      preLoaderRoute: typeof AppConnectorsChar123TabChar125RouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/audit/{-$tab}': {
-      id: '/_app/audit/{-$tab}'
-      path: '/audit/{-$tab}'
-      fullPath: '/audit/{-$tab}'
-      preLoaderRoute: typeof AppAuditChar123TabChar125RouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/artifacts/$artifactId': {
-      id: '/_app/artifacts/$artifactId'
-      path: '/artifacts/$artifactId'
-      fullPath: '/artifacts/$artifactId'
-      preLoaderRoute: typeof AppArtifactsArtifactIdRouteImport
+      fullPath: '/agents'
+      preLoaderRoute: typeof AppAgentsListRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/agents/organigramme': {
@@ -631,18 +615,165 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAgentsOrganigrammeRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/agents/nouveau': {
-      id: '/_app/agents/nouveau'
-      path: '/agents/nouveau'
-      fullPath: '/agents/nouveau'
-      preLoaderRoute: typeof AppAgentsNouveauRouteImport
+    '/_app/artifacts/': {
+      id: '/_app/artifacts/'
+      path: '/artifacts'
+      fullPath: '/artifacts/'
+      preLoaderRoute: typeof AppArtifactsIndexRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/sources/$sourceId/{-$tab}': {
-      id: '/_app/sources/$sourceId/{-$tab}'
-      path: '/sources/$sourceId/{-$tab}'
-      fullPath: '/sources/$sourceId/{-$tab}'
-      preLoaderRoute: typeof AppSourcesSourceIdChar123TabChar125RouteImport
+    '/_app/artifacts/$artifactId': {
+      id: '/_app/artifacts/$artifactId'
+      path: '/artifacts/$artifactId'
+      fullPath: '/artifacts/$artifactId'
+      preLoaderRoute: typeof AppArtifactsArtifactIdRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/audit/{-$tab}': {
+      id: '/_app/audit/{-$tab}'
+      path: '/audit/{-$tab}'
+      fullPath: '/audit/{-$tab}'
+      preLoaderRoute: typeof AppAuditChar123TabChar125RouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/chat/': {
+      id: '/_app/chat/'
+      path: '/chat'
+      fullPath: '/chat/'
+      preLoaderRoute: typeof AppChatIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/chat/$conversationId': {
+      id: '/_app/chat/$conversationId'
+      path: '/chat/$conversationId'
+      fullPath: '/chat/$conversationId'
+      preLoaderRoute: typeof AppChatConversationIdRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/clients/': {
+      id: '/_app/clients/'
+      path: '/clients'
+      fullPath: '/clients/'
+      preLoaderRoute: typeof AppClientsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/clients/$clientId': {
+      id: '/_app/clients/$clientId'
+      path: '/clients/$clientId'
+      fullPath: '/clients/$clientId'
+      preLoaderRoute: typeof AppClientsClientIdRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/connectors/{-$tab}': {
+      id: '/_app/connectors/{-$tab}'
+      path: '/connectors/{-$tab}'
+      fullPath: '/connectors/{-$tab}'
+      preLoaderRoute: typeof AppConnectorsChar123TabChar125RouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/inbox/{-$tab}': {
+      id: '/_app/inbox/{-$tab}'
+      path: '/inbox/{-$tab}'
+      fullPath: '/inbox/{-$tab}'
+      preLoaderRoute: typeof AppInboxChar123TabChar125RouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/metrics/{-$tab}': {
+      id: '/_app/metrics/{-$tab}'
+      path: '/metrics/{-$tab}'
+      fullPath: '/metrics/{-$tab}'
+      preLoaderRoute: typeof AppMetricsChar123TabChar125RouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/routines/': {
+      id: '/_app/routines/'
+      path: '/routines'
+      fullPath: '/routines/'
+      preLoaderRoute: typeof AppRoutinesIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/routines/nouvelle': {
+      id: '/_app/routines/nouvelle'
+      path: '/routines/nouvelle'
+      fullPath: '/routines/nouvelle'
+      preLoaderRoute: typeof AppRoutinesNouvelleRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/settings/organization': {
+      id: '/_app/settings/organization'
+      path: '/settings/organization'
+      fullPath: '/settings/organization'
+      preLoaderRoute: typeof AppSettingsOrganizationRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/settings/providers': {
+      id: '/_app/settings/providers'
+      path: '/settings/providers'
+      fullPath: '/settings/providers'
+      preLoaderRoute: typeof AppSettingsProvidersRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/sources/': {
+      id: '/_app/sources/'
+      path: '/sources'
+      fullPath: '/sources/'
+      preLoaderRoute: typeof AppSourcesIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/sources/nouvelle': {
+      id: '/_app/sources/nouvelle'
+      path: '/sources/nouvelle'
+      fullPath: '/sources/nouvelle'
+      preLoaderRoute: typeof AppSourcesNouvelleRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/tasks/': {
+      id: '/_app/tasks/'
+      path: '/tasks'
+      fullPath: '/tasks/'
+      preLoaderRoute: typeof AppTasksIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/tasks/$taskId': {
+      id: '/_app/tasks/$taskId'
+      path: '/tasks/$taskId'
+      fullPath: '/tasks/$taskId'
+      preLoaderRoute: typeof AppTasksTaskIdRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/tasks/nouvelle': {
+      id: '/_app/tasks/nouvelle'
+      path: '/tasks/nouvelle'
+      fullPath: '/tasks/nouvelle'
+      preLoaderRoute: typeof AppTasksNouvelleRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/transcripts/nouveau': {
+      id: '/_app/transcripts/nouveau'
+      path: '/transcripts/nouveau'
+      fullPath: '/transcripts/nouveau'
+      preLoaderRoute: typeof AppTranscriptsNouveauRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/agents/_list/': {
+      id: '/_app/agents/_list/'
+      path: '/'
+      fullPath: '/agents/'
+      preLoaderRoute: typeof AppAgentsListIndexRouteImport
+      parentRoute: typeof AppAgentsListRoute
+    }
+    '/_app/agents/_list/nouveau': {
+      id: '/_app/agents/_list/nouveau'
+      path: '/nouveau'
+      fullPath: '/agents/nouveau'
+      preLoaderRoute: typeof AppAgentsListNouveauRouteImport
+      parentRoute: typeof AppAgentsListRoute
+    }
+    '/_app/connectors/oauth/callback': {
+      id: '/_app/connectors/oauth/callback'
+      path: '/connectors/oauth/callback'
+      fullPath: '/connectors/oauth/callback'
+      preLoaderRoute: typeof AppConnectorsOauthCallbackRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/routines/$routineId/{-$tab}': {
@@ -652,32 +783,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppRoutinesRoutineIdChar123TabChar125RouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/connectors/oauth/callback': {
-      id: '/_app/connectors/oauth/callback'
-      path: '/connectors/oauth/callback'
-      fullPath: '/connectors/oauth/callback'
-      preLoaderRoute: typeof AppConnectorsOauthCallbackRouteImport
+    '/_app/sources/$sourceId/{-$tab}': {
+      id: '/_app/sources/$sourceId/{-$tab}'
+      path: '/sources/$sourceId/{-$tab}'
+      fullPath: '/sources/$sourceId/{-$tab}'
+      preLoaderRoute: typeof AppSourcesSourceIdChar123TabChar125RouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/agents/$agentId/{-$tab}': {
-      id: '/_app/agents/$agentId/{-$tab}'
-      path: '/agents/$agentId/{-$tab}'
+    '/_app/agents/_list/$agentId/{-$tab}': {
+      id: '/_app/agents/_list/$agentId/{-$tab}'
+      path: '/$agentId/{-$tab}'
       fullPath: '/agents/$agentId/{-$tab}'
-      preLoaderRoute: typeof AppAgentsAgentIdChar123TabChar125RouteImport
-      parentRoute: typeof AppRoute
+      preLoaderRoute: typeof AppAgentsListAgentIdChar123TabChar125RouteImport
+      parentRoute: typeof AppAgentsListRoute
     }
     '/_app/settings/integrations/github/': {
       id: '/_app/settings/integrations/github/'
       path: '/settings/integrations/github'
       fullPath: '/settings/integrations/github/'
       preLoaderRoute: typeof AppSettingsIntegrationsGithubIndexRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/settings/integrations/github/callback': {
-      id: '/_app/settings/integrations/github/callback'
-      path: '/settings/integrations/github/callback'
-      fullPath: '/settings/integrations/github/callback'
-      preLoaderRoute: typeof AppSettingsIntegrationsGithubCallbackRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/settings/integrations/github/app-callback': {
@@ -687,8 +811,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsIntegrationsGithubAppCallbackRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/settings/integrations/github/callback': {
+      id: '/_app/settings/integrations/github/callback'
+      path: '/settings/integrations/github/callback'
+      fullPath: '/settings/integrations/github/callback'
+      preLoaderRoute: typeof AppSettingsIntegrationsGithubCallbackRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
+
+interface AppAgentsListRouteChildren {
+  AppAgentsListNouveauRoute: typeof AppAgentsListNouveauRoute
+  AppAgentsListIndexRoute: typeof AppAgentsListIndexRoute
+  AppAgentsListAgentIdChar123TabChar125Route: typeof AppAgentsListAgentIdChar123TabChar125Route
+}
+
+const AppAgentsListRouteChildren: AppAgentsListRouteChildren = {
+  AppAgentsListNouveauRoute: AppAgentsListNouveauRoute,
+  AppAgentsListIndexRoute: AppAgentsListIndexRoute,
+  AppAgentsListAgentIdChar123TabChar125Route:
+    AppAgentsListAgentIdChar123TabChar125Route,
+}
+
+const AppAgentsListRouteWithChildren = AppAgentsListRoute._addFileChildren(
+  AppAgentsListRouteChildren,
+)
 
 interface AppRouteChildren {
   AppApprovalsRoute: typeof AppApprovalsRoute
@@ -698,24 +846,28 @@ interface AppRouteChildren {
   AppSkillsRoute: typeof AppSkillsRoute
   AppWorksitesRoute: typeof AppWorksitesRoute
   AppIndexRoute: typeof AppIndexRoute
-  AppAgentsNouveauRoute: typeof AppAgentsNouveauRoute
+  AppAgentsListRoute: typeof AppAgentsListRouteWithChildren
   AppAgentsOrganigrammeRoute: typeof AppAgentsOrganigrammeRoute
   AppArtifactsArtifactIdRoute: typeof AppArtifactsArtifactIdRoute
   AppAuditChar123TabChar125Route: typeof AppAuditChar123TabChar125Route
+  AppChatConversationIdRoute: typeof AppChatConversationIdRoute
+  AppClientsClientIdRoute: typeof AppClientsClientIdRoute
   AppConnectorsChar123TabChar125Route: typeof AppConnectorsChar123TabChar125Route
   AppInboxChar123TabChar125Route: typeof AppInboxChar123TabChar125Route
   AppMetricsChar123TabChar125Route: typeof AppMetricsChar123TabChar125Route
   AppRoutinesNouvelleRoute: typeof AppRoutinesNouvelleRoute
   AppSettingsOrganizationRoute: typeof AppSettingsOrganizationRoute
+  AppSettingsProvidersRoute: typeof AppSettingsProvidersRoute
   AppSourcesNouvelleRoute: typeof AppSourcesNouvelleRoute
   AppTasksTaskIdRoute: typeof AppTasksTaskIdRoute
   AppTasksNouvelleRoute: typeof AppTasksNouvelleRoute
-  AppAgentsIndexRoute: typeof AppAgentsIndexRoute
+  AppTranscriptsNouveauRoute: typeof AppTranscriptsNouveauRoute
   AppArtifactsIndexRoute: typeof AppArtifactsIndexRoute
+  AppChatIndexRoute: typeof AppChatIndexRoute
+  AppClientsIndexRoute: typeof AppClientsIndexRoute
   AppRoutinesIndexRoute: typeof AppRoutinesIndexRoute
   AppSourcesIndexRoute: typeof AppSourcesIndexRoute
   AppTasksIndexRoute: typeof AppTasksIndexRoute
-  AppAgentsAgentIdChar123TabChar125Route: typeof AppAgentsAgentIdChar123TabChar125Route
   AppConnectorsOauthCallbackRoute: typeof AppConnectorsOauthCallbackRoute
   AppRoutinesRoutineIdChar123TabChar125Route: typeof AppRoutinesRoutineIdChar123TabChar125Route
   AppSourcesSourceIdChar123TabChar125Route: typeof AppSourcesSourceIdChar123TabChar125Route
@@ -732,25 +884,28 @@ const AppRouteChildren: AppRouteChildren = {
   AppSkillsRoute: AppSkillsRoute,
   AppWorksitesRoute: AppWorksitesRoute,
   AppIndexRoute: AppIndexRoute,
-  AppAgentsNouveauRoute: AppAgentsNouveauRoute,
+  AppAgentsListRoute: AppAgentsListRouteWithChildren,
   AppAgentsOrganigrammeRoute: AppAgentsOrganigrammeRoute,
   AppArtifactsArtifactIdRoute: AppArtifactsArtifactIdRoute,
   AppAuditChar123TabChar125Route: AppAuditChar123TabChar125Route,
+  AppChatConversationIdRoute: AppChatConversationIdRoute,
+  AppClientsClientIdRoute: AppClientsClientIdRoute,
   AppConnectorsChar123TabChar125Route: AppConnectorsChar123TabChar125Route,
   AppInboxChar123TabChar125Route: AppInboxChar123TabChar125Route,
   AppMetricsChar123TabChar125Route: AppMetricsChar123TabChar125Route,
   AppRoutinesNouvelleRoute: AppRoutinesNouvelleRoute,
   AppSettingsOrganizationRoute: AppSettingsOrganizationRoute,
+  AppSettingsProvidersRoute: AppSettingsProvidersRoute,
   AppSourcesNouvelleRoute: AppSourcesNouvelleRoute,
   AppTasksTaskIdRoute: AppTasksTaskIdRoute,
   AppTasksNouvelleRoute: AppTasksNouvelleRoute,
-  AppAgentsIndexRoute: AppAgentsIndexRoute,
+  AppTranscriptsNouveauRoute: AppTranscriptsNouveauRoute,
   AppArtifactsIndexRoute: AppArtifactsIndexRoute,
+  AppChatIndexRoute: AppChatIndexRoute,
+  AppClientsIndexRoute: AppClientsIndexRoute,
   AppRoutinesIndexRoute: AppRoutinesIndexRoute,
   AppSourcesIndexRoute: AppSourcesIndexRoute,
   AppTasksIndexRoute: AppTasksIndexRoute,
-  AppAgentsAgentIdChar123TabChar125Route:
-    AppAgentsAgentIdChar123TabChar125Route,
   AppConnectorsOauthCallbackRoute: AppConnectorsOauthCallbackRoute,
   AppRoutinesRoutineIdChar123TabChar125Route:
     AppRoutinesRoutineIdChar123TabChar125Route,

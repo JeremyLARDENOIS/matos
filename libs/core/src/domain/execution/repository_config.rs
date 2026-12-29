@@ -8,6 +8,30 @@ pub struct RepositoryConfig {
     pub guard: GuardConfig,
     #[serde(default)]
     pub companions: Vec<CompanionConfig>,
+    #[serde(default)]
+    pub commands: RepositoryCommands,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepositoryCommands {
+    #[serde(default)]
+    pub setup: Option<String>,
+    #[serde(default)]
+    pub test: Option<String>,
+    #[serde(default)]
+    pub lint: Option<String>,
+}
+
+impl RepositoryCommands {
+    fn normalized(self) -> Self {
+        let keep = |value: Option<String>| value.filter(|command| !command.trim().is_empty());
+        Self {
+            setup: keep(self.setup),
+            test: keep(self.test),
+            lint: keep(self.lint),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -37,7 +61,9 @@ pub struct RepositoryConfigError(#[from] toml::de::Error);
 
 impl RepositoryConfig {
     pub fn parse(text: &str) -> Result<Self, RepositoryConfigError> {
-        Ok(toml::from_str(text)?)
+        let mut config: Self = toml::from_str(text)?;
+        config.commands = std::mem::take(&mut config.commands).normalized();
+        Ok(config)
     }
 }
 
@@ -106,6 +132,40 @@ mod tests {
     #[test]
     fn an_unknown_guard_key_is_refused() {
         assert!(RepositoryConfig::parse("[guard]\nallow_path = []\n").is_err());
+    }
+
+    #[test]
+    fn the_commands_section_is_read() {
+        let config = RepositoryConfig::parse(
+            "[commands]\nsetup = \"pnpm install --frozen-lockfile\"\ntest = \"cargo nextest run\"\nlint = \"cargo clippy\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            config.commands.setup.as_deref(),
+            Some("pnpm install --frozen-lockfile")
+        );
+        assert_eq!(config.commands.test.as_deref(), Some("cargo nextest run"));
+        assert_eq!(config.commands.lint.as_deref(), Some("cargo clippy"));
+    }
+
+    #[test]
+    fn a_partial_commands_section_leaves_the_rest_unset() {
+        let config = RepositoryConfig::parse("[commands]\ntest = \"make test\"\n").unwrap();
+        assert_eq!(config.commands.setup, None);
+        assert_eq!(config.commands.test.as_deref(), Some("make test"));
+        assert_eq!(config.commands.lint, None);
+    }
+
+    #[test]
+    fn an_unknown_commands_key_is_refused() {
+        assert!(RepositoryConfig::parse("[commands]\nbuild = \"make\"\n").is_err());
+    }
+
+    #[test]
+    fn a_blank_command_is_unset() {
+        let config =
+            RepositoryConfig::parse("[commands]\nsetup = \"\"\ntest = \"  \\t\"\n").unwrap();
+        assert_eq!(config.commands, RepositoryCommands::default());
     }
 
     #[test]

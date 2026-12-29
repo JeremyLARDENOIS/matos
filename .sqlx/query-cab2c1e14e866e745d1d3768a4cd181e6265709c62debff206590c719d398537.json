@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE pull_request_relaunches\n            SET automatic_attempts = 0, handed_back_at = NULL, updated_at = $3\n            WHERE organization_id = $1 AND card_id = $2\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cab2c1e14e866e745d1d3768a4cd181e6265709c62debff206590c719d398537"
+}

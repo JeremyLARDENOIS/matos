@@ -1,5 +1,7 @@
 pub mod delegated_access;
+pub mod model_choice;
 pub mod ports;
+pub mod run_model;
 pub mod subtask;
 pub mod tools;
 
@@ -8,6 +10,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use matos_common::{AgentId, CardId, CoreError, OrganizationId, RunId};
 
+use self::model_choice::ChoiceRefusal;
 use crate::domain::{
     conversation::turn::TurnLimits,
     execution::{RepositoryRef, valid_branch_name},
@@ -48,10 +51,12 @@ pub struct AgentTask {
     pub created_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartAgentRun {
     pub expected_version: i32,
     pub allow_writes: bool,
+    /// The model of this run only, in place of the agent's.
+    pub model: Option<String>,
 }
 
 /// The repository an agent run works on through the executor, instead of
@@ -122,33 +127,39 @@ impl RepositoryTarget {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AgentRunRefusal {
-    #[error("la carte n'est assignée à aucun agent")]
+    #[error("the card is not assigned to an agent")]
     NoAssignee,
-    #[error("l'agent assigné est archivé")]
+    #[error("the assigned agent is archived")]
     AgentArchived,
-    #[error("l'agent assigné est en pause : reprenez-le avant de le lancer")]
+    #[error("the assigned agent is paused: resume it before running it")]
     AgentPaused,
-    #[error("le connecteur {0} n'est pas connecté")]
+    #[error("connector {0} is not connected")]
     NotConnected(String),
     #[error("{}", crate::domain::user_provider::NO_PROVIDER_MESSAGE)]
     NoProvider,
-    #[error("l'agent n'a pas accès au dépôt {0}")]
+    #[error("the agent has no access to repository {0}")]
     RepositoryNotGranted(String),
-    #[error("GitHub n'est pas connecté pour cette organisation")]
+    #[error("GitHub is not connected for this organization")]
     GithubNotConnected,
-    #[error("les exécutions sur un dépôt sont désactivées : {0}")]
+    #[error("repository runs are disabled: {0}")]
     ExecutorDisabled(String),
-    #[error("au plus 4 dépôts supplémentaires, distincts du dépôt principal et entre eux")]
+    #[error("at most 4 extra repositories, distinct from the main repository and from each other")]
     TooManyRepositories,
-    #[error("l'identité FerrisKey de l'agent n'est pas encore active : réessayez dans une minute")]
+    #[error("the agent's FerrisKey identity is not active yet: retry in a minute")]
     IdentityNotActive,
     /// No runner can take the turn; the message says why.
     #[error("{0}")]
     NoRunner(String),
-    #[error(
-        "aucun runner ne pilote encore le CLI du modèle {0} : choisissez un modèle Claude ou Codex"
-    )]
+    #[error("no runner drives the CLI of model {0} yet: choose a Claude or Codex model")]
     HarnessNotSupported(String),
+    #[error("the monthly budget of {0} is spent")]
+    BudgetSpent(String),
+    #[error("the agent is capped to read-only: no writes, even approved")]
+    AgentReadOnly,
+    #[error("model {0:?} is not served by a harness with a connected provider")]
+    ModelNotAvailable(String),
+    #[error(transparent)]
+    ProviderNotUsable(#[from] ChoiceRefusal),
 }
 
 impl AgentRunRefusal {
@@ -166,6 +177,10 @@ impl AgentRunRefusal {
             Self::IdentityNotActive => "agent_identity_not_active",
             Self::NoRunner(_) => "no_runner",
             Self::HarnessNotSupported(_) => "harness_not_supported",
+            Self::BudgetSpent(_) => "budget_spent",
+            Self::AgentReadOnly => "agent_read_only",
+            Self::ModelNotAvailable(_) => "model_not_available",
+            Self::ProviderNotUsable(_) => "provider_not_usable",
         }
     }
 }
@@ -251,7 +266,7 @@ mod tests {
         assert!(
             AgentRunRefusal::NoProvider
                 .to_string()
-                .starts_with("Aucun fournisseur LLM connecté")
+                .starts_with("no LLM provider is connected")
         );
     }
 }

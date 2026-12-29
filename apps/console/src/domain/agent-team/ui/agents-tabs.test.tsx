@@ -12,7 +12,7 @@ async function currentLabels() {
 }
 
 describe('AgentsTabs', () => {
-	it('lists the six tabs', async () => {
+	it('lists the five status tabs', async () => {
 		await renderAtPath(<AgentsTabs active="tous" />, '/agents', EXTRA)
 		const links = await screen.findAllByRole('link')
 		expect(links.map((l) => l.textContent)).toEqual([
@@ -21,7 +21,6 @@ describe('AgentsTabs', () => {
 			'En pause',
 			'Erreur',
 			'Archivés',
-			'Organigramme',
 		])
 	})
 
@@ -33,12 +32,8 @@ describe('AgentsTabs', () => {
 		).toBe('/agents?filtre=pause')
 	})
 
-	it('marks the org chart tab', async () => {
-		await renderAtPath(
-			<AgentsTabs active="organigramme" />,
-			'/agents/organigramme',
-			EXTRA,
-		)
-		expect(await currentLabels()).toEqual(['Organigramme'])
+	it('marks no tab on the org chart', async () => {
+		await renderAtPath(<AgentsTabs />, '/agents/organigramme', EXTRA)
+		expect(await currentLabels()).toEqual([])
 	})
 })

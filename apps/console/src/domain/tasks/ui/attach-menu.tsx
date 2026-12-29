@@ -1,9 +1,8 @@
-import { Folder, GitBranch, Paperclip, Plus } from 'lucide-react'
-import { type ReactNode, useRef, useState } from 'react'
+import { Folder, Paperclip, Plus } from 'lucide-react'
+import { useRef, useState } from 'react'
 import { normalize } from '#/components/ui/combobox-model'
 import {
 	DropdownMenu,
-	DropdownMenuCheckboxItem,
 	DropdownMenuContent,
 	DropdownMenuItem,
 	DropdownMenuRadioGroup,
@@ -13,61 +12,26 @@ import {
 	DropdownMenuSubTrigger,
 	DropdownMenuTrigger,
 } from '#/components/ui/dropdown-menu'
-import { ACCEPT } from '#/domain/tasks/attachments'
+import { ACCEPT, type FileKind } from '#/domain/tasks/attachments'
+import type { RepositoryOffer } from '#/domain/tasks/repository-offer'
+import { NoResult, Search } from '#/domain/tasks/ui/menu-search'
+import { RepositorySubmenu } from '#/domain/tasks/ui/repository-submenu'
 
-export interface Choice {
+interface Choice {
 	value: string
 	label: string
-	icon?: ReactNode
 }
 
 interface Props {
-	projects: ReadonlyArray<Choice>
-	project: string
-	onProject: (project: string) => void
-	repositories: ReadonlyArray<Choice>
+	/** Sans projets, l'entrée n'apparaît pas. */
+	projects?: ReadonlyArray<Choice>
+	project?: string
+	onProject?: (project: string) => void
+	repositories: RepositoryOffer
 	repos: ReadonlyArray<string>
 	onRepos: (repos: string[]) => void
-	maxRepos: number
 	onFiles?: (files: File[]) => void
-}
-
-export function Search({
-	value,
-	onChange,
-	label,
-}: {
-	value: string
-	onChange: (value: string) => void
-	label: string
-}) {
-	return (
-		<div className="border-b p-2">
-			<input
-				// biome-ignore lint/a11y/noAutofocus: la recherche vient d'être ouverte par l'utilisateur
-				autoFocus
-				type="search"
-				aria-label={label}
-				placeholder="Rechercher"
-				value={value}
-				onChange={(event) => onChange(event.target.value)}
-				onKeyDown={(event) => {
-					if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') {
-						event.stopPropagation()
-					}
-				}}
-				className="w-full bg-transparent text-[13px] outline-none placeholder:text-muted-foreground"
-			/>
-		</div>
-	)
-}
-
-export function NoResult() {
-	return (
-		<output className="block px-2 py-3 text-center text-[13px] text-muted-foreground">
-			Aucun résultat
-		</output>
-	)
+	fileKind?: FileKind
 }
 
 const matches = (choice: Choice, query: string) =>
@@ -81,12 +45,14 @@ export function AttachMenu({
 	repositories,
 	repos,
 	onRepos,
-	maxRepos,
 	onFiles,
+	fileKind = 'any',
 }: Props) {
 	const picker = useRef<HTMLInputElement>(null)
 	const [projectQuery, setProjectQuery] = useState('')
-	const [repoQuery, setRepoQuery] = useState('')
+	const selectedProject = projects?.find(
+		(choice) => choice.value === project,
+	)?.label
 	return (
 		<>
 			{onFiles ? (
@@ -97,7 +63,7 @@ export function AttachMenu({
 					hidden
 					tabIndex={-1}
 					aria-label="Choisir des fichiers"
-					accept={ACCEPT}
+					accept={ACCEPT[fileKind]}
 					onChange={(event) => {
 						const files = Array.from(event.target.files ?? [])
 						event.target.value = ''
@@ -107,96 +73,75 @@ export function AttachMenu({
 			) : null}
 			<DropdownMenu>
 				<DropdownMenuTrigger
-					aria-label="Ajouter un fichier, un projet ou des dépôts"
-					className="-ml-2 grid size-8 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+					aria-label={
+						projects
+							? 'Ajouter un fichier, un projet ou des dépôts'
+							: 'Ajouter un fichier ou des dépôts'
+					}
+					className="squircle grid size-[34px] cursor-pointer place-items-center rounded-md text-foreground/80 transition-colors hover:bg-tile hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-[state=open]:bg-tile"
 				>
-					<Plus aria-hidden="true" className="size-4" />
+					<Plus aria-hidden="true" className="size-[17px]" />
 				</DropdownMenuTrigger>
-				<DropdownMenuContent align="start" side="bottom" className="w-56">
+				<DropdownMenuContent
+					align="start"
+					side="bottom"
+					className="squircle w-[220px] rounded-xl p-1.5"
+				>
 					{onFiles ? (
 						<DropdownMenuItem onSelect={() => picker.current?.click()}>
 							<Paperclip aria-hidden="true" />
-							Ajouter des fichiers
+							{fileKind === 'readable'
+								? 'PDF, audio ou vidéo'
+								: 'Ajouter des fichiers'}
 						</DropdownMenuItem>
 					) : null}
-					<DropdownMenuSub onOpenChange={() => setProjectQuery('')}>
-						<DropdownMenuSubTrigger disabled={projects.length === 0}>
-							<Folder aria-hidden="true" />
-							Projet
-						</DropdownMenuSubTrigger>
-						<DropdownMenuSubContent className="w-64 p-0">
-							<Search
-								label="Rechercher un projet"
-								value={projectQuery}
-								onChange={setProjectQuery}
-							/>
-							<div className="max-h-60 overflow-auto p-1">
-								<DropdownMenuRadioGroup
-									value={project}
-									onValueChange={onProject}
-								>
-									{projects
-										.filter((choice) => matches(choice, projectQuery))
-										.map((choice) => (
-											<DropdownMenuRadioItem
-												key={choice.value}
-												value={choice.value}
-											>
-												{choice.label}
-											</DropdownMenuRadioItem>
-										))}
-								</DropdownMenuRadioGroup>
-								{projects.some((choice) =>
-									matches(choice, projectQuery),
-								) ? null : (
-									<NoResult />
-								)}
-							</div>
-						</DropdownMenuSubContent>
-					</DropdownMenuSub>
-					<DropdownMenuSub onOpenChange={() => setRepoQuery('')}>
-						<DropdownMenuSubTrigger disabled={repositories.length === 0}>
-							<GitBranch aria-hidden="true" />
-							Dépôts
-						</DropdownMenuSubTrigger>
-						<DropdownMenuSubContent className="w-72 p-0">
-							<Search
-								label="Rechercher un dépôt"
-								value={repoQuery}
-								onChange={setRepoQuery}
-							/>
-							<div className="max-h-60 overflow-auto p-1">
-								{repositories
-									.filter((choice) => matches(choice, repoQuery))
-									.map((choice) => {
-										const checked = repos.includes(choice.value)
-										return (
-											<DropdownMenuCheckboxItem
-												key={choice.value}
-												checked={checked}
-												disabled={!checked && repos.length >= maxRepos}
-												onSelect={(event) => event.preventDefault()}
-												onCheckedChange={(next) =>
-													onRepos(
-														next
-															? [...repos, choice.value]
-															: repos.filter((name) => name !== choice.value),
-													)
-												}
-											>
-												{choice.icon}
-												{choice.label}
-											</DropdownMenuCheckboxItem>
-										)
-									})}
-								{repositories.some((choice) =>
-									matches(choice, repoQuery),
-								) ? null : (
-									<NoResult />
-								)}
-							</div>
-						</DropdownMenuSubContent>
-					</DropdownMenuSub>
+					{projects ? (
+						<DropdownMenuSub onOpenChange={() => setProjectQuery('')}>
+							<DropdownMenuSubTrigger disabled={projects.length === 0}>
+								<Folder aria-hidden="true" />
+								<span className="flex-1">Projet</span>
+								{selectedProject ? (
+									<span className="max-w-20 truncate text-xs text-muted-foreground">
+										{selectedProject}
+									</span>
+								) : null}
+							</DropdownMenuSubTrigger>
+							<DropdownMenuSubContent className="squircle w-[280px] rounded-xl p-0">
+								<Search
+									label="Rechercher un projet"
+									value={projectQuery}
+									onChange={setProjectQuery}
+								/>
+								<div className="max-h-60 overflow-auto p-1">
+									<DropdownMenuRadioGroup
+										value={project}
+										onValueChange={onProject}
+									>
+										{projects
+											.filter((choice) => matches(choice, projectQuery))
+											.map((choice) => (
+												<DropdownMenuRadioItem
+													key={choice.value}
+													value={choice.value}
+												>
+													{choice.label}
+												</DropdownMenuRadioItem>
+											))}
+									</DropdownMenuRadioGroup>
+									{projects.some((choice) =>
+										matches(choice, projectQuery),
+									) ? null : (
+										<NoResult />
+									)}
+								</div>
+							</DropdownMenuSubContent>
+						</DropdownMenuSub>
+					) : null}
+					<RepositorySubmenu
+						offer={repositories}
+						repos={repos}
+						onRepos={onRepos}
+					/>
 				</DropdownMenuContent>
 			</DropdownMenu>
 		</>

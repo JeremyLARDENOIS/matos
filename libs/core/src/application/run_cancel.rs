@@ -3,14 +3,14 @@ use matos_common::{CoreError, OrganizationId, RunId};
 use matos_events::run::RunFinished;
 use matos_macros::transactional;
 
-use super::MatosUseCase;
+use super::{MatosUseCase, agent_run::TaskStage};
 use crate::{
     domain::{
         authorization::{AccessRequest, Action, ResourceKind, Subject, require},
         event::ports::EventEmitter,
         execution::ports::TaskGrantRepository,
         member::ports::MemberRepository,
-        run::{RunStatus, ports::RunRepository},
+        run::{Run, RunStatus, ports::RunRepository},
     },
     infrastructure::delegation::purge_delegations,
 };
@@ -36,12 +36,24 @@ impl MatosUseCase {
             .map(|overview| overview.run.failure.unwrap_or_default()))
     }
 
-    #[transactional(run, member, task_grant, emitter, authz)]
     pub async fn cancel_run(
         &self,
         subject: Subject,
         run_id: RunId,
     ) -> Result<RunCancellation, CoreError> {
+        let Some(cancelled) = self.store_cancellation(subject, run_id).await? else {
+            return Ok(RunCancellation::AlreadyCancelled);
+        };
+        self.follow_run(&cancelled, TaskStage::Cancelled).await;
+        Ok(RunCancellation::Cancelled)
+    }
+
+    #[transactional(run, member, task_grant, emitter, authz)]
+    async fn store_cancellation(
+        &self,
+        subject: Subject,
+        run_id: RunId,
+    ) -> Result<Option<Run>, CoreError> {
         let mut run_repository = run_repository;
         let mut member_repository = member_repository;
         let mut task_grant_repository = task_grant_repository;
@@ -65,11 +77,11 @@ impl MatosUseCase {
         )
         .await?;
         match run.status {
-            RunStatus::Cancelled => return Ok(RunCancellation::AlreadyCancelled),
+            RunStatus::Cancelled => return Ok(None),
             RunStatus::Succeeded | RunStatus::Failed => {
                 return Err(CoreError::Conflict("run_already_finished".into()));
             }
-            RunStatus::Queued | RunStatus::Running => {}
+            RunStatus::Queued | RunStatus::Running | RunStatus::Paused => {}
         }
         let name = member_repository
             .find(organization_id, &subject.id)
@@ -88,6 +100,6 @@ impl MatosUseCase {
             status: run.status.as_str().to_owned(),
             failure: run.failure.clone(),
         })?;
-        Ok(RunCancellation::Cancelled)
+        Ok(Some(run))
     }
 }

@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use matos_common::CoreError;
 use matos_core::domain::{
-    attachment::MediaType, conversation::turn::ToolSpec, integration::intervention::ModelAttachment,
+    conversation::turn::ToolSpec,
+    integration::intervention::{ModelAttachment, ShownAs},
+    provider::{ModelTarget, effort::Effort},
 };
 use serde_json::{Value, json};
 
@@ -15,7 +17,8 @@ use super::{
     },
 };
 use crate::{
-    anthropic::{Api, http_failure, log_refusal},
+    anthropic::{Api, http_failure, log_refusal, mark_cache_breakpoints, usage_of},
+    refusal,
     usage::truncate_chars,
 };
 
@@ -24,6 +27,25 @@ const ERROR_MAX_CHARS: usize = 300;
 pub(crate) struct AnthropicStream {
     pub api: Api,
     pub model: String,
+    pub effort: Option<Effort>,
+}
+
+impl AnthropicStream {
+    pub(crate) fn new(api: Api, target: &ModelTarget) -> Self {
+        Self {
+            api,
+            model: target.model.model.clone(),
+            effort: target.effort,
+        }
+    }
+
+    fn body(&self, request: &ModelRequest<'_>) -> Value {
+        let mut body = body(&self.model, request);
+        if let Some(effort) = self.effort {
+            body["output_config"] = json!({ "effort": effort.as_str() });
+        }
+        body
+    }
 }
 
 pub(crate) fn body(model: &str, request: &ModelRequest<'_>) -> Value {
@@ -38,6 +60,7 @@ pub(crate) fn body(model: &str, request: &ModelRequest<'_>) -> Value {
         body["tools"] = json!(request.tools.iter().map(tool).collect::<Vec<_>>());
         body["tool_choice"] = json!({ "type": "auto" });
     }
+    mark_cache_breakpoints(&mut body);
     body
 }
 
@@ -50,15 +73,15 @@ fn tool(spec: &ToolSpec) -> Value {
 }
 
 fn file_block(file: &ModelAttachment) -> Value {
-    let kind = match file.media_type {
-        MediaType::Pdf => "document",
-        MediaType::Png | MediaType::Jpeg | MediaType::Webp => "image",
+    let kind = match file.shown_as {
+        ShownAs::Document => "document",
+        ShownAs::Image => "image",
     };
     json!({
         "type": kind,
         "source": {
             "type": "base64",
-            "media_type": file.media_type.as_str(),
+            "media_type": file.media_type,
             "data": STANDARD.encode(&file.bytes),
         },
     })
@@ -116,12 +139,7 @@ impl Assembly {
         let index = event["index"].as_u64().unwrap_or(0);
         match event["type"].as_str().unwrap_or_default() {
             "message_start" => {
-                self.reply.usage.input_tokens = event["message"]["usage"]["input_tokens"]
-                    .as_u64()
-                    .unwrap_or(0);
-                self.reply.usage.output_tokens = event["message"]["usage"]["output_tokens"]
-                    .as_u64()
-                    .unwrap_or(0);
+                self.reply.usage = usage_of("", &event["message"]["usage"]);
             }
             "content_block_start" => {
                 let block = &event["content_block"];
@@ -166,7 +184,14 @@ impl Assembly {
                 }
             }
             "message_delta" => {
-                if let Some(output) = event["usage"]["output_tokens"].as_u64() {
+                let usage = &event["usage"];
+                if usage.get("input_tokens").is_some() {
+                    let output = self.reply.usage.output_tokens;
+                    self.reply.usage = usage_of("", usage);
+                    if usage.get("output_tokens").is_none() {
+                        self.reply.usage.output_tokens = output;
+                    }
+                } else if let Some(output) = usage["output_tokens"].as_u64() {
                     self.reply.usage.output_tokens = output;
                 }
             }
@@ -215,7 +240,7 @@ impl Provider for AnthropicStream {
         let mut response = self
             .api
             .messages_request()
-            .json(&body(&self.model, request))
+            .json(&self.body(request))
             .send()
             .await
             .map_err(|error| {
@@ -234,7 +259,11 @@ impl Provider for AnthropicStream {
                 self.api.key().expose(),
                 &text,
             );
-            return Err(http_failure(status.as_u16(), &text));
+            return Err(http_failure(
+                status.as_u16(),
+                &text,
+                refusal::retry_after(response.headers()),
+            ));
         }
         let mut decoder = SseDecoder::default();
         let mut assembly = Assembly::default();
@@ -269,7 +298,7 @@ impl Provider for AnthropicStream {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use bytes::Bytes;
-    use matos_core::domain::agent::SecretToken;
+    use matos_core::domain::{agent::SecretToken, attachment::MediaType};
 
     use super::*;
     use crate::captain::driver::ToolResult;
@@ -326,6 +355,46 @@ mod tests {
             (25, 42)
         );
         assert_eq!(reply.usage.model, "claude-sonnet-5-5");
+    }
+
+    #[tokio::test]
+    async fn cache_counters_from_the_stream_are_counted_as_input() {
+        let events = data(&[
+            json!({"type": "message_start", "message": {"usage": {"input_tokens": 5, "cache_read_input_tokens": 800, "cache_creation_input_tokens": 0, "output_tokens": 1}}}),
+            json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"input_tokens": 5, "cache_read_input_tokens": 800, "cache_creation_input_tokens": 200, "output_tokens": 9}}),
+        ]);
+        let mut sink = Collect(String::new(), true);
+        let mut assembly = Assembly::default();
+        for event in &events {
+            assert!(assembly.on_event(event, &mut sink).await);
+        }
+
+        let reply = assembly.finish("claude-sonnet-5-5").unwrap();
+
+        assert_eq!(
+            (
+                reply.usage.input_tokens,
+                reply.usage.cache_read_tokens,
+                reply.usage.cache_creation_tokens,
+                reply.usage.output_tokens
+            ),
+            (1_005, 800, 200, 9)
+        );
+    }
+
+    #[test]
+    fn the_stream_body_marks_the_system_prompt_and_the_last_message_for_caching() {
+        let request = ModelRequest {
+            system: "rules",
+            messages: &[],
+            tools: &[],
+            max_tokens: 10,
+        };
+        let body = body("m", &request);
+        assert_eq!(
+            body["system"][0]["cache_control"],
+            json!({"type": "ephemeral"})
+        );
     }
 
     #[tokio::test]
@@ -429,10 +498,9 @@ mod tests {
 
     #[test]
     fn an_image_goes_to_the_model_as_a_base64_image_block() {
-        let body = with_files(vec![ModelAttachment {
-            media_type: MediaType::Png,
-            bytes: Bytes::from_static(b"\x89PNG"),
-        }]);
+        let body = with_files(vec![
+            ModelAttachment::new(MediaType::Png, Bytes::from_static(b"\x89PNG")).unwrap(),
+        ]);
 
         let content = &body["messages"][0]["content"];
         assert_eq!(
@@ -444,21 +512,15 @@ mod tests {
         );
         assert_eq!(
             content[1],
-            json!({"type": "text", "text": "Carte : le devis"})
+            json!({"type": "text", "text": "Carte : le devis", "cache_control": {"type": "ephemeral"}})
         );
     }
 
     #[test]
     fn a_pdf_goes_to_the_model_as_a_base64_document_block() {
         let body = with_files(vec![
-            ModelAttachment {
-                media_type: MediaType::Pdf,
-                bytes: Bytes::from_static(b"%PDF-"),
-            },
-            ModelAttachment {
-                media_type: MediaType::Webp,
-                bytes: Bytes::from_static(b"RIFF"),
-            },
+            ModelAttachment::new(MediaType::Pdf, Bytes::from_static(b"%PDF-")).unwrap(),
+            ModelAttachment::new(MediaType::Webp, Bytes::from_static(b"RIFF")).unwrap(),
         ]);
 
         let content = &body["messages"][0]["content"];
@@ -476,7 +538,7 @@ mod tests {
 
     #[test]
     fn a_message_without_files_stays_a_plain_string() {
-        let messages = [Msg::User("Bonjour".into())];
+        let messages = [Msg::User("Bonjour".into()), Msg::User("Merci".into())];
         let body = body(
             "m",
             &ModelRequest {
@@ -487,6 +549,31 @@ mod tests {
             },
         );
         assert_eq!(body["messages"][0]["content"], "Bonjour");
+    }
+
+    #[test]
+    fn the_effort_is_sent_only_when_there_is_one() {
+        let request = ModelRequest {
+            system: "s",
+            messages: &[Msg::User("Bonjour".into())],
+            tools: &[],
+            max_tokens: 1,
+        };
+        let sent = |effort| {
+            AnthropicStream {
+                api: Api::new(
+                    rig_reqwest::reqwest::Client::new(),
+                    "http://localhost",
+                    SecretToken::new("sk-ant-api03-test"),
+                ),
+                model: "claude-sonnet-5-5".into(),
+                effort,
+            }
+            .body(&request)["output_config"]
+                .clone()
+        };
+        assert_eq!(sent(Some(Effort::High)), json!({ "effort": "high" }));
+        assert_eq!(sent(None), Value::Null);
     }
 
     #[tokio::test]
@@ -510,13 +597,13 @@ mod tests {
                 SecretToken::new("sk-ant-api03-test"),
             ),
             model: "claude-sonnet-5-5".into(),
+            effort: None,
         };
         let messages = [Msg::UserWithFiles {
             text: "t".into(),
-            files: vec![ModelAttachment {
-                media_type: MediaType::Pdf,
-                bytes: Bytes::from_static(b"%PDF-broken"),
-            }],
+            files: vec![
+                ModelAttachment::new(MediaType::Pdf, Bytes::from_static(b"%PDF-broken")).unwrap(),
+            ],
         }];
 
         let error = provider

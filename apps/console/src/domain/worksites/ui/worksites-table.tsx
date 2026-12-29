@@ -6,6 +6,7 @@ import { relativeAge } from '#/domain/dashboard/format'
 import { Tbl, Td, Th, Tr } from '#/domain/sources/ui/kit'
 import { shortTaskId, taskPathId } from '#/domain/tasks/task-ids'
 import { worksiteStatus } from '#/domain/worksites/worksite-status'
+import { formatDateTimeSeconds } from '#/lib/format'
 
 interface Props {
 	items: ReadonlyArray<Schemas.WorksiteResponse>
@@ -62,7 +63,7 @@ export function WorksitesTable({ items, now }: Props) {
 							<Td className="whitespace-nowrap text-muted-foreground">
 								<time
 									dateTime={item.created_at}
-									title={new Date(item.created_at).toLocaleString('fr-FR')}
+									title={formatDateTimeSeconds(item.created_at)}
 								>
 									{relativeAge(item.created_at, now)}
 								</time>

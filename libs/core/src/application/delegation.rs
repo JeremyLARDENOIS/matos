@@ -99,6 +99,13 @@ impl MatosUseCase {
         let Some(target) = target else {
             return Ok(Err(SubtaskRefusal::UnknownAgent(command.agent_slug)));
         };
+        if let Some(spent) = self.spent_budget_of(&tx, target).await? {
+            let holder = match spent.budget.agent_id {
+                None => "the organization".to_owned(),
+                Some(_) => target.slug.as_str().to_owned(),
+            };
+            return Ok(Err(SubtaskRefusal::BudgetSpent(holder)));
+        }
         let card = CardService::new(
             card_repository,
             card_comment_repository,

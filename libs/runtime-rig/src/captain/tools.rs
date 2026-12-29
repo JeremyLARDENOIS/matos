@@ -394,14 +394,12 @@ impl<M: McpCaller, L: LocalTools> Tools for CaptainTools<'_, M, L> {
             .iter()
             .any(|spec| spec.name == name)
         {
-            return match self.local.call(name, arguments).await {
-                Ok(text) => ToolOutput {
-                    succeeded: true,
-                    summary: truncate_chars(&text, SUMMARY_MAX_CHARS),
-                    text,
-                    card: None,
-                },
-                Err(message) => refused(&message),
+            let answer = self.local.call(name, arguments).await;
+            return ToolOutput {
+                succeeded: answer.succeeded,
+                summary: truncate_chars(&answer.summary, SUMMARY_MAX_CHARS),
+                text: answer.text,
+                card: None,
             };
         }
         refused(&format!("unknown tool {name}"))
@@ -421,6 +419,8 @@ fn refused(message: &str) -> ToolOutput {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use std::sync::Mutex;
+
+    use matos_core::domain::integration::intervention::ToolAnswer;
 
     use super::*;
 
@@ -451,8 +451,12 @@ mod tests {
             }]
         }
 
-        async fn call(&self, _: &str, _: &Value) -> Result<String, String> {
-            Ok("acme/site\nacme/api".into())
+        async fn call(&self, _: &str, _: &Value) -> ToolAnswer {
+            ToolAnswer {
+                succeeded: true,
+                text: "acme/site\nacme/api".into(),
+                summary: "2 dépôts".into(),
+            }
         }
     }
 
@@ -566,6 +570,7 @@ mod tests {
         let malformed = tools.call("propose_card", &json!("title")).await;
 
         assert!(local.succeeded && local.text.contains("acme/api"));
+        assert_eq!(local.summary, "2 dépôts");
         assert!(!unknown.succeeded && unknown.text.contains("unknown tool"));
         assert!(!malformed.succeeded);
         assert!(mcp.calls.lock().unwrap().is_empty());

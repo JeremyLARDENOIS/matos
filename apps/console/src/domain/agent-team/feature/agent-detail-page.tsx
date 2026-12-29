@@ -9,15 +9,26 @@ import { Page } from '#/components/layout/page'
 import { Button } from '#/components/ui/button'
 import { Skeleton } from '#/components/ui/skeleton'
 import {
+	bundleFileName,
+	bundleText,
+	describeExportError,
+} from '#/domain/agent-team/agent-bundle'
+import {
 	type AgentForm,
 	buildForm,
 	diffForm,
+	FIELD_LABELS,
 } from '#/domain/agent-team/agent-config'
+import {
+	describeMemoryError,
+	withoutLine,
+} from '#/domain/agent-team/agent-memory'
 import {
 	type AgentTabId,
 	resolveAgentTab,
 } from '#/domain/agent-team/agent-tabs'
-import { DIRECTION } from '#/domain/agent-team/constants'
+import { AgentOverview } from '#/domain/agent-team/feature/agent-overview'
+import { UnsavedChangesGuard } from '#/domain/agent-team/feature/unsaved-changes-guard'
 import { adapterNameOf } from '#/domain/agent-team/harness'
 import {
 	useDefaultAgent,
@@ -27,13 +38,17 @@ import { useHarnesses } from '#/domain/agent-team/hooks/use-harnesses'
 import {
 	useActiveRuns,
 	useAgentCards,
+	useExportTeamAgent,
+	useReplaceTeamAgentMemory,
 	useRestoreTeamAgentRevision,
 	useTeamAgent,
 	useTeamAgentIdentity,
+	useTeamAgentMemory,
 	useTeamAgentRevisions,
 	useTeamAgents,
 	useUpdateTeamAgent,
 } from '#/domain/agent-team/hooks/use-team-agents'
+import { lacksProvider } from '#/domain/agent-team/model-choice'
 import { isValidModelId, MODEL_ID_ERROR } from '#/domain/agent-team/model-id'
 import { ancestorsOf, subAgents } from '#/domain/agent-team/org-tree'
 import { agentPatch } from '#/domain/agent-team/save-agent'
@@ -52,7 +67,7 @@ import {
 	type InstructionsMode,
 	InstructionsTab,
 } from '#/domain/agent-team/ui/instructions-tab'
-import { OverviewTab } from '#/domain/agent-team/ui/overview-tab'
+import { MemoryTab } from '#/domain/agent-team/ui/memory-tab'
 import { PermsTab } from '#/domain/agent-team/ui/perms-tab'
 import { RevisionsTab } from '#/domain/agent-team/ui/revisions-tab'
 import { RuntimeTab } from '#/domain/agent-team/ui/runtime-tab'
@@ -60,13 +75,18 @@ import { SaveBar } from '#/domain/agent-team/ui/save-bar'
 import { SkillsTab } from '#/domain/agent-team/ui/skills-tab'
 import { SourcesTab } from '#/domain/agent-team/ui/sources-tab'
 import { useMcpConnectors } from '#/domain/connectors/hooks/use-mcp-connectors'
+import { useIsAdmin } from '#/domain/identity/hooks/use-is-admin'
 import { useGithubRepositoryChoices } from '#/domain/integrations/hooks/use-github'
+import { useModelInputs } from '#/domain/providers/hooks/use-model-inputs'
+import { useProviderList } from '#/domain/providers/hooks/use-provider-list'
 import { useRunners } from '#/domain/runners/hooks/use-runners'
 import { runnerOptions } from '#/domain/runners/runner-model'
-import { useSkillCatalog } from '#/domain/skills/hooks/use-skills'
+import { useSkills } from '#/domain/skills/hooks/use-skills'
 import { useCards } from '#/domain/tasks/hooks/use-tasks'
 import { type Task, toTask } from '#/domain/tasks/model'
 import { shortName } from '#/lib/agent-name'
+import { downloadText } from '#/lib/download-text'
+import { cn } from '#/lib/utils'
 
 interface Props {
 	agentId: string
@@ -90,21 +110,27 @@ const SAVE_TABS: ReadonlyArray<AgentTabId> = [
 	'perms',
 ]
 const RECENT = 6
-const SHELL =
-	'mx-auto max-w-[1160px] px-4 pt-8 pb-16 text-[14px] leading-normal sm:px-8'
+const SHELL = 'pt-4 sm:pt-4 md:pt-4 pb-12 text-[13.5px] leading-normal'
 
 const byRecent = (a: Task, b: Task) =>
 	Date.parse(b.card.updated_at) - Date.parse(a.card.updated_at)
 
 function AgentDetailBody({ agent, agents, tab, mode }: BodyProps) {
+	const isAdmin = useIsAdmin()
 	const update = useUpdateTeamAgent()
 	const restore = useRestoreTeamAgentRevision()
+	const exportAgent = useExportTeamAgent()
 	const revisions = useTeamAgentRevisions(agent.id, tab === 'rev')
+	const memory = useTeamAgentMemory(agent.id, tab === 'memory')
+	const replaceMemory = useReplaceTeamAgentMemory()
 	const agentCards = useAgentCards(agent.id)
 	const allCards = useCards()
 	const activeRuns = useActiveRuns()
 	const identity = useTeamAgentIdentity(agent.id)
 	const harnesses = useHarnesses().data?.harnesses ?? []
+	const inputsOf = useModelInputs()
+	const providerList = useProviderList()
+	const missing = lacksProvider(agent, providerList.providers)
 	const [draft, setDraft] = useState<AgentForm | null>(null)
 	const navigate = useNavigate()
 	const defaultAgent = useDefaultAgent()
@@ -112,8 +138,13 @@ function AgentDetailBody({ agent, agents, tab, mode }: BodyProps) {
 	const [message, setMessage] = useNotice()
 	const connectors = useMcpConnectors(false)
 	const repositories = useGithubRepositoryChoices(tab === 'connectors')
-	const skillCatalog = useSkillCatalog(tab === 'skills')
 	const runners = useRunners(tab === 'runtime')
+	const skills = useSkills(false, tab === 'skills')
+	const [skillsDraft, setSkillsDraft] = useState<ReadonlyArray<string> | null>(
+		null,
+	)
+
+	const [memoryDraft, setMemoryDraft] = useState<string | null>(null)
 
 	const base = buildForm(agent)
 	const form = draft ?? base
@@ -219,11 +250,46 @@ function AgentDetailBody({ agent, agents, tab, mode }: BodyProps) {
 			`Accès à ${repository} retiré à ${short}`,
 		)
 
-	const setSkills = (skills: ReadonlyArray<string>, success: string) =>
-		send(
-			{ skills: [...skills], change_summary: 'compétences' },
-			agent.id,
-			success,
+	const selectedSkills = skillsDraft ?? agent.skills
+	const skillsDirty =
+		selectedSkills.length !== agent.skills.length ||
+		selectedSkills.some((skill) => !agent.skills.includes(skill))
+	const memoryDirty =
+		memoryDraft !== null && memoryDraft !== (memory.data?.content ?? '')
+	const saveSkills = () =>
+		update.mutate(
+			{
+				path: { agent_id: agent.id },
+				body: { skills: [...selectedSkills], change_summary: 'compétences' },
+			},
+			{
+				onSuccess: () => {
+					setSkillsDraft(null)
+					setMessage('Compétences enregistrées')
+				},
+				onError: (error) => setMessage(describeAgentError(error)),
+			},
+		)
+
+	const rename = (name: string) =>
+		update.mutate(
+			{
+				path: { agent_id: agent.id },
+				body: { name, change_summary: FIELD_LABELS.name },
+			},
+			{
+				onSuccess: (saved) => {
+					setDraft(
+						(current) =>
+							current && {
+								...current,
+								name: current.name === base.name ? saved.name : current.name,
+							},
+					)
+					setMessage(`Agent renommé en « ${saved.name} »`)
+				},
+				onError: (error) => setMessage(describeAgentError(error)),
+			},
 		)
 
 	const toggleArchive = () =>
@@ -236,14 +302,24 @@ function AgentDetailBody({ agent, agents, tab, mode }: BodyProps) {
 			agent.archived ? `${short} restauré` : `${short} archivé`,
 		)
 
-	const togglePause = () =>
-		send(
-			{
-				paused: !agent.paused,
-				change_summary: agent.paused ? 'reprise' : 'pause',
+	const exportToFile = () =>
+		exportAgent.mutate(agent.id, {
+			onSuccess: (bundle) => {
+				downloadText(
+					bundleText(bundle),
+					bundleFileName(bundle),
+					'application/json',
+				)
+				setMessage(`${short} exporté, sans clé, mémoire ni historique`)
 			},
+			onError: (error) => setMessage(describeExportError(error)),
+		})
+
+	const resume = () =>
+		send(
+			{ paused: false, change_summary: 'reprise' },
 			agent.id,
-			agent.paused ? 'Agent relancé' : 'Agent mis en pause',
+			'Agent relancé',
 		)
 
 	const removeSub = (subId: string) =>
@@ -264,6 +340,18 @@ function AgentDetailBody({ agent, agents, tab, mode }: BodyProps) {
 					)
 				},
 				onError: (error) => setMessage(describeAgentError(error)),
+			},
+		)
+
+	const saveMemory = (content: string, success: string, onSaved?: () => void) =>
+		replaceMemory.mutate(
+			{ path: { agent_id: agent.id }, body: { content } },
+			{
+				onSuccess: () => {
+					onSaved?.()
+					setMessage(success)
+				},
+				onError: (error) => setMessage(describeMemoryError(error)),
 			},
 		)
 
@@ -303,6 +391,7 @@ function AgentDetailBody({ agent, agents, tab, mode }: BodyProps) {
 	const openTasks = (id: string) =>
 		allTasks.filter((t) => t.agentId === id && !CLOSED.has(t.status)).length
 
+	const headed = tab === 'overview'
 	const showBar =
 		dirty &&
 		SAVE_TABS.includes(tab) &&
@@ -310,45 +399,60 @@ function AgentDetailBody({ agent, agents, tab, mode }: BodyProps) {
 
 	return (
 		<Page className={SHELL}>
-			<AgentHeader
-				agent={agent}
-				adapter={adapter}
-				title={form.title}
-				paused={agent.paused}
-				mood={
-					agent.paused
-						? 'sleep'
-						: runs.length > 0 || agent.status === 'running'
-							? 'running'
-							: 'idle'
-				}
-				busy={update.isPending}
-				isDefault={defaultAgent.data?.agent_id === agent.id}
-				onToggleDefault={toggleDefault}
-				onAssign={() => assign(agent.id)}
-				onTogglePause={togglePause}
-				onToggleArchive={toggleArchive}
+			<UnsavedChangesGuard
+				active={dirty || skillsDirty || memoryDirty}
+				path={`/agents/${agent.id}`}
+				title="Abandonner les modifications ?"
+				description={`Ce que tu as changé sur ${agent.name} n'est pas enregistré et sera perdu.`}
 			/>
+			{headed ? (
+				<AgentHeader
+					agent={agent}
+					missingProvider={missing}
+					title={form.title}
+					paused={agent.paused}
+					mood={
+						agent.paused
+							? 'sleep'
+							: runs.length > 0 || agent.status === 'running'
+								? 'running'
+								: 'idle'
+					}
+					busy={update.isPending}
+					isDefault={defaultAgent.data?.agent_id === agent.id}
+					onToggleDefault={toggleDefault}
+					onRename={rename}
+					onResume={resume}
+					onExport={exportToFile}
+					onToggleArchive={toggleArchive}
+				/>
+			) : null}
 			<AgentTabBar agentId={agent.id} active={tab} />
-			<Notice message={message} className={message ? 'mt-6' : undefined} />
-			<div className="mt-10 flex min-w-0 flex-col gap-10">
+			<Notice message={message} />
+			<div
+				className={cn('mt-4 flex min-w-0 flex-col gap-5', !headed && 'lg:mt-0')}
+			>
 				{tab === 'overview' ? (
-					<OverviewTab
+					<AgentOverview
 						agent={agent}
-						form={form}
+						form={base}
 						adapter={adapter}
-						subCount={subs.length}
-						reportsTo={parent?.name ?? DIRECTION}
+						harnesses={harnesses}
+						providers={providerList}
+						parent={parent}
+						subs={subs}
 						tasks={ownTasks.slice(0, RECENT)}
 						taskCount={ownTasks.length}
 						tasksLoading={agentCards.isPending}
 						tasksError={agentCards.isError}
-						activeRuns={runs}
+						activeRun={runs[0]}
 						identity={{
 							identity: identity.data,
 							loading: identity.isPending,
 							error: identity.isError,
 						}}
+						resuming={update.isPending}
+						onResume={resume}
 					/>
 				) : null}
 				{tab === 'instructions' ? (
@@ -359,20 +463,37 @@ function AgentDetailBody({ agent, agents, tab, mode }: BodyProps) {
 						onChange={(instr) => patch({ instr })}
 					/>
 				) : null}
-				{tab === 'skills' ? (
-					<SkillsTab
-						skills={agent.skills}
-						catalog={skillCatalog}
-						busy={update.isPending}
-						onAdd={(skill) =>
-							setSkills([...agent.skills, skill], `${skill} activée`)
-						}
-						onRemove={(skill) =>
-							setSkills(
-								agent.skills.filter((s) => s !== skill),
-								`${skill} désactivée`,
+				{tab === 'memory' ? (
+					<MemoryTab
+						memory={memory.data}
+						loading={memory.isPending}
+						error={memory.isError}
+						saving={replaceMemory.isPending}
+						draft={memoryDraft}
+						onDraftChange={setMemoryDraft}
+						onRemoveLine={(index) =>
+							saveMemory(
+								withoutLine(memory.data?.content ?? '', index),
+								'Ligne supprimée',
 							)
 						}
+						onSave={(content) =>
+							saveMemory(content, 'Mémoire enregistrée', () =>
+								setMemoryDraft(null),
+							)
+						}
+					/>
+				) : null}
+				{tab === 'skills' ? (
+					<SkillsTab
+						active={agent.skills}
+						selected={selectedSkills}
+						catalog={skills.data?.items ?? []}
+						loading={skills.isPending}
+						error={skills.isError}
+						busy={update.isPending}
+						onChange={setSkillsDraft}
+						onRetry={() => void skills.refetch()}
 					/>
 				) : null}
 				{tab === 'sources' ? <SourcesTab agentId={agent.id} /> : null}
@@ -424,6 +545,18 @@ function AgentDetailBody({ agent, agents, tab, mode }: BodyProps) {
 					<RuntimeTab
 						form={form}
 						harnesses={harnesses}
+						providers={providerList}
+						inputsOf={inputsOf}
+						missingProvider={lacksProvider(
+							{
+								archived: agent.archived,
+								config: {
+									providerKey: form.providerKey,
+									fallbackProviderKey: form.fallbackProviderKey,
+								},
+							},
+							providerList.providers,
+						)}
 						reportsOptions={others}
 						runnerOptions={runnerOptions(
 							runners.data?.items ?? [],
@@ -432,7 +565,9 @@ function AgentDetailBody({ agent, agents, tab, mode }: BodyProps) {
 						onChange={patch}
 					/>
 				) : null}
-				{tab === 'perms' ? <PermsTab form={form} onChange={patch} /> : null}
+				{tab === 'perms' ? (
+					<PermsTab form={form} onChange={patch} canSetAutonomy={isAdmin} />
+				) : null}
 				{tab === 'rev' ? (
 					<RevisionsTab
 						current={agent.revision}
@@ -445,6 +580,13 @@ function AgentDetailBody({ agent, agents, tab, mode }: BodyProps) {
 				) : null}
 			</div>
 
+			{tab === 'skills' && skillsDirty ? (
+				<SaveBar
+					busy={update.isPending}
+					onCancel={() => setSkillsDraft(null)}
+					onSave={saveSkills}
+				/>
+			) : null}
 			{showBar ? (
 				<SaveBar
 					busy={update.isPending}

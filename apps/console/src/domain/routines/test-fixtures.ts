@@ -19,6 +19,7 @@ export function routineRun(
 		run_status: null,
 		run_started_at: null,
 		run_finished_at: null,
+		subject: null,
 		...extra,
 	}
 }
@@ -31,6 +32,7 @@ export function trigger(id: string, extra: Partial<Trigger> = {}): Trigger {
 		schedule: { frequency: 'weekly', time: '06:30', days: ['mon'] },
 		next_run_at: '2026-11-23T05:30:00Z',
 		token_hint: null,
+		github: null,
 		...extra,
 	}
 }

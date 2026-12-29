@@ -16,31 +16,32 @@ export namespace Schemas {
   export type RunId = string;
   export type ProjectId = string;
   export type ProjectRefResponse = { id: ProjectId; name: string };
-  export type RunStatusResponse = "queued" | "running" | "succeeded" | "failed" | "cancelled";
+  export type RunStatusResponse = "queued" | "running" | "paused" | "succeeded" | "failed" | "cancelled";
   export type TranscriptId = string;
   export type RunResponse = {
-    agent?: (null | RunAgentRef) | undefined;
-    card_id?: (null | CardId) | undefined;
-    client?: (null | ClientRefResponse) | undefined;
+    agent?: (RunAgentRef | null) | undefined;
+    card_id?: (CardId | null) | undefined;
+    client?: (ClientRefResponse | null) | undefined;
     created_at: string;
     failure?: (string | null) | undefined;
     finished_at?: (string | null) | undefined;
     id: RunId;
     initiated_by: string;
+    paused_reason?: (string | null) | undefined;
     pipeline: Array<string>;
-    project?: (null | ProjectRefResponse) | undefined;
+    project?: (ProjectRefResponse | null) | undefined;
     repository?: (string | null) | undefined;
     repository_hint?: (string | null) | undefined;
     started_at?: (string | null) | undefined;
     status: RunStatusResponse;
     title?: (string | null) | undefined;
     trace_id?: (string | null) | undefined;
-    transcript_id?: (null | TranscriptId) | undefined;
+    transcript_id?: (TranscriptId | null) | undefined;
     transcript_title?: (string | null) | undefined;
   };
   export type ActiveRunResponse = {
     cost_micros: number;
-    current_step?: (null | ActiveStepResponse) | undefined;
+    current_step?: (ActiveStepResponse | null) | undefined;
     input_tokens: number;
     output_tokens: number;
     run: RunResponse;
@@ -49,8 +50,18 @@ export namespace Schemas {
   };
   export type ActiveRunListResponse = { items: Array<ActiveRunResponse> };
   export type ActorKindDto = "member" | "agent" | "system";
-  export type TriggerKindDto = "planning" | "webhook";
-  export type IntegrationModeRequest = "pull_request" | "direct";
+  export type AddKeyRequest = Partial<{ api_key: string; base_url: string | null; label: string; priority: number }>;
+  export type GithubEventDto = "pull_request_opened" | "issue_opened" | "labeled" | "mention";
+  export type GithubTriggerDto = {
+    base_branch?: (string | null) | undefined;
+    command?: (string | null) | undefined;
+    event: GithubEventDto;
+    label?: (string | null) | undefined;
+    reply?: boolean | undefined;
+    repositories?: Array<string> | undefined;
+    skip_drafts?: boolean | undefined;
+  };
+  export type TriggerKindDto = "planning" | "webhook" | "github";
   export type FrequencyDto = "every_hours" | "daily" | "weekly" | "monthly" | "cron";
   export type ScheduleDto = {
     cron?: (string | null) | undefined;
@@ -61,11 +72,36 @@ export namespace Schemas {
   };
   export type AddTriggerRequest = {
     enabled?: (boolean | null) | undefined;
+    github?: (GithubTriggerDto | null) | undefined;
     kind: TriggerKindDto;
-    schedule?: (null | ScheduleDto) | undefined;
+    schedule?: (ScheduleDto | null) | undefined;
+  };
+  export type BundledAgentDto = {
+    description?: string | undefined;
+    hue?: number | undefined;
+    instructions?: string | undefined;
+    model?: string | undefined;
+    name: string;
+    role?: string | undefined;
+    settings?: Record<string, unknown> | undefined;
+    slug: string;
+  };
+  export type BundledSkillDto = {
+    content?: string | undefined;
+    description?: string | undefined;
+    name: string;
+    slug: string;
+  };
+  export type AgentBundleDto = {
+    agent: BundledAgentDto;
+    connectors?: Array<string> | undefined;
+    format: string;
+    repositories?: Array<string> | undefined;
+    skills?: Array<BundledSkillDto> | undefined;
+    version: number;
   };
   export type AgentSpendResponse = {
-    agent_id?: (null | AgentId) | undefined;
+    agent_id?: (AgentId | null) | undefined;
     cost_micros: number;
     input_tokens: number;
     name: string;
@@ -87,25 +123,35 @@ export namespace Schemas {
     output_tokens: number;
     runs: number;
   };
-  export type AgentRunOutcome = Partial<{ message: string | null; run_id: null | RunId; skipped: string | null }>;
-  export type AgentRunStatusDto = "queued" | "running" | "succeeded" | "failed" | "cancelled";
+  export type AgentRunOutcome = Partial<{
+    message: string | null;
+    model: string | null;
+    run_id: RunId | null;
+    skipped: string | null;
+  }>;
+  export type AgentRunStatusDto = "queued" | "running" | "paused" | "succeeded" | "failed" | "cancelled";
   export type ApiErrorResponse = { code: string; message: string; status: number };
+  export type ApiTokenId = string;
   export type ApprovalDecisionDto = "approve" | "reject";
+  export type ApprovalEnvelopeId = string;
   export type ApprovalId = string;
-  export type ApprovalKindDto = "tool_call" | "agent_action" | "repository_change";
+  export type ApprovalKindDto = "tool_call" | "agent_action" | "repository_change" | "issue_proposal";
+  export type OnApproveDto = "resume_run" | "apply_plan" | "open_issues" | "record_only";
   export type ApprovalStatusDto = "pending" | "approved" | "rejected" | "expired";
   export type ApprovalResponse = {
-    card_id?: (null | CardId) | undefined;
+    card_id?: (CardId | null) | undefined;
     created_at: string;
     decided_at?: (string | null) | undefined;
     decided_by?: (string | null) | undefined;
     decision_note?: (string | null) | undefined;
     detail: Record<string, unknown>;
+    expires_at: string;
     id: ApprovalId;
     kind: ApprovalKindDto;
-    requested_by_agent_id?: (null | AgentId) | undefined;
-    resumed_run_id?: (null | RunId) | undefined;
-    run_id?: (null | RunId) | undefined;
+    on_approve: OnApproveDto;
+    requested_by_agent_id?: (AgentId | null) | undefined;
+    resumed_run_id?: (RunId | null) | undefined;
+    run_id?: (RunId | null) | undefined;
     status: ApprovalStatusDto;
     title: string;
   };
@@ -113,22 +159,22 @@ export namespace Schemas {
   export type ArtifactId = string;
   export type ArtifactKindDto = "markdown" | "json" | "link";
   export type ArtifactSummaryResponse = {
-    agent_id?: (null | AgentId) | undefined;
+    agent_id?: (AgentId | null) | undefined;
     agent_name?: (string | null) | undefined;
-    card_id?: (null | CardId) | undefined;
+    card_id?: (CardId | null) | undefined;
     card_title?: (string | null) | undefined;
     created_at: string;
     created_by: string;
     id: ArtifactId;
     kind: ArtifactKindDto;
-    run_id?: (null | RunId) | undefined;
+    run_id?: (RunId | null) | undefined;
     title: string;
     updated_at: string;
     url?: (string | null) | undefined;
   };
   export type ArtifactListResponse = {
     items: Array<ArtifactSummaryResponse>;
-    next_cursor?: (null | ArtifactId) | undefined;
+    next_cursor?: (ArtifactId | null) | undefined;
   };
   export type ArtifactResponse = ArtifactSummaryResponse & Partial<{ content: string | null }>;
   export type AttachmentLimitResponse = { max_bytes: number };
@@ -154,15 +200,36 @@ export namespace Schemas {
     type: string;
   };
   export type AuditEventListResponse = { items: Array<AuditEventResponse>; next_cursor?: (string | null) | undefined };
+  export type AuditSummaryResponse = {
+    approvals_decided: number;
+    approvals_pending_created: number;
+    approvals_rejected: number;
+    runs_read_only: number;
+    runs_total: number;
+  };
+  export type AuthConfigResponse = { client_id: string; issuers: Array<string>; resource: string };
   export type AuthorizeMcpConnectorResponse = { authorization_url: string };
-  export type BudgetScopeDto = "organization" | "agent";
+  export type BudgetOverrideResponse = {
+    budget_id: string;
+    created_at: string;
+    expires_at: string;
+    extra_cents: number;
+    granted_by: string;
+    id: string;
+    reason: string;
+  };
+  export type BudgetScopeDto = "organization" | "agent" | "member";
   export type BudgetResponse = {
-    agent_id?: (null | AgentId) | undefined;
+    agent_id?: (AgentId | null) | undefined;
     agent_name?: (string | null) | undefined;
     alert: boolean;
     alert_threshold_percent: number;
     exceeded: boolean;
+    id: string;
+    member_name?: (string | null) | undefined;
+    member_subject?: (string | null) | undefined;
     monthly_limit_cents: number;
+    override_cents: number;
     percent: number;
     scope: BudgetScopeDto;
     spent_micros: number;
@@ -173,10 +240,19 @@ export namespace Schemas {
     items: Array<BudgetResponse>;
     month_end: string;
     month_start: string;
+    overrides: Array<BudgetOverrideResponse>;
+    reserved_micros: number;
     spent_micros: number;
   };
   export type CancelRunResponse = { already_cancelled: boolean; status: string };
-  export type CapabilitiesResponse = { chat: boolean; embeddings: boolean; ocr: boolean; transcription: boolean };
+  export type CapabilitiesResponse = {
+    chat: boolean;
+    embeddings: boolean;
+    image_input: boolean;
+    ocr: boolean;
+    pdf_input: boolean;
+    transcription: boolean;
+  };
   export type CardColumnDto = "proposed" | "todo" | "in_progress" | "done" | "rejected";
   export type CardCommentId = string;
   export type CriterionDto = { done: boolean; text: string };
@@ -186,24 +262,25 @@ export namespace Schemas {
   export type ProvenanceResponse = { end: number; quote: string; start: number; transcript_id: TranscriptId };
   export type CardResponse = {
     acceptance_criteria: Array<CriterionDto>;
-    assignee_agent_id?: (null | AgentId) | undefined;
+    assignee_agent_id?: (AgentId | null) | undefined;
     assignee_subject?: (string | null) | undefined;
     attachments: Array<AttachmentResponse>;
-    client?: (null | ClientRefResponse) | undefined;
+    client?: (ClientRefResponse | null) | undefined;
     column: ColumnDto;
     created_at: string;
     created_by_agent?: (string | null) | undefined;
-    created_by_run?: (null | RunId) | undefined;
+    created_by_run?: (RunId | null) | undefined;
     created_by_subject: string;
     description: string;
     due_date?: (string | null) | undefined;
-    estimate?: (null | EstimateDto) | undefined;
+    estimate?: (EstimateDto | null) | undefined;
     id: CardId;
     labels: Array<string>;
-    parent_id?: (null | CardId) | undefined;
+    model?: (string | null) | undefined;
+    parent_id?: (CardId | null) | undefined;
     priority: PriorityDto;
-    project?: (null | ProjectRefResponse) | undefined;
-    provenance?: (null | ProvenanceResponse) | undefined;
+    project?: (ProjectRefResponse | null) | undefined;
+    provenance?: (ProvenanceResponse | null) | undefined;
     repositories: Array<string>;
     repository_hint?: (string | null) | undefined;
     title: string;
@@ -218,8 +295,41 @@ export namespace Schemas {
     created_at: string;
     id: CardCommentId;
   };
-  export type CardDetailResponse = { card: CardResponse; comments: Array<CommentResponse>; runs: Array<RunResponse> };
+  export type FallbackCauseDto =
+    | "no_router"
+    | "no_candidates"
+    | "budget_spent"
+    | "provider_error"
+    | "invalid_answer"
+    | "no_match";
+  export type RoutingResponse = {
+    agent_id: AgentId;
+    changed_at?: (string | null) | undefined;
+    changed_by?: (string | null) | undefined;
+    changed_to_agent_id?: (AgentId | null) | undefined;
+    cost_micros: number;
+    created_at: string;
+    fallback?: (FallbackCauseDto | null) | undefined;
+    reason?: (string | null) | undefined;
+    router_model?: (string | null) | undefined;
+  };
+  export type CardDetailResponse = {
+    card: CardResponse;
+    comments: Array<CommentResponse>;
+    routing?: (RoutingResponse | null) | undefined;
+    runs: Array<RunResponse>;
+  };
+  export type CardFlowResponse = {
+    decision_delay_median_seconds?: (number | null) | undefined;
+    finished: number;
+    finished_first_time: number;
+    proposed: number;
+    proposed_rejected: number;
+    proposed_validated: number;
+  };
   export type CardListResponse = { items: Array<CardResponse> };
+  export type ChangeAgentRequest = { agent_id: AgentId };
+  export type ChangedAgentResponse = { agent_run?: (AgentRunOutcome | null) | undefined; routing: RoutingResponse };
   export type ChatToolCallResponse = {
     arguments: string;
     latency_ms: number;
@@ -249,12 +359,24 @@ export namespace Schemas {
     updated_at: string;
   };
   export type CheckIntegrationInstanceResponse = {
-    error?: (null | InstanceFailureResponse) | undefined;
+    error?: (InstanceFailureResponse | null) | undefined;
     instance: IntegrationInstanceResponse;
     ok: boolean;
     server_version?: (string | null) | undefined;
     warning?: (string | null) | undefined;
   };
+  export type CheckpointSummaryResponse = {
+    created_at: string;
+    deletions: number;
+    files: Array<string>;
+    insertions: number;
+    patch_bytes: number;
+    seq: number;
+    tool: string;
+    truncated: boolean;
+  };
+  export type CheckpointListResponse = { checkpoints: Array<CheckpointSummaryResponse> };
+  export type CheckpointResponse = CheckpointSummaryResponse & { patch: string; sha256: string };
   export type ColumnCountResponse = { cards: number; column: ColumnDto };
   export type ClientResponse = {
     aliases: Array<string>;
@@ -269,7 +391,7 @@ export namespace Schemas {
   export type ProjectResponse = {
     aliases: Array<string>;
     archived: boolean;
-    client?: (null | ClientRefResponse) | undefined;
+    client?: (ClientRefResponse | null) | undefined;
     created_at: string;
     created_by: string;
     description: string;
@@ -302,6 +424,7 @@ export namespace Schemas {
     input_tokens: number;
     model?: (string | null) | undefined;
     output_tokens: number;
+    repositories: Array<string>;
     title: string;
     updated_at: string;
   };
@@ -310,6 +433,7 @@ export namespace Schemas {
   export type MessageRoleDto = "user" | "assistant" | "tool";
   export type MessageStatusDto = "complete" | "interrupted" | "failed";
   export type MessageResponse = {
+    attachments: Array<AttachmentResponse>;
     cards: Array<ProposedCardResponse>;
     created_at: string;
     id: string;
@@ -332,14 +456,15 @@ export namespace Schemas {
   export type CostTotals = { cost_micros: number; input_tokens: number; output_tokens: number };
   export type CostsResponse = { rows: Array<CostRowResponse>; total: CostTotals };
   export type CreateCardRequest = {
-    assignee_agent_id?: (null | AgentId) | undefined;
+    assignee_agent_id?: (string | null) | undefined;
     attachment_ids?: Array<string> | undefined;
-    client_id?: (null | ClientId) | undefined;
+    client_id?: (ClientId | null) | undefined;
     description?: (string | null) | undefined;
     extra_repositories?: Array<string> | undefined;
-    parent_id?: (null | CardId) | undefined;
-    priority?: (null | PriorityDto) | undefined;
-    project_id?: (null | ProjectId) | undefined;
+    model?: (string | null) | undefined;
+    parent_id?: (CardId | null) | undefined;
+    priority?: (PriorityDto | null) | undefined;
+    project_id?: (ProjectId | null) | undefined;
     repository?: (string | null) | undefined;
     title: string;
   };
@@ -348,7 +473,29 @@ export namespace Schemas {
     name: string;
     notes?: (string | null) | undefined;
   };
-  export type CreateConversationRequest = { message: string };
+  export type CreateConversationRequest = {
+    attachment_ids?: Array<string> | undefined;
+    message: string;
+    repositories?: Array<string> | undefined;
+  };
+  export type DiffNoteSideDto = "new" | "old";
+  export type CreateDiffNoteRequest = {
+    body: string;
+    end_line: number;
+    path: string;
+    repository?: (string | null) | undefined;
+    run_id?: (RunId | null) | undefined;
+    side: DiffNoteSideDto;
+    start_line: number;
+    step_id?: (number | null) | undefined;
+  };
+  export type CreateEnvelopeRequest = {
+    agent_id: AgentId;
+    expires_in_minutes: number;
+    max_calls: number;
+    member_id?: (string | null) | undefined;
+    tools: Array<string>;
+  };
   export type CreateGithubAppRequest = { code: string; state: string };
   export type CreateIntegrationInstanceRequest = {
     base_url: string;
@@ -368,7 +515,7 @@ export namespace Schemas {
   };
   export type CreateProjectRequest = {
     aliases?: (Array<string> | null) | undefined;
-    client_id?: (null | ClientId) | undefined;
+    client_id?: (ClientId | null) | undefined;
     description?: (string | null) | undefined;
     name: string;
     repository?: (string | null) | undefined;
@@ -379,13 +526,13 @@ export namespace Schemas {
     agent_id: AgentId;
     allow_writes?: boolean | undefined;
     enabled?: (boolean | null) | undefined;
-    if_missed?: (null | IfMissedDto) | undefined;
-    if_open?: (null | IfOpenDto) | undefined;
+    if_missed?: (IfMissedDto | null) | undefined;
+    if_open?: (IfOpenDto | null) | undefined;
     name: string;
-    priority?: (null | PriorityDto) | undefined;
-    project_id?: (null | ProjectId) | undefined;
+    priority?: (PriorityDto | null) | undefined;
+    project_id?: (ProjectId | null) | undefined;
     prompt: string;
-    schedule?: (null | ScheduleDto) | undefined;
+    schedule?: (ScheduleDto | null) | undefined;
     slug?: (string | null) | undefined;
     timezone?: (string | null) | undefined;
     title_template?: (string | null) | undefined;
@@ -401,12 +548,12 @@ export namespace Schemas {
     allow_writes?: boolean | undefined;
     auto_run?: boolean | undefined;
     config?: (Record<string, unknown> | null) | undefined;
-    default_agent_id?: (null | AgentId) | undefined;
+    default_agent_id?: (AgentId | null) | undefined;
     description?: (string | null) | undefined;
     enabled?: (boolean | null) | undefined;
     kind?: (string | null) | undefined;
     name: string;
-    project_id?: (null | ProjectId) | undefined;
+    project_id?: (ProjectId | null) | undefined;
     slug: string;
   };
   export type CreateTeamAgentRequest = {
@@ -416,14 +563,29 @@ export namespace Schemas {
     instructions?: (string | null) | undefined;
     model?: (string | null) | undefined;
     name: string;
-    reports_to?: (null | AgentId) | undefined;
+    reports_to?: (AgentId | null) | undefined;
     repository_grants?: (Array<string> | null) | undefined;
     role?: (string | null) | undefined;
     slug: string;
   };
+  export type CreateTokenRequest = { expires_in?: (number | null) | undefined; name: string; scopes: Array<string> };
   export type CreateTranscriptionRequest = { file: string };
-  export type CreatedCardResponse = CardResponse & Partial<{ agent_run: null | AgentRunOutcome }>;
+  export type CreatedCardResponse = CardResponse &
+    Partial<{ agent_run: AgentRunOutcome | null; routing: RoutingResponse | null }>;
   export type CreatedConversationResponse = { id: ConversationId };
+  export type CreatedTokenResponse = {
+    expires_at: string;
+    id: ApiTokenId;
+    name: string;
+    scopes: Array<string>;
+    token: string;
+  };
+  export type CriterionResponse = { met: boolean; text: string };
+  export type CurrencyResponse = {
+    currency: string;
+    usd_rate: number;
+    usd_rate_updated_at?: (string | null) | undefined;
+  };
   export type DaySpendResponse = { cost_micros: number; day: string; input_tokens: number; output_tokens: number };
   export type DayCostsResponse = { from: string; rows: Array<DaySpendResponse>; to: string; total: SpentResponse };
   export type DecideApprovalRequest = { decision: ApprovalDecisionDto; note?: (string | null) | undefined };
@@ -437,24 +599,79 @@ export namespace Schemas {
     resource_id?: (string | null) | undefined;
     resource_kind: string;
   };
-  export type DefaultAgentResponse = Partial<{ agent_id: null | AgentId }>;
+  export type DefaultAgentResponse = Partial<{ agent_id: AgentId | null }>;
+  export type DiffNoteStatusDto = "draft" | "sent" | "resolved";
+  export type DiffNoteResponse = {
+    author_subject: string;
+    body: string;
+    card_id: CardId;
+    created_at: string;
+    end_line: number;
+    id: string;
+    path: string;
+    repository?: (string | null) | undefined;
+    resolved_at?: (string | null) | undefined;
+    run_id?: (RunId | null) | undefined;
+    sent_at?: (string | null) | undefined;
+    side: DiffNoteSideDto;
+    start_line: number;
+    status: DiffNoteStatusDto;
+    step_id?: (number | null) | undefined;
+    updated_at: string;
+  };
+  export type DiffNoteListResponse = { items: Array<DiffNoteResponse> };
   export type DocumentTextResponse = { model: string; pages: number; text: string };
+  export type EnvelopeStatusDto = "active" | "exhausted" | "expired" | "revoked";
+  export type EnvelopeResponse = {
+    agent_id: AgentId;
+    created_at: string;
+    created_by: string;
+    expires_at: string;
+    id: ApprovalEnvelopeId;
+    max_calls: number;
+    member_id: string;
+    revoked_at?: (string | null) | undefined;
+    revoked_by?: (string | null) | undefined;
+    status: EnvelopeStatusDto;
+    tools: Array<string>;
+    used_calls: number;
+  };
+  export type EnvelopeListResponse = { items: Array<EnvelopeResponse> };
   export type ExecuteCardRequest = {
     expected_version: number;
     extra_repositories?: Array<string> | undefined;
     repository: string;
   };
   export type ExecuteCardResponse = { card: CardResponse; run_id: RunId };
+  export type IssueSummaryResponse = { html_url: string; number: number; title: string };
+  export type IssueContextResponse =
+    | { capped?: boolean | undefined; issues: Array<IssueSummaryResponse>; left_out: number; status: "available" }
+    | { reason: string; status: "unavailable" };
+  export type TriageSizeResponse = "S" | "M" | "L";
+  export type TriageEntryResponse = {
+    depends_on: Array<number>;
+    html_url: string;
+    issue: number;
+    questions: Array<string>;
+    rank: number;
+    reason: string;
+    size: TriageSizeResponse;
+    title: string;
+  };
+  export type TriageResponse = { entries: Array<TriageEntryResponse>; refused: Array<string> };
   export type ExecutionResponse = Partial<{
     branch: string | null;
     dropped_tool_calls: number;
     error: string | null;
+    issue_context: IssueContextResponse | null;
     no_changes: boolean;
     pull_request: string | null;
     pull_requests: Record<string, string>;
     sha: string | null;
     summary: string | null;
+    triage: TriageResponse | null;
   }>;
+  export type FixCiResponse = { model?: (string | null) | undefined; pull_request: string; run_id: RunId };
   export type GithubAppResponse = {
     created_at: string;
     created_by: string;
@@ -473,7 +690,7 @@ export namespace Schemas {
     connected: boolean;
     connected_at?: (string | null) | undefined;
     login?: (string | null) | undefined;
-    personal_token?: (null | GithubPersonalTokenResponse) | undefined;
+    personal_token?: (GithubPersonalTokenResponse | null) | undefined;
   };
   export type GithubInstallationResponse = {
     account_login: string;
@@ -482,10 +699,14 @@ export namespace Schemas {
     installation_id: number;
   };
   export type GithubIntegrationResponse = Partial<{
-    app: null | GithubAppResponse;
-    installation: null | GithubInstallationResponse;
+    app: GithubAppResponse | null;
+    installation: GithubInstallationResponse | null;
   }>;
+  export type GithubWebhookOutcome = "handled" | "ignored" | "duplicate" | "queued";
+  export type GithubWebhookResponse = { outcome: GithubWebhookOutcome };
   export type GrantAccessDto = "read" | "write";
+  export type GrantOverrideRequest = { extra_cents: number; reason: string };
+  export type GrantOverrideResponse = BudgetOverrideResponse & { resumed_run_ids: Array<string> };
   export type HarnessDto = "claude-code" | "codex" | "mistral-vibe" | "antigravity";
   export type ProviderKindDto = "anthropic" | "mistral" | "openai" | "google" | "openai_compatible";
   export type HarnessResponse = {
@@ -499,27 +720,29 @@ export namespace Schemas {
   export type SourceEventId = string;
   export type HookResponse = { event_id: SourceEventId };
   export type InboxItemId = string;
-  export type InboxKindDto = "approval" | "run" | "card" | "source" | "routine";
+  export type InboxKindDto = "approval" | "run" | "card" | "source" | "routine" | "budget";
   export type InboxItemResponse = {
     body: string;
-    card_id?: (null | CardId) | undefined;
+    card_id?: (CardId | null) | undefined;
     created_at: string;
     id: InboxItemId;
     kind: InboxKindDto;
     link?: (string | null) | undefined;
     read_at?: (string | null) | undefined;
-    run_id?: (null | RunId) | undefined;
+    run_id?: (RunId | null) | undefined;
     title: string;
     unread: boolean;
   };
   export type InboxResponse = {
     items: Array<InboxItemResponse>;
-    next_cursor?: (null | InboxItemId) | undefined;
+    next_cursor?: (InboxItemId | null) | undefined;
     total: number;
     unread: number;
   };
   export type InstallUrlResponse = { url: string };
   export type InstanceGrantRequest = { access: GrantAccessDto; instance_id: IntegrationInstanceId };
+  export type IntegrationModeRequest = "pull_request" | "direct";
+  export type IntegrateSessionRequest = Partial<{ mode: IntegrationModeRequest | null; target_branch: string | null }>;
   export type IntegrationActionId = string;
   export type IntegrationActionResponse = {
     access: ActionAccessDto;
@@ -527,7 +750,7 @@ export namespace Schemas {
     after?: unknown | undefined;
     arguments: unknown;
     before?: unknown | undefined;
-    card_id?: (null | CardId) | undefined;
+    card_id?: (CardId | null) | undefined;
     created_at: string;
     finished_at?: (string | null) | undefined;
     id: IntegrationActionId;
@@ -539,16 +762,16 @@ export namespace Schemas {
     outcome: ActionOutcomeDto;
     reason?: (string | null) | undefined;
     reason_code?: (string | null) | undefined;
-    reverted_by_action_id?: (null | IntegrationActionId) | undefined;
+    reverted_by_action_id?: (IntegrationActionId | null) | undefined;
     revertible: boolean;
-    reverts_action_id?: (null | IntegrationActionId) | undefined;
-    run_id?: (null | RunId) | undefined;
+    reverts_action_id?: (IntegrationActionId | null) | undefined;
+    run_id?: (RunId | null) | undefined;
     target: unknown;
     tool: string;
   };
   export type IntegrationActionListResponse = { items: Array<IntegrationActionResponse> };
   export type IntegrationInstanceListResponse = { items: Array<IntegrationInstanceResponse> };
-  export type InterruptCardResponse = Partial<{ agent_run: null | AgentRunOutcome }>;
+  export type InterruptCardResponse = Partial<{ agent_run: AgentRunOutcome | null }>;
   export type InterveneCardRequest = {
     confirm_production_writes?: boolean | undefined;
     expected_version: number;
@@ -557,7 +780,7 @@ export namespace Schemas {
   };
   export type InterveneCardResponse = { card: CardResponse; run_id: RunId };
   export type IssueResponse = {
-    card_id?: (null | CardId) | undefined;
+    card_id?: (CardId | null) | undefined;
     html_url: string;
     labels: Array<string>;
     number: number;
@@ -573,7 +796,7 @@ export namespace Schemas {
     config: Record<string, unknown>;
     created_at: string;
     created_by: string;
-    default_agent_id?: (null | AgentId) | undefined;
+    default_agent_id?: (AgentId | null) | undefined;
     description: string;
     enabled: boolean;
     events_last_24h: number;
@@ -581,7 +804,7 @@ export namespace Schemas {
     kind: SourceKindDto;
     last_event_at?: (string | null) | undefined;
     name: string;
-    project_id?: (null | ProjectId) | undefined;
+    project_id?: (ProjectId | null) | undefined;
     slug: string;
     updated_at: string;
   };
@@ -589,31 +812,33 @@ export namespace Schemas {
   export type RunCountsResponse = { created: number; failed: number; skipped: number };
   export type RoutineId = string;
   export type RoutineRunId = string;
-  export type RunOriginDto = "planning" | "manual" | "webhook";
+  export type RunOriginDto = "planning" | "manual" | "webhook" | "github";
   export type RoutineRunStatusDto = "pending" | "queued" | "created" | "skipped" | "failed";
   export type RoutineTriggerId = string;
   export type RoutineRunResponse = {
-    card_column?: (null | CardColumnDto) | undefined;
-    card_id?: (null | CardId) | undefined;
+    card_column?: (CardColumnDto | null) | undefined;
+    card_id?: (CardId | null) | undefined;
     id: RoutineRunId;
     origin: RunOriginDto;
     reason?: (string | null) | undefined;
     routine_id: RoutineId;
     run_finished_at?: (string | null) | undefined;
-    run_id?: (null | RunId) | undefined;
+    run_id?: (RunId | null) | undefined;
     run_started_at?: (string | null) | undefined;
-    run_status?: (null | AgentRunStatusDto) | undefined;
+    run_status?: (AgentRunStatusDto | null) | undefined;
     scheduled_for: string;
     started_at: string;
     status: RoutineRunStatusDto;
-    trigger_id?: (null | RoutineTriggerId) | undefined;
+    subject?: (string | null) | undefined;
+    trigger_id?: (RoutineTriggerId | null) | undefined;
   };
   export type TriggerResponse = {
     enabled: boolean;
+    github?: (GithubTriggerDto | null) | undefined;
     id: RoutineTriggerId;
     kind: TriggerKindDto;
     next_run_at?: (string | null) | undefined;
-    schedule?: (null | ScheduleDto) | undefined;
+    schedule?: (ScheduleDto | null) | undefined;
     token_hint?: (string | null) | undefined;
   };
   export type RoutineResponse = {
@@ -627,12 +852,12 @@ export namespace Schemas {
     id: RoutineId;
     if_missed: IfMissedDto;
     if_open: IfOpenDto;
-    last_run?: (null | RoutineRunResponse) | undefined;
+    last_run?: (RoutineRunResponse | null) | undefined;
     last_run_at?: (string | null) | undefined;
     name: string;
     next_run_at?: (string | null) | undefined;
     priority: PriorityDto;
-    project_id?: (null | ProjectId) | undefined;
+    project_id?: (ProjectId | null) | undefined;
     prompt: string;
     slug: string;
     timezone: string;
@@ -645,6 +870,22 @@ export namespace Schemas {
     token?: (string | null) | undefined;
     trigger_id: RoutineTriggerId;
     webhook_url?: (string | null) | undefined;
+  };
+  export type KeyAuthDto = "api_key" | "subscription";
+  export type ProviderKeyId = string;
+  export type KeyResponse = {
+    auth: KeyAuthDto;
+    base_url?: (string | null) | undefined;
+    cooldown_until?: (string | null) | undefined;
+    created_by: string;
+    enabled: boolean;
+    id: ProviderKeyId;
+    kind: ProviderKindDto;
+    label: string;
+    last_used_at?: (string | null) | undefined;
+    preview: string;
+    priority: number;
+    updated_at: string;
   };
   export type LaunchWorksitesRequest = {
     issues?: Array<number> | undefined;
@@ -683,8 +924,16 @@ export namespace Schemas {
     display_name?: (string | null) | undefined;
     email?: (string | null) | undefined;
     organization: MeOrganization;
+    roles: Array<string>;
+    scopes: Array<string>;
     subject: string;
+    token_expires_at?: (string | null) | undefined;
     username?: (string | null) | undefined;
+  };
+  export type MemberLimitRequest = {
+    alert_threshold_percent?: (number | null) | undefined;
+    member_subject: string;
+    monthly_limit_cents: number;
   };
   export type MemberResponse = {
     email?: (string | null) | undefined;
@@ -693,57 +942,102 @@ export namespace Schemas {
     subject: string;
   };
   export type MemberListResponse = { items: Array<MemberResponse> };
-  export type ModelRefDto = { model: string; provider: ProviderKindDto };
+  export type ModelRefDto = { key_id?: (ProviderKeyId | null) | undefined; model: string; provider: ProviderKindDto };
   export type ModelAssignmentsDto = {
-    captain?: (null | ModelRefDto) | undefined;
+    captain?: (ModelRefDto | null) | undefined;
     embeddings: ModelRefDto;
     executor?: (string | null) | undefined;
     extractor: ModelRefDto;
-    integrator?: (null | ModelRefDto) | undefined;
+    fallbacks?: (Record<string, Array<ModelRefDto>> | null) | undefined;
+    integrator?: (ModelRefDto | null) | undefined;
     judge: ModelRefDto;
-    reader?: (null | ModelRefDto) | undefined;
-    transcriber?: (null | ModelRefDto) | undefined;
+    reader?: (ModelRefDto | null) | undefined;
+    router?: (ModelRefDto | null) | undefined;
+    transcriber?: (ModelRefDto | null) | undefined;
     writer: ModelRefDto;
   };
-  export type ModelAssignmentsResponse = Partial<{ assignments: null | ModelAssignmentsDto }>;
-  export type ProviderErrorResponse = { message: string; provider: ProviderKindDto };
-  export type PriceResponse = Partial<{ input_per_mtok_micros: number | null; output_per_mtok_micros: number | null }>;
+  export type ModelAssignmentsResponse = Partial<{ assignments: ModelAssignmentsDto | null }>;
+  export type ProviderErrorResponse = {
+    key_id?: (ProviderKeyId | null) | undefined;
+    message: string;
+    provider: ProviderKindDto;
+  };
+  export type PriceResponse = {
+    custom: boolean;
+    input_per_mtok_micros?: (number | null) | undefined;
+    output_per_mtok_micros?: (number | null) | undefined;
+  };
   export type ModelResponse = {
     capabilities: CapabilitiesResponse;
     context_window?: (number | null) | undefined;
     display_name: string;
     id: string;
-    price?: (null | PriceResponse) | undefined;
+    key_ids: Array<ProviderKeyId>;
+    price?: (PriceResponse | null) | undefined;
     provider: ProviderKindDto;
   };
   export type ModelCatalogResponse = { errors: Array<ProviderErrorResponse>; models: Array<ModelResponse> };
   export type ModelSpendResponse = { cost_micros: number; input_tokens: number; model: string; output_tokens: number };
+  export type ModelCostsResponse = { from: string; rows: Array<ModelSpendResponse>; to: string; total: SpentResponse };
+  export type ModelPriceResponse = {
+    model: string;
+    price: PriceResponse;
+    provider: ProviderKindDto;
+    updated_at: string;
+    updated_by: string;
+  };
   export type MoveCardRequest = { expected_version: number; to: ColumnDto };
+  export type NotificationSettingsResponse = {
+    email?: (string | null) | undefined;
+    email_enabled: boolean;
+    include_content: boolean;
+    notify_approvals: boolean;
+    notify_failed_runs: boolean;
+    notify_questions: boolean;
+    slack_enabled: boolean;
+    slack_user_id?: (string | null) | undefined;
+    updated_at?: (string | null) | undefined;
+  };
+  export type ObjectionResponse = {
+    file?: (string | null) | undefined;
+    line?: (number | null) | undefined;
+    text: string;
+  };
+  export type ParticipantRequest = string | { name: string; role?: (string | null) | undefined };
   export type PatchCardRequest = {
     acceptance_criteria?: (Array<CriterionDto> | null) | undefined;
-    assignee_agent_id?: (null | AgentId) | undefined;
+    assignee_agent_id?: (AgentId | null) | undefined;
     assignee_subject?: (string | null) | undefined;
-    client_id?: (null | ClientId) | undefined;
+    client_id?: (ClientId | null) | undefined;
     description?: (string | null) | undefined;
     due_date?: (string | null) | undefined;
-    estimate?: (null | EstimateDto) | undefined;
+    estimate?: (EstimateDto | null) | undefined;
     expected_version: number;
     labels?: (Array<string> | null) | undefined;
-    parent_id?: (null | CardId) | undefined;
-    priority?: (null | PriorityDto) | undefined;
-    project_id?: (null | ProjectId) | undefined;
+    model?: (string | null) | undefined;
+    parent_id?: (CardId | null) | undefined;
+    priority?: (PriorityDto | null) | undefined;
+    project_id?: (ProjectId | null) | undefined;
     repositories?: (Array<string> | null) | undefined;
     title?: (string | null) | undefined;
   };
-  export type PatchedCardResponse = CardResponse & Partial<{ agent_run: null | AgentRunOutcome }>;
-  export type PostedCommentResponse = CommentResponse & Partial<{ agent_run: null | AgentRunOutcome }>;
+  export type PatchDiffNoteRequest = Partial<{
+    body: string | null;
+    end_line: number | null;
+    start_line: number | null;
+    status: DiffNoteStatusDto | null;
+  }>;
+  export type PatchedCardResponse = CardResponse & Partial<{ agent_run: AgentRunOutcome | null }>;
+  export type PostedCommentResponse = CommentResponse & Partial<{ agent_run: AgentRunOutcome | null }>;
+  export type PreferencesRequest = { default_model: string; is_default?: (boolean | null) | undefined };
+  export type PreferencesResponse = { default_model: string; is_default: boolean; kind: ProviderKindDto };
   export type ProjectSpendResponse = {
     agents: Array<AgentSpendResponse>;
     cost_micros: number;
     input_tokens: number;
     name?: (string | null) | undefined;
     output_tokens: number;
-    project_id?: (null | ProjectId) | undefined;
+    project_id?: (ProjectId | null) | undefined;
   };
   export type ProjectCostsResponse = {
     from: string;
@@ -754,23 +1048,12 @@ export namespace Schemas {
   export type ProjectDetailResponse = { cards: Array<ColumnCountResponse>; project: ProjectResponse };
   export type ProjectListItemResponse = { open_cards: number; project: ProjectResponse };
   export type ProjectListResponse = { items: Array<ProjectListItemResponse> };
-  export type ProviderResponse = {
-    base_url?: (string | null) | undefined;
-    created_by: string;
-    kind: ProviderKindDto;
-    preview: string;
-    updated_at: string;
-  };
-  export type ProviderListResponse = { providers: Array<ProviderResponse> };
+  export type RoutingStrategyDto = "priority" | "round_robin" | "most_remaining" | "sticky";
+  export type ProviderGroupResponse = { keys: Array<KeyResponse>; kind: ProviderKindDto; strategy: RoutingStrategyDto };
+  export type ProviderListResponse = { providers: Array<ProviderGroupResponse> };
   export type PutGithubPersonalTokenRequest = { token: string };
-  export type PutProviderRequest = Partial<{ api_key: string; base_url: string | null }>;
-  export type PutUserProviderRequest = {
-    api_key?: (string | null) | undefined;
-    base_url?: (string | null) | undefined;
-    default_model: string;
-    is_default?: (boolean | null) | undefined;
-  };
   export type ReadDocumentRequest = { file: string };
+  export type ReplaceTeamAgentMemoryRequest = { content: string };
   export type RepositoryResponse = {
     full_name: string;
     html_url: string;
@@ -780,16 +1063,32 @@ export namespace Schemas {
   };
   export type RepositoryListResponse = { repositories: Array<RepositoryResponse> };
   export type RevertIntegrationActionRequest = Partial<{ confirm_production: boolean }>;
+  export type ReviewResponse = {
+    automatic: boolean;
+    created_at: string;
+    criteria: Array<CriterionResponse>;
+    failure?: (string | null) | undefined;
+    finished_at?: (string | null) | undefined;
+    harness: string;
+    head?: (string | null) | undefined;
+    objections: Array<ObjectionResponse>;
+    reduced_independence: boolean;
+    run_id: RunId;
+    summary?: (string | null) | undefined;
+    verdict?: (string | null) | undefined;
+  };
   export type RoutineListResponse = { items: Array<RoutineResponse> };
   export type RoutineRunListResponse = { items: Array<RoutineRunResponse>; total: number };
+  export type RoutingRequest = { strategy: RoutingStrategyDto };
   export type RunAgentRequest = {
     allow_writes?: boolean | undefined;
     base_branch?: (string | null) | undefined;
     expected_version: number;
     extra_repositories?: Array<string> | undefined;
+    model?: (string | null) | undefined;
     repository?: (string | null) | undefined;
   };
-  export type RunAgentResponse = { run_id: RunId };
+  export type RunAgentResponse = { model?: (string | null) | undefined; run_id: RunId };
   export type RunEventResponse = { created_at: string; kind: string; payload: unknown; seq: number };
   export type RunEventsResponse = { events: Array<RunEventResponse>; next_after?: (number | null) | undefined };
   export type RunListResponse = { items: Array<RunResponse>; total: number };
@@ -800,7 +1099,7 @@ export namespace Schemas {
     cost_micros: number;
     detail?: (string | null) | undefined;
     error?: (string | null) | undefined;
-    execution?: (null | ExecutionResponse) | undefined;
+    execution?: (ExecutionResponse | null) | undefined;
     finished_at?: (string | null) | undefined;
     input_tokens: number;
     kind: string;
@@ -834,8 +1133,17 @@ export namespace Schemas {
     online: boolean;
   };
   export type RunnerListResponse = { items: Array<RunnerResponse> };
-  export type SaveBudgetsRequest = Partial<{ agents: Array<AgentLimitRequest>; organization: null | LimitRequest }>;
-  export type SendMessageRequest = Partial<{ message: string | null }>;
+  export type SaveBudgetsRequest = Partial<{
+    agents: Array<AgentLimitRequest>;
+    members: Array<MemberLimitRequest>;
+    organization: LimitRequest | null;
+  }>;
+  export type SendMessageRequest = Partial<{ attachment_ids: Array<string>; message: string | null }>;
+  export type SentDiffNotesResponse = {
+    agent_run?: (AgentRunOutcome | null) | undefined;
+    comment: CommentResponse;
+    notes: Array<DiffNoteResponse>;
+  };
   export type SessionId = string;
   export type SessionIntegrationResponse = {
     integrated_at?: (string | null) | undefined;
@@ -845,6 +1153,12 @@ export namespace Schemas {
     reason?: (string | null) | undefined;
     target_branch?: (string | null) | undefined;
     url?: (string | null) | undefined;
+  };
+  export type SessionReviewResponse = {
+    last?: (ReviewResponse | null) | undefined;
+    reason?: (string | null) | undefined;
+    rounds: number;
+    state?: (string | null) | undefined;
   };
   export type SessionResponse = {
     agent_id: AgentId;
@@ -860,36 +1174,10 @@ export namespace Schemas {
     runner_id: string;
     status: string;
   };
-  export type ObjectionResponse = {
-    file?: (string | null) | undefined;
-    line?: (number | null) | undefined;
-    text: string;
-  };
-  export type CriterionResponse = { met: boolean; text: string };
-  export type ReviewResponse = {
-    automatic: boolean;
-    created_at: string;
-    criteria: Array<CriterionResponse>;
-    failure?: (string | null) | undefined;
-    finished_at?: (string | null) | undefined;
-    harness: string;
-    head?: (string | null) | undefined;
-    objections: Array<ObjectionResponse>;
-    reduced_independence: boolean;
-    run_id: RunId;
-    summary?: (string | null) | undefined;
-    verdict?: (string | null) | undefined;
-  };
-  export type SessionReviewResponse = {
-    last?: (null | ReviewResponse) | undefined;
-    reason?: (string | null) | undefined;
-    rounds: number;
-    state?: (string | null) | undefined;
-  };
   export type SessionListResponse = { items: Array<SessionResponse> };
-  export type IntegrateSessionRequest = Partial<{ mode: null | IntegrationModeRequest; target_branch: string | null }>;
   export type SetAttachmentLimitRequest = { max_bytes: number };
-  export type SetDefaultAgentRequest = Partial<{ agent_id: null | AgentId }>;
+  export type SetCurrencyRequest = { currency: string; usd_rate: number };
+  export type SetDefaultAgentRequest = Partial<{ agent_id: AgentId | null }>;
   export type SetGithubPersonalTokenActiveRequest = { active: boolean };
   export type SkillId = string;
   export type SkillResponse = {
@@ -908,23 +1196,24 @@ export namespace Schemas {
   export type SkillListResponse = { items: Array<SkillResponse> };
   export type SourceEventStatusDto = "received" | "card_created" | "ignored" | "failed";
   export type SourceEventResponse = {
-    card_id?: (null | CardId) | undefined;
+    card_id?: (CardId | null) | undefined;
     error?: (string | null) | undefined;
     id: SourceEventId;
     received_at: string;
-    run_id?: (null | RunId) | undefined;
+    run_id?: (RunId | null) | undefined;
     source_id: SourceId;
     status: SourceEventStatusDto;
     summary: string;
   };
   export type SourceEventListResponse = { items: Array<SourceEventResponse>; total: number };
   export type SourceListResponse = { items: Array<SourceResponse> };
+  export type SpeakerTurnResponse = { speaker: string; text: string };
   export type SubmitTranscriptRequest = {
     body: string;
-    client_id?: (null | ClientId) | undefined;
+    client_id?: (ClientId | null) | undefined;
     meeting_date?: (string | null) | undefined;
-    participants?: (Array<string> | null) | undefined;
-    project_id?: (null | ProjectId) | undefined;
+    participants?: (Array<ParticipantRequest> | null) | undefined;
+    project_id?: (ProjectId | null) | undefined;
     repository?: (string | null) | undefined;
     title: string;
   };
@@ -935,7 +1224,7 @@ export namespace Schemas {
     cost_micros: number;
     input_tokens: number;
     output_tokens: number;
-    project_id?: (null | ProjectId) | undefined;
+    project_id?: (ProjectId | null) | undefined;
     title: string;
   };
   export type TaskCostsResponse = { from: string; rows: Array<TaskSpendResponse>; to: string; total: SpentResponse };
@@ -954,13 +1243,14 @@ export namespace Schemas {
     created_at: string;
     created_by: string;
     description: string;
+    generalist: boolean;
     hue: number;
     id: AgentId;
     instructions: string;
     model: string;
     name: string;
     paused: boolean;
-    reports_to?: (null | AgentId) | undefined;
+    reports_to?: (AgentId | null) | undefined;
     repository_grants: Array<string>;
     revision: number;
     role: string;
@@ -970,46 +1260,91 @@ export namespace Schemas {
     updated_at: string;
   };
   export type TeamAgentListResponse = { items: Array<TeamAgentResponse> };
+  export type TeamAgentMemoryResponse = {
+    content: string;
+    updated_at?: (string | null) | undefined;
+    updated_by?: (string | null) | undefined;
+  };
   export type TeamAgentRevisionResponse = { author: string; changed: string; created_at: string; revision: number };
   export type TeamAgentRevisionListResponse = { items: Array<TeamAgentRevisionResponse> };
+  export type TeamAgentTemplateResponse = {
+    description: string;
+    hue: number;
+    instructions: string;
+    name: string;
+    role: string;
+    skills: Array<string>;
+    slug: string;
+    suggested_model: string;
+  };
+  export type TeamAgentTemplateListResponse = { items: Array<TeamAgentTemplateResponse> };
+  export type TestKeyResponse = { error?: (string | null) | undefined; models: Array<ModelResponse>; ok: boolean };
   export type TestMcpConnectorResponse = { tools: Array<McpToolResponse> };
-  export type TestProviderResponse = { error?: (string | null) | undefined; models: Array<ModelResponse>; ok: boolean };
-  export type TestUserProviderResponse = { error?: (string | null) | undefined; ok: boolean };
-  export type TranscriptionResponse = { model: string; text: string };
+  export type TokenResponse = {
+    created_at: string;
+    expires_at: string;
+    id: ApiTokenId;
+    member_subject: string;
+    name: string;
+    scopes: Array<string>;
+  };
+  export type TokenListResponse = { items: Array<TokenResponse> };
+  export type TranscriptionResponse = { model: string; text: string; turns: Array<SpeakerTurnResponse> };
   export type UpdateClientRequest = Partial<{
     aliases: Array<string> | null;
     archived: boolean | null;
     name: string | null;
     notes: string | null;
   }>;
-  export type UpdateConversationRequest = Partial<{ archived: boolean | null; title: string | null }>;
+  export type UpdateConversationRequest = Partial<{
+    archived: boolean | null;
+    repositories: Array<string> | null;
+    title: string | null;
+  }>;
   export type UpdateIntegrationInstanceRequest = Partial<{
     base_url: string | null;
     database: string | null;
-    environment: null | IntegrationEnvironmentDto;
+    environment: IntegrationEnvironmentDto | null;
     login: string | null;
     name: string | null;
     secret: string | null;
   }>;
+  export type UpdateKeyRequest = Partial<{ enabled: boolean | null; label: string | null; priority: number | null }>;
   export type UpdateMcpConnectorRequest = Partial<{ archived: boolean | null; name: string | null }>;
+  export type UpdateModelPriceRequest = {
+    input_per_mtok_micros: number;
+    model: string;
+    output_per_mtok_micros: number;
+    provider: ProviderKindDto;
+  };
+  export type UpdateNotificationSettingsRequest = {
+    email?: (string | null) | undefined;
+    email_enabled: boolean;
+    include_content: boolean;
+    notify_approvals: boolean;
+    notify_failed_runs: boolean;
+    notify_questions: boolean;
+    slack_enabled: boolean;
+    slack_user_id?: (string | null) | undefined;
+  };
   export type UpdateProjectRequest = Partial<{
     aliases: Array<string> | null;
     archived: boolean | null;
-    client_id: null | ClientId;
+    client_id: ClientId | null;
     description: string | null;
     name: string | null;
     repository: string | null;
   }>;
   export type UpdateRoutineRequest = Partial<{
-    agent_id: null | AgentId;
+    agent_id: AgentId | null;
     allow_writes: boolean | null;
     archived: boolean | null;
     enabled: boolean | null;
-    if_missed: null | IfMissedDto;
-    if_open: null | IfOpenDto;
+    if_missed: IfMissedDto | null;
+    if_open: IfOpenDto | null;
     name: string | null;
-    priority: null | PriorityDto;
-    project_id: null | ProjectId;
+    priority: PriorityDto | null;
+    project_id: ProjectId | null;
     prompt: string | null;
     slug: string | null;
     timezone: string | null;
@@ -1028,11 +1363,11 @@ export namespace Schemas {
     archived: boolean | null;
     auto_run: boolean | null;
     config: Record<string, unknown> | null;
-    default_agent_id: null | AgentId;
+    default_agent_id: AgentId | null;
     description: string | null;
     enabled: boolean | null;
     name: string | null;
-    project_id: null | ProjectId;
+    project_id: ProjectId | null;
     slug: string | null;
   }>;
   export type UpdateTeamAgentRequest = Partial<{
@@ -1046,13 +1381,17 @@ export namespace Schemas {
     model: string | null;
     name: string | null;
     paused: boolean | null;
-    reports_to: null | AgentId;
+    reports_to: AgentId | null;
     repository_grants: Array<string> | null;
     role: string | null;
     skills: Array<string> | null;
     slug: string | null;
   }>;
-  export type UpdateTriggerRequest = Partial<{ enabled: boolean | null; schedule: null | ScheduleDto }>;
+  export type UpdateTriggerRequest = Partial<{
+    enabled: boolean | null;
+    github: GithubTriggerDto | null;
+    schedule: ScheduleDto | null;
+  }>;
   export type UploadAttachmentRequest = { file: string };
   export type UserSpendResponse = {
     cost_micros: number;
@@ -1062,14 +1401,15 @@ export namespace Schemas {
     user: string;
   };
   export type UserCostsResponse = { from: string; rows: Array<UserSpendResponse>; to: string; total: SpentResponse };
-  export type UserProviderResponse = {
-    base_url?: (string | null) | undefined;
-    default_model: string;
+  export type UserProviderGroupResponse = {
+    default_model?: (string | null) | undefined;
     is_default: boolean;
+    keys: Array<KeyResponse>;
     kind: ProviderKindDto;
-    preview: string;
-    updated_at: string;
+    strategy: RoutingStrategyDto;
   };
+  export type UserProviderListResponse = { providers: Array<UserProviderGroupResponse> };
+  export type VersionResponse = { version: string };
   export type WorksiteResponse = {
     card_id: CardId;
     column: string;
@@ -1077,7 +1417,7 @@ export namespace Schemas {
     issue_number?: (number | null) | undefined;
     issue_url?: (string | null) | undefined;
     repository?: (string | null) | undefined;
-    run_id?: (null | RunId) | undefined;
+    run_id?: (RunId | null) | undefined;
     run_status?: (string | null) | undefined;
     title: string;
   };
@@ -1095,6 +1435,20 @@ export namespace Endpoints {
     requestFormat: "json";
     parameters: never;
     responses: { 200: Array<Schemas.AgentResponse>; 401: Schemas.ApiErrorResponse; 403: Schemas.ApiErrorResponse };
+  };
+  export type get_GetCardFlow = {
+    method: "GET";
+    path: "/api/v1/analytics/cards";
+    requestFormat: "json";
+    parameters: {
+      query: Partial<{ from: string; to: string }>;
+    };
+    responses: {
+      200: Schemas.CardFlowResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
+    };
   };
   export type get_GetCosts = {
     method: "GET";
@@ -1134,6 +1488,21 @@ export namespace Endpoints {
     };
     responses: {
       200: Schemas.DayCostsResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
+    };
+  };
+  export type get_ListModelCosts = {
+    method: "GET";
+    path: "/api/v1/analytics/costs/models";
+    requestFormat: "json";
+    parameters: {
+      query: Partial<{ from: string; to: string; agent_id: string; card_id: string }>;
+    };
+    responses: {
+      200: Schemas.ModelCostsResponse;
       401: Schemas.ApiErrorResponse;
       403: Schemas.ApiErrorResponse;
       404: Schemas.ApiErrorResponse;
@@ -1183,6 +1552,44 @@ export namespace Endpoints {
       403: Schemas.ApiErrorResponse;
       404: Schemas.ApiErrorResponse;
       422: Schemas.ApiErrorResponse;
+    };
+  };
+  export type get_ListApprovalEnvelopes = {
+    method: "GET";
+    path: "/api/v1/approval-envelopes";
+    requestFormat: "json";
+    parameters: {
+      query: Partial<{ include_inactive: boolean }>;
+    };
+    responses: { 200: Schemas.EnvelopeListResponse; 401: Schemas.ApiErrorResponse; 403: Schemas.ApiErrorResponse };
+  };
+  export type post_CreateApprovalEnvelope = {
+    method: "POST";
+    path: "/api/v1/approval-envelopes";
+    requestFormat: "json";
+    parameters: {
+      body: Schemas.CreateEnvelopeRequest;
+    };
+    responses: {
+      201: Schemas.EnvelopeResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
+    };
+  };
+  export type delete_RevokeApprovalEnvelope = {
+    method: "DELETE";
+    path: "/api/v1/approval-envelopes/{envelope_id}";
+    requestFormat: "json";
+    parameters: {
+      path: { envelope_id: string };
+    };
+    responses: {
+      204: unknown;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
     };
   };
   export type get_ListApprovals = {
@@ -1337,6 +1744,29 @@ export namespace Endpoints {
       422: Schemas.ApiErrorResponse;
     };
   };
+  export type get_GetAuditSummary = {
+    method: "GET";
+    path: "/api/v1/audit/summary";
+    requestFormat: "json";
+    parameters: {
+      query: Partial<{ from: string; to: string }>;
+    };
+    responses: {
+      200: Schemas.AuditSummaryResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
+    };
+  };
+  export type get_GetAuthConfig = {
+    method: "GET";
+    path: "/api/v1/auth/config";
+    requestFormat: "json";
+    parameters: {
+      query: Partial<{ organization: string }>;
+    };
+    responses: { 200: Schemas.AuthConfigResponse; 404: Schemas.ApiErrorResponse };
+  };
   export type get_ListBudgets = {
     method: "GET";
     path: "/api/v1/budgets";
@@ -1355,6 +1785,23 @@ export namespace Endpoints {
       200: Schemas.BudgetsResponse;
       401: Schemas.ApiErrorResponse;
       403: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
+    };
+  };
+  export type post_GrantBudgetOverride = {
+    method: "POST";
+    path: "/api/v1/budgets/{budget_id}/overrides";
+    requestFormat: "json";
+    parameters: {
+      path: { budget_id: string };
+
+      body: Schemas.GrantOverrideRequest;
+    };
+    responses: {
+      201: Schemas.GrantOverrideResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
       422: Schemas.ApiErrorResponse;
     };
   };
@@ -1468,6 +1915,86 @@ export namespace Endpoints {
       422: Schemas.ApiErrorResponse;
     };
   };
+  export type get_ListDiffNotes = {
+    method: "GET";
+    path: "/api/v1/cards/{card_id}/diff-notes";
+    requestFormat: "json";
+    parameters: {
+      query: Partial<{ status: string }>;
+      path: { card_id: string };
+    };
+    responses: {
+      200: Schemas.DiffNoteListResponse;
+      401: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
+    };
+  };
+  export type post_CreateDiffNote = {
+    method: "POST";
+    path: "/api/v1/cards/{card_id}/diff-notes";
+    requestFormat: "json";
+    parameters: {
+      path: { card_id: string };
+
+      body: Schemas.CreateDiffNoteRequest;
+    };
+    responses: {
+      201: Schemas.DiffNoteResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
+    };
+  };
+  export type post_SendDiffNotes = {
+    method: "POST";
+    path: "/api/v1/cards/{card_id}/diff-notes/send";
+    requestFormat: "json";
+    parameters: {
+      path: { card_id: string };
+    };
+    responses: {
+      200: Schemas.SentDiffNotesResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
+    };
+  };
+  export type delete_DeleteDiffNote = {
+    method: "DELETE";
+    path: "/api/v1/cards/{card_id}/diff-notes/{note_id}";
+    requestFormat: "json";
+    parameters: {
+      path: { card_id: string; note_id: string };
+    };
+    responses: {
+      204: unknown;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
+      409: Schemas.ApiErrorResponse;
+    };
+  };
+  export type patch_PatchDiffNote = {
+    method: "PATCH";
+    path: "/api/v1/cards/{card_id}/diff-notes/{note_id}";
+    requestFormat: "json";
+    parameters: {
+      path: { card_id: string; note_id: string };
+
+      body: Schemas.PatchDiffNoteRequest;
+    };
+    responses: {
+      200: Schemas.DiffNoteResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
+      409: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
+    };
+  };
   export type post_ExecuteCard = {
     method: "POST";
     path: "/api/v1/cards/{card_id}/executions";
@@ -1479,6 +2006,22 @@ export namespace Endpoints {
     };
     responses: {
       202: Schemas.ExecuteCardResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
+      409: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
+    };
+  };
+  export type post_FixCardCi = {
+    method: "POST";
+    path: "/api/v1/cards/{card_id}/fix-ci";
+    requestFormat: "json";
+    parameters: {
+      path: { card_id: string };
+    };
+    responses: {
+      202: Schemas.FixCiResponse;
       401: Schemas.ApiErrorResponse;
       403: Schemas.ApiErrorResponse;
       404: Schemas.ApiErrorResponse;
@@ -1547,6 +2090,24 @@ export namespace Endpoints {
       403: Schemas.ApiErrorResponse;
       404: Schemas.ApiErrorResponse;
       409: Schemas.ApiErrorResponse;
+    };
+  };
+  export type post_ChangeCardAgent = {
+    method: "POST";
+    path: "/api/v1/cards/{card_id}/routing/change";
+    requestFormat: "json";
+    parameters: {
+      path: { card_id: string };
+
+      body: Schemas.ChangeAgentRequest;
+    };
+    responses: {
+      200: Schemas.ChangedAgentResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
+      409: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
     };
   };
   export type get_ListCardSessions = {
@@ -1788,6 +2349,22 @@ export namespace Endpoints {
       422: Schemas.ApiErrorResponse;
       502: Schemas.ApiErrorResponse;
       503: Schemas.ApiErrorResponse;
+    };
+  };
+  export type post_ReceiveGithubWebhook = {
+    method: "POST";
+    path: "/api/v1/github/webhook";
+    requestFormat: "json";
+    parameters: {
+      body: string;
+    };
+    responses: {
+      200: Schemas.GithubWebhookResponse;
+      202: Schemas.GithubWebhookResponse;
+      400: Schemas.ApiErrorResponse;
+      401: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
+      413: Schemas.ApiErrorResponse;
     };
   };
   export type get_ListHarnesses = {
@@ -2198,39 +2775,44 @@ export namespace Endpoints {
     };
     responses: { 200: Schemas.GithubConnectionResponse; 401: Schemas.ApiErrorResponse; 404: Schemas.ApiErrorResponse };
   };
-  export type get_ListMyProviders = {
+  export type get_GetMyNotificationSettings = {
     method: "GET";
-    path: "/api/v1/me/providers";
+    path: "/api/v1/me/notifications";
     requestFormat: "json";
     parameters: never;
     responses: {
-      200: Array<Schemas.UserProviderResponse>;
+      200: Schemas.NotificationSettingsResponse;
       401: Schemas.ApiErrorResponse;
       403: Schemas.ApiErrorResponse;
     };
   };
-  export type put_PutMyProvider = {
+  export type put_SetMyNotificationSettings = {
     method: "PUT";
-    path: "/api/v1/me/providers/{kind}";
+    path: "/api/v1/me/notifications";
     requestFormat: "json";
     parameters: {
-      path: { kind: "anthropic" | "mistral" | "openai" | "google" | "openai_compatible" };
-
-      body: Schemas.PutUserProviderRequest;
+      body: Schemas.UpdateNotificationSettingsRequest;
     };
     responses: {
-      200: Schemas.UserProviderResponse;
+      200: Schemas.NotificationSettingsResponse;
       401: Schemas.ApiErrorResponse;
       403: Schemas.ApiErrorResponse;
       422: Schemas.ApiErrorResponse;
     };
   };
-  export type delete_DeleteMyProvider = {
+  export type get_ListMyProviders = {
+    method: "GET";
+    path: "/api/v1/me/providers";
+    requestFormat: "json";
+    parameters: never;
+    responses: { 200: Schemas.UserProviderListResponse; 401: Schemas.ApiErrorResponse; 403: Schemas.ApiErrorResponse };
+  };
+  export type delete_DeleteMyProviderKey = {
     method: "DELETE";
-    path: "/api/v1/me/providers/{kind}";
+    path: "/api/v1/me/providers/keys/{key_id}";
     requestFormat: "json";
     parameters: {
-      path: { kind: "anthropic" | "mistral" | "openai" | "google" | "openai_compatible" };
+      path: { key_id: string };
     };
     responses: {
       204: unknown;
@@ -2239,19 +2821,80 @@ export namespace Endpoints {
       404: Schemas.ApiErrorResponse;
     };
   };
-  export type post_TestMyProvider = {
-    method: "POST";
-    path: "/api/v1/me/providers/{kind}/test";
+  export type patch_UpdateMyProviderKey = {
+    method: "PATCH";
+    path: "/api/v1/me/providers/keys/{key_id}";
     requestFormat: "json";
     parameters: {
-      path: { kind: "anthropic" | "mistral" | "openai" | "google" | "openai_compatible" };
+      path: { key_id: string };
+
+      body: Schemas.UpdateKeyRequest;
     };
     responses: {
-      200: Schemas.TestUserProviderResponse;
+      200: Schemas.KeyResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
+    };
+  };
+  export type post_TestMyProviderKey = {
+    method: "POST";
+    path: "/api/v1/me/providers/keys/{key_id}/test";
+    requestFormat: "json";
+    parameters: {
+      path: { key_id: string };
+    };
+    responses: {
+      200: Schemas.TestKeyResponse;
       401: Schemas.ApiErrorResponse;
       403: Schemas.ApiErrorResponse;
       404: Schemas.ApiErrorResponse;
     };
+  };
+  export type post_AddMyProviderKey = {
+    method: "POST";
+    path: "/api/v1/me/providers/{kind}/keys";
+    requestFormat: "json";
+    parameters: {
+      path: { kind: "anthropic" | "mistral" | "openai" | "google" | "openai_compatible" };
+
+      body: Schemas.AddKeyRequest;
+    };
+    responses: {
+      201: Schemas.KeyResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
+    };
+  };
+  export type put_PutMyProviderPreferences = {
+    method: "PUT";
+    path: "/api/v1/me/providers/{kind}/preferences";
+    requestFormat: "json";
+    parameters: {
+      path: { kind: "anthropic" | "mistral" | "openai" | "google" | "openai_compatible" };
+
+      body: Schemas.PreferencesRequest;
+    };
+    responses: {
+      200: Schemas.PreferencesResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
+    };
+  };
+  export type put_PutMyProviderRouting = {
+    method: "PUT";
+    path: "/api/v1/me/providers/{kind}/routing";
+    requestFormat: "json";
+    parameters: {
+      path: { kind: "anthropic" | "mistral" | "openai" | "google" | "openai_compatible" };
+
+      body: Schemas.RoutingRequest;
+    };
+    responses: { 204: unknown; 401: Schemas.ApiErrorResponse; 403: Schemas.ApiErrorResponse };
   };
   export type get_ListMembers = {
     method: "GET";
@@ -2288,6 +2931,20 @@ export namespace Endpoints {
     parameters: never;
     responses: { 200: Schemas.ModelCatalogResponse; 401: Schemas.ApiErrorResponse; 403: Schemas.ApiErrorResponse };
   };
+  export type patch_UpdateModelPrice = {
+    method: "PATCH";
+    path: "/api/v1/models/price";
+    requestFormat: "json";
+    parameters: {
+      body: Schemas.UpdateModelPriceRequest;
+    };
+    responses: {
+      200: Schemas.ModelPriceResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
+    };
+  };
   export type get_GetAttachmentLimit = {
     method: "GET";
     path: "/api/v1/organization/attachment-limit";
@@ -2304,6 +2961,27 @@ export namespace Endpoints {
     };
     responses: {
       200: Schemas.AttachmentLimitResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
+    };
+  };
+  export type get_GetOrganizationCurrency = {
+    method: "GET";
+    path: "/api/v1/organization/currency";
+    requestFormat: "json";
+    parameters: never;
+    responses: { 200: Schemas.CurrencyResponse; 401: Schemas.ApiErrorResponse };
+  };
+  export type put_SetOrganizationCurrency = {
+    method: "PUT";
+    path: "/api/v1/organization/currency";
+    requestFormat: "json";
+    parameters: {
+      body: Schemas.SetCurrencyRequest;
+    };
+    responses: {
+      200: Schemas.CurrencyResponse;
       401: Schemas.ApiErrorResponse;
       403: Schemas.ApiErrorResponse;
       422: Schemas.ApiErrorResponse;
@@ -2420,28 +3098,12 @@ export namespace Endpoints {
     parameters: never;
     responses: { 200: Schemas.ProviderListResponse; 401: Schemas.ApiErrorResponse; 403: Schemas.ApiErrorResponse };
   };
-  export type put_PutProvider = {
-    method: "PUT";
-    path: "/api/v1/providers/{kind}";
-    requestFormat: "json";
-    parameters: {
-      path: { kind: "anthropic" | "mistral" | "openai" | "google" | "openai_compatible" };
-
-      body: Schemas.PutProviderRequest;
-    };
-    responses: {
-      200: Schemas.ProviderResponse;
-      401: Schemas.ApiErrorResponse;
-      403: Schemas.ApiErrorResponse;
-      422: Schemas.ApiErrorResponse;
-    };
-  };
-  export type delete_DeleteProvider = {
+  export type delete_DeleteProviderKey = {
     method: "DELETE";
-    path: "/api/v1/providers/{kind}";
+    path: "/api/v1/providers/keys/{key_id}";
     requestFormat: "json";
     parameters: {
-      path: { kind: "anthropic" | "mistral" | "openai" | "google" | "openai_compatible" };
+      path: { key_id: string };
     };
     responses: {
       204: unknown;
@@ -2450,19 +3112,63 @@ export namespace Endpoints {
       404: Schemas.ApiErrorResponse;
     };
   };
-  export type post_TestProvider = {
-    method: "POST";
-    path: "/api/v1/providers/{kind}/test";
+  export type patch_UpdateProviderKey = {
+    method: "PATCH";
+    path: "/api/v1/providers/keys/{key_id}";
     requestFormat: "json";
     parameters: {
-      path: { kind: "anthropic" | "mistral" | "openai" | "google" | "openai_compatible" };
+      path: { key_id: string };
+
+      body: Schemas.UpdateKeyRequest;
     };
     responses: {
-      200: Schemas.TestProviderResponse;
+      200: Schemas.KeyResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
+    };
+  };
+  export type post_TestProviderKey = {
+    method: "POST";
+    path: "/api/v1/providers/keys/{key_id}/test";
+    requestFormat: "json";
+    parameters: {
+      path: { key_id: string };
+    };
+    responses: {
+      200: Schemas.TestKeyResponse;
       401: Schemas.ApiErrorResponse;
       403: Schemas.ApiErrorResponse;
       404: Schemas.ApiErrorResponse;
     };
+  };
+  export type post_AddProviderKey = {
+    method: "POST";
+    path: "/api/v1/providers/{kind}/keys";
+    requestFormat: "json";
+    parameters: {
+      path: { kind: "anthropic" | "mistral" | "openai" | "google" | "openai_compatible" };
+
+      body: Schemas.AddKeyRequest;
+    };
+    responses: {
+      201: Schemas.KeyResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
+    };
+  };
+  export type put_PutProviderRouting = {
+    method: "PUT";
+    path: "/api/v1/providers/{kind}/routing";
+    requestFormat: "json";
+    parameters: {
+      path: { kind: "anthropic" | "mistral" | "openai" | "google" | "openai_compatible" };
+
+      body: Schemas.RoutingRequest;
+    };
+    responses: { 204: unknown; 401: Schemas.ApiErrorResponse; 403: Schemas.ApiErrorResponse };
   };
   export type get_ListRoutines = {
     method: "GET";
@@ -2642,7 +3348,7 @@ export namespace Endpoints {
       query: Partial<{
         limit: number;
         offset: number;
-        status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+        status: "queued" | "running" | "paused" | "succeeded" | "failed" | "cancelled";
         agent_id: string;
       }>;
     };
@@ -2678,6 +3384,24 @@ export namespace Endpoints {
       404: Schemas.ApiErrorResponse;
       409: Schemas.ApiErrorResponse;
     };
+  };
+  export type get_ListRunCheckpoints = {
+    method: "GET";
+    path: "/api/v1/runs/{run_id}/checkpoints";
+    requestFormat: "json";
+    parameters: {
+      path: { run_id: string };
+    };
+    responses: { 200: Schemas.CheckpointListResponse; 401: Schemas.ApiErrorResponse; 404: Schemas.ApiErrorResponse };
+  };
+  export type get_GetRunCheckpoint = {
+    method: "GET";
+    path: "/api/v1/runs/{run_id}/checkpoints/{seq}";
+    requestFormat: "json";
+    parameters: {
+      path: { run_id: string; seq: number };
+    };
+    responses: { 200: Schemas.CheckpointResponse; 401: Schemas.ApiErrorResponse; 404: Schemas.ApiErrorResponse };
   };
   export type get_ListRunEvents = {
     method: "GET";
@@ -2785,6 +3509,22 @@ export namespace Endpoints {
       401: Schemas.ApiErrorResponse;
       403: Schemas.ApiErrorResponse;
       404: Schemas.ApiErrorResponse;
+    };
+  };
+  export type post_ReceiveSlackInteraction = {
+    method: "POST";
+    path: "/api/v1/slack/interactions";
+    requestFormat: "form-url";
+    parameters: {
+      header: { "X-Slack-Request-Timestamp": string; "X-Slack-Signature": string };
+      body: string;
+    };
+    responses: {
+      200: unknown;
+      401: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
+      413: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
     };
   };
   export type get_ListSources = {
@@ -2902,6 +3642,17 @@ export namespace Endpoints {
       429: Schemas.ApiErrorResponse;
     };
   };
+  export type get_ListTeamAgentTemplates = {
+    method: "GET";
+    path: "/api/v1/team/agent-templates";
+    requestFormat: "json";
+    parameters: never;
+    responses: {
+      200: Schemas.TeamAgentTemplateListResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+    };
+  };
   export type get_ListTeamAgents = {
     method: "GET";
     path: "/api/v1/team/agents";
@@ -2923,6 +3674,22 @@ export namespace Endpoints {
       401: Schemas.ApiErrorResponse;
       403: Schemas.ApiErrorResponse;
       409: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
+    };
+  };
+  export type post_ImportTeamAgent = {
+    method: "POST";
+    path: "/api/v1/team/agents/import";
+    requestFormat: "json";
+    parameters: {
+      body: Schemas.AgentBundleDto;
+    };
+    responses: {
+      201: Schemas.TeamAgentResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      409: Schemas.ApiErrorResponse;
+      413: unknown;
       422: Schemas.ApiErrorResponse;
     };
   };
@@ -2958,6 +3725,20 @@ export namespace Endpoints {
       422: Schemas.ApiErrorResponse;
     };
   };
+  export type get_ExportTeamAgent = {
+    method: "GET";
+    path: "/api/v1/team/agents/{agent_id}/export";
+    requestFormat: "json";
+    parameters: {
+      path: { agent_id: string };
+    };
+    responses: {
+      200: Schemas.AgentBundleDto;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
+    };
+  };
   export type get_GetTeamAgentIdentity = {
     method: "GET";
     path: "/api/v1/team/agents/{agent_id}/identity";
@@ -2970,6 +3751,37 @@ export namespace Endpoints {
       401: Schemas.ApiErrorResponse;
       403: Schemas.ApiErrorResponse;
       404: Schemas.ApiErrorResponse;
+    };
+  };
+  export type get_GetTeamAgentMemory = {
+    method: "GET";
+    path: "/api/v1/team/agents/{agent_id}/memory";
+    requestFormat: "json";
+    parameters: {
+      path: { agent_id: string };
+    };
+    responses: {
+      200: Schemas.TeamAgentMemoryResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
+    };
+  };
+  export type put_ReplaceTeamAgentMemory = {
+    method: "PUT";
+    path: "/api/v1/team/agents/{agent_id}/memory";
+    requestFormat: "json";
+    parameters: {
+      path: { agent_id: string };
+
+      body: Schemas.ReplaceTeamAgentMemoryRequest;
+    };
+    responses: {
+      200: Schemas.TeamAgentMemoryResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
     };
   };
   export type get_ListTeamAgentRevisions = {
@@ -2999,6 +3811,42 @@ export namespace Endpoints {
       403: Schemas.ApiErrorResponse;
       404: Schemas.ApiErrorResponse;
       422: Schemas.ApiErrorResponse;
+    };
+  };
+  export type get_ListApiTokens = {
+    method: "GET";
+    path: "/api/v1/tokens";
+    requestFormat: "json";
+    parameters: never;
+    responses: { 200: Schemas.TokenListResponse; 401: Schemas.ApiErrorResponse; 403: Schemas.ApiErrorResponse };
+  };
+  export type post_CreateApiToken = {
+    method: "POST";
+    path: "/api/v1/tokens";
+    requestFormat: "json";
+    parameters: {
+      body: Schemas.CreateTokenRequest;
+    };
+    responses: {
+      201: Schemas.CreatedTokenResponse;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      409: Schemas.ApiErrorResponse;
+      422: Schemas.ApiErrorResponse;
+    };
+  };
+  export type delete_RevokeApiToken = {
+    method: "DELETE";
+    path: "/api/v1/tokens/{token_id}";
+    requestFormat: "json";
+    parameters: {
+      path: { token_id: string };
+    };
+    responses: {
+      204: unknown;
+      401: Schemas.ApiErrorResponse;
+      403: Schemas.ApiErrorResponse;
+      404: Schemas.ApiErrorResponse;
     };
   };
   export type post_CreateTranscription = {
@@ -3034,6 +3882,13 @@ export namespace Endpoints {
       422: Schemas.ApiErrorResponse;
     };
   };
+  export type get_GetVersion = {
+    method: "GET";
+    path: "/api/v1/version";
+    requestFormat: "json";
+    parameters: never;
+    responses: { 200: Schemas.VersionResponse };
+  };
   export type get_GetLiveness = {
     method: "GET";
     path: "/health/live";
@@ -3055,7 +3910,7 @@ export namespace Endpoints {
     parameters: {
       path: { token: string };
     };
-    responses: { 202: Schemas.RoutineRunResponse; 404: Schemas.ApiErrorResponse };
+    responses: { 202: Schemas.RoutineRunResponse; 404: Schemas.ApiErrorResponse; 429: Schemas.ApiErrorResponse };
   };
   export type post_ReceiveSourceEvent = {
     method: "POST";
@@ -3082,21 +3937,27 @@ export namespace Endpoints {
 export type EndpointByMethod = {
   get: {
     "/api/v1/agents": Endpoints.get_ListAgents;
+    "/api/v1/analytics/cards": Endpoints.get_GetCardFlow;
     "/api/v1/analytics/costs": Endpoints.get_GetCosts;
     "/api/v1/analytics/costs/agents": Endpoints.get_ListAgentCosts;
     "/api/v1/analytics/costs/days": Endpoints.get_ListDayCosts;
+    "/api/v1/analytics/costs/models": Endpoints.get_ListModelCosts;
     "/api/v1/analytics/costs/projects": Endpoints.get_ListProjectCosts;
     "/api/v1/analytics/costs/tasks": Endpoints.get_ListTaskCosts;
     "/api/v1/analytics/costs/users": Endpoints.get_ListUserCosts;
+    "/api/v1/approval-envelopes": Endpoints.get_ListApprovalEnvelopes;
     "/api/v1/approvals": Endpoints.get_ListApprovals;
     "/api/v1/approvals/{approval_id}": Endpoints.get_GetApproval;
     "/api/v1/artifacts": Endpoints.get_ListArtifacts;
     "/api/v1/artifacts/{artifact_id}": Endpoints.get_GetArtifact;
     "/api/v1/attachments/{attachment_id}/content": Endpoints.get_GetAttachmentContent;
     "/api/v1/audit/events": Endpoints.get_ListAuditEvents;
+    "/api/v1/audit/summary": Endpoints.get_GetAuditSummary;
+    "/api/v1/auth/config": Endpoints.get_GetAuthConfig;
     "/api/v1/budgets": Endpoints.get_ListBudgets;
     "/api/v1/cards": Endpoints.get_ListCards;
     "/api/v1/cards/{card_id}": Endpoints.get_GetCard;
+    "/api/v1/cards/{card_id}/diff-notes": Endpoints.get_ListDiffNotes;
     "/api/v1/cards/{card_id}/integration-actions": Endpoints.get_ListCardIntegrationActions;
     "/api/v1/cards/{card_id}/sessions": Endpoints.get_ListCardSessions;
     "/api/v1/clients": Endpoints.get_ListClients;
@@ -3115,11 +3976,13 @@ export type EndpointByMethod = {
     "/api/v1/me": Endpoints.get_GetMe;
     "/api/v1/me/github": Endpoints.get_GetMyGithubConnection;
     "/api/v1/me/github/authorize": Endpoints.get_GetMyGithubAuthorizeUrl;
+    "/api/v1/me/notifications": Endpoints.get_GetMyNotificationSettings;
     "/api/v1/me/providers": Endpoints.get_ListMyProviders;
     "/api/v1/members": Endpoints.get_ListMembers;
     "/api/v1/model-assignments": Endpoints.get_GetModelAssignments;
     "/api/v1/models": Endpoints.get_ListModels;
     "/api/v1/organization/attachment-limit": Endpoints.get_GetAttachmentLimit;
+    "/api/v1/organization/currency": Endpoints.get_GetOrganizationCurrency;
     "/api/v1/organization/default-agent": Endpoints.get_GetDefaultAgent;
     "/api/v1/projects": Endpoints.get_ListProjects;
     "/api/v1/projects/{project_id}": Endpoints.get_GetProject;
@@ -3132,6 +3995,8 @@ export type EndpointByMethod = {
     "/api/v1/runs": Endpoints.get_ListRuns;
     "/api/v1/runs/active": Endpoints.get_ListActiveRuns;
     "/api/v1/runs/{run_id}": Endpoints.get_GetRun;
+    "/api/v1/runs/{run_id}/checkpoints": Endpoints.get_ListRunCheckpoints;
+    "/api/v1/runs/{run_id}/checkpoints/{seq}": Endpoints.get_GetRunCheckpoint;
     "/api/v1/runs/{run_id}/events": Endpoints.get_ListRunEvents;
     "/api/v1/runs/{run_id}/integration-actions": Endpoints.get_ListRunIntegrationActions;
     "/api/v1/runs/{run_id}/timeline": Endpoints.get_GetRunTimeline;
@@ -3140,23 +4005,34 @@ export type EndpointByMethod = {
     "/api/v1/sources": Endpoints.get_ListSources;
     "/api/v1/sources/{source_id}": Endpoints.get_GetSource;
     "/api/v1/sources/{source_id}/events": Endpoints.get_ListSourceEvents;
+    "/api/v1/team/agent-templates": Endpoints.get_ListTeamAgentTemplates;
     "/api/v1/team/agents": Endpoints.get_ListTeamAgents;
     "/api/v1/team/agents/{agent_id}": Endpoints.get_GetTeamAgent;
+    "/api/v1/team/agents/{agent_id}/export": Endpoints.get_ExportTeamAgent;
     "/api/v1/team/agents/{agent_id}/identity": Endpoints.get_GetTeamAgentIdentity;
+    "/api/v1/team/agents/{agent_id}/memory": Endpoints.get_GetTeamAgentMemory;
     "/api/v1/team/agents/{agent_id}/revisions": Endpoints.get_ListTeamAgentRevisions;
+    "/api/v1/tokens": Endpoints.get_ListApiTokens;
+    "/api/v1/version": Endpoints.get_GetVersion;
     "/health/live": Endpoints.get_GetLiveness;
     "/health/ready": Endpoints.get_GetReadiness;
   };
   post: {
+    "/api/v1/approval-envelopes": Endpoints.post_CreateApprovalEnvelope;
     "/api/v1/approvals/{approval_id}/decide": Endpoints.post_DecideApproval;
     "/api/v1/attachments": Endpoints.post_UploadAttachment;
+    "/api/v1/budgets/{budget_id}/overrides": Endpoints.post_GrantBudgetOverride;
     "/api/v1/cards": Endpoints.post_CreateCard;
     "/api/v1/cards/{card_id}/agent-runs": Endpoints.post_RunCardAgent;
     "/api/v1/cards/{card_id}/comments": Endpoints.post_CommentCard;
+    "/api/v1/cards/{card_id}/diff-notes": Endpoints.post_CreateDiffNote;
+    "/api/v1/cards/{card_id}/diff-notes/send": Endpoints.post_SendDiffNotes;
     "/api/v1/cards/{card_id}/executions": Endpoints.post_ExecuteCard;
+    "/api/v1/cards/{card_id}/fix-ci": Endpoints.post_FixCardCi;
     "/api/v1/cards/{card_id}/interrupt": Endpoints.post_InterruptCard;
     "/api/v1/cards/{card_id}/interventions": Endpoints.post_InterveneCard;
     "/api/v1/cards/{card_id}/move": Endpoints.post_MoveCard;
+    "/api/v1/cards/{card_id}/routing/change": Endpoints.post_ChangeCardAgent;
     "/api/v1/cards/{card_id}/sessions/{session_id}/close": Endpoints.post_CloseCardSession;
     "/api/v1/cards/{card_id}/sessions/{session_id}/integrate": Endpoints.post_IntegrateCardSession;
     "/api/v1/cards/{card_id}/sessions/{session_id}/review": Endpoints.post_ReviewCardSession;
@@ -3165,6 +4041,7 @@ export type EndpointByMethod = {
     "/api/v1/conversations": Endpoints.post_CreateConversation;
     "/api/v1/conversations/{id}/messages": Endpoints.post_SendConversationMessage;
     "/api/v1/documents/text": Endpoints.post_ReadDocument;
+    "/api/v1/github/webhook": Endpoints.post_ReceiveGithubWebhook;
     "/api/v1/inbox/read": Endpoints.post_MarkInboxRead;
     "/api/v1/integration-actions/{id}/revert": Endpoints.post_RevertIntegrationAction;
     "/api/v1/integration-instances/{id}/check": Endpoints.post_CheckIntegrationInstance;
@@ -3176,10 +4053,12 @@ export type EndpointByMethod = {
     "/api/v1/mcp-connectors/{connector_id}/authorize": Endpoints.post_AuthorizeMcpConnector;
     "/api/v1/mcp-connectors/{connector_id}/test": Endpoints.post_TestMcpConnector;
     "/api/v1/me/github/callback": Endpoints.post_ConnectMyGithub;
-    "/api/v1/me/providers/{kind}/test": Endpoints.post_TestMyProvider;
+    "/api/v1/me/providers/keys/{key_id}/test": Endpoints.post_TestMyProviderKey;
+    "/api/v1/me/providers/{kind}/keys": Endpoints.post_AddMyProviderKey;
     "/api/v1/projects": Endpoints.post_CreateProject;
     "/api/v1/projects/{project_id}/worksites": Endpoints.post_LaunchWorksites;
-    "/api/v1/providers/{kind}/test": Endpoints.post_TestProvider;
+    "/api/v1/providers/keys/{key_id}/test": Endpoints.post_TestProviderKey;
+    "/api/v1/providers/{kind}/keys": Endpoints.post_AddProviderKey;
     "/api/v1/routines": Endpoints.post_CreateRoutine;
     "/api/v1/routines/{routine_id}/archive": Endpoints.post_ArchiveRoutine;
     "/api/v1/routines/{routine_id}/launch": Endpoints.post_LaunchRoutine;
@@ -3188,47 +4067,61 @@ export type EndpointByMethod = {
     "/api/v1/runs/{run_id}/cancel": Endpoints.post_CancelRun;
     "/api/v1/skills": Endpoints.post_CreateSkill;
     "/api/v1/skills/{skill_id}/archive": Endpoints.post_ArchiveSkill;
+    "/api/v1/slack/interactions": Endpoints.post_ReceiveSlackInteraction;
     "/api/v1/sources": Endpoints.post_CreateSource;
     "/api/v1/sources/{source_id}/archive": Endpoints.post_ArchiveSource;
     "/api/v1/sources/{source_id}/rotate-token": Endpoints.post_RotateSourceToken;
     "/api/v1/sources/{source_id}/test": Endpoints.post_TestSource;
     "/api/v1/team/agents": Endpoints.post_CreateTeamAgent;
+    "/api/v1/team/agents/import": Endpoints.post_ImportTeamAgent;
     "/api/v1/team/agents/{agent_id}/revisions/{revision}/restore": Endpoints.post_RestoreTeamAgentRevision;
+    "/api/v1/tokens": Endpoints.post_CreateApiToken;
     "/api/v1/transcriptions": Endpoints.post_CreateTranscription;
     "/api/v1/transcripts": Endpoints.post_SubmitTranscript;
     "/hooks/routines/{token}": Endpoints.post_TriggerRoutine;
     "/hooks/sources/{token}": Endpoints.post_ReceiveSourceEvent;
   };
   delete: {
+    "/api/v1/approval-envelopes/{envelope_id}": Endpoints.delete_RevokeApprovalEnvelope;
     "/api/v1/attachments/{attachment_id}": Endpoints.delete_DeleteAttachment;
     "/api/v1/cards/{card_id}": Endpoints.delete_DeleteCard;
+    "/api/v1/cards/{card_id}/diff-notes/{note_id}": Endpoints.delete_DeleteDiffNote;
     "/api/v1/integration-instances/{id}": Endpoints.delete_ArchiveIntegrationInstance;
     "/api/v1/integrations/github": Endpoints.delete_DisconnectGithub;
     "/api/v1/integrations/github/app": Endpoints.delete_DeleteGithubApp;
     "/api/v1/mcp-connectors/{connector_id}/connection": Endpoints.delete_DisconnectMcpConnector;
     "/api/v1/me/github": Endpoints.delete_DisconnectMyGithub;
     "/api/v1/me/github/token": Endpoints.delete_DeleteMyGithubToken;
-    "/api/v1/me/providers/{kind}": Endpoints.delete_DeleteMyProvider;
-    "/api/v1/providers/{kind}": Endpoints.delete_DeleteProvider;
+    "/api/v1/me/providers/keys/{key_id}": Endpoints.delete_DeleteMyProviderKey;
+    "/api/v1/providers/keys/{key_id}": Endpoints.delete_DeleteProviderKey;
     "/api/v1/routines/{routine_id}/triggers/{trigger_id}": Endpoints.delete_RemoveRoutineTrigger;
+    "/api/v1/tokens/{token_id}": Endpoints.delete_RevokeApiToken;
   };
   put: {
     "/api/v1/budgets": Endpoints.put_SaveBudgets;
     "/api/v1/me/github/token": Endpoints.put_PutMyGithubToken;
-    "/api/v1/me/providers/{kind}": Endpoints.put_PutMyProvider;
+    "/api/v1/me/notifications": Endpoints.put_SetMyNotificationSettings;
+    "/api/v1/me/providers/{kind}/preferences": Endpoints.put_PutMyProviderPreferences;
+    "/api/v1/me/providers/{kind}/routing": Endpoints.put_PutMyProviderRouting;
     "/api/v1/model-assignments": Endpoints.put_PutModelAssignments;
     "/api/v1/organization/attachment-limit": Endpoints.put_SetAttachmentLimit;
+    "/api/v1/organization/currency": Endpoints.put_SetOrganizationCurrency;
     "/api/v1/organization/default-agent": Endpoints.put_SetDefaultAgent;
-    "/api/v1/providers/{kind}": Endpoints.put_PutProvider;
+    "/api/v1/providers/{kind}/routing": Endpoints.put_PutProviderRouting;
+    "/api/v1/team/agents/{agent_id}/memory": Endpoints.put_ReplaceTeamAgentMemory;
   };
   patch: {
     "/api/v1/cards/{card_id}": Endpoints.patch_PatchCard;
+    "/api/v1/cards/{card_id}/diff-notes/{note_id}": Endpoints.patch_PatchDiffNote;
     "/api/v1/clients/{client_id}": Endpoints.patch_UpdateClient;
     "/api/v1/conversations/{id}": Endpoints.patch_UpdateConversation;
     "/api/v1/integration-instances/{id}": Endpoints.patch_UpdateIntegrationInstance;
     "/api/v1/mcp-connectors/{connector_id}": Endpoints.patch_UpdateMcpConnector;
     "/api/v1/me/github/token": Endpoints.patch_SetMyGithubTokenActive;
+    "/api/v1/me/providers/keys/{key_id}": Endpoints.patch_UpdateMyProviderKey;
+    "/api/v1/models/price": Endpoints.patch_UpdateModelPrice;
     "/api/v1/projects/{project_id}": Endpoints.patch_UpdateProject;
+    "/api/v1/providers/keys/{key_id}": Endpoints.patch_UpdateProviderKey;
     "/api/v1/routines/{routine_id}": Endpoints.patch_UpdateRoutine;
     "/api/v1/routines/{routine_id}/triggers/{trigger_id}": Endpoints.patch_UpdateRoutineTrigger;
     "/api/v1/skills/{skill_id}": Endpoints.patch_UpdateSkill;

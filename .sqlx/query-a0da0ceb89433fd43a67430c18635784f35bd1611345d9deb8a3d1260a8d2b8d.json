@@ -1,0 +1,48 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT count(*) FILTER (WHERE o.kind = 'approval.decided'\n                                      AND o.envelope->'payload'->>'status' IN ('approved', 'rejected'))\n                       AS \"decided!\",\n                   count(*) FILTER (WHERE o.kind = 'approval.decided'\n                                      AND o.envelope->'payload'->>'status' = 'rejected')\n                       AS \"rejected!\",\n                   count(*) FILTER (WHERE o.kind = 'approval.requested') AS \"requested!\",\n                   (SELECT count(*) FROM runs r\n                    JOIN agent_tasks t ON t.run_id = r.id AND t.organization_id = r.organization_id\n                    WHERE r.organization_id = $1 AND r.created_at >= $2 AND r.created_at < $3)\n                       AS \"runs_total!\",\n                   (SELECT count(*) FROM runs r\n                    JOIN agent_tasks t ON t.run_id = r.id AND t.organization_id = r.organization_id\n                    WHERE r.organization_id = $1 AND r.created_at >= $2 AND r.created_at < $3\n                      AND NOT t.allow_writes) AS \"runs_read_only!\"\n            FROM outbox_events o\n            WHERE o.organization_id = $1 AND o.topic = 'approvals'\n              AND o.created_at >= $2 AND o.created_at < $3\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "decided!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "rejected!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "requested!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "runs_total!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 4,
+        "name": "runs_read_only!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "a0da0ceb89433fd43a67430c18635784f35bd1611345d9deb8a3d1260a8d2b8d"
+}

@@ -127,12 +127,40 @@ mod tests {
             parse_line(r#"{"type":"matos","event":"pushed","sha":"abc123"}"#),
             Some(TaskLine::Matos(TaskMarker::Pushed {
                 sha: "abc123".into(),
-                repository: None
+                repository: None,
+                files: Vec::new(),
+                more: 0
             }))
         );
         assert_eq!(
             parse_line(r#"{"type":"matos","event":"no_changes"}"#),
             Some(TaskLine::Matos(TaskMarker::NoChanges))
+        );
+    }
+
+    #[test]
+    fn the_checkpoint_markers_are_parsed() {
+        assert_eq!(
+            parse_line(r#"{"type":"matos","event":"checkpoint_chunk","seq":2,"data":"YQ=="}"#),
+            Some(TaskLine::Matos(TaskMarker::CheckpointChunk {
+                seq: 2,
+                data: "YQ==".into()
+            }))
+        );
+        assert_eq!(
+            parse_line(
+                r#"{"type":"matos","event":"checkpoint_end","seq":2,"tool":"Bash","files":["a b.txt"],"insertions":3,"deletions":1,"sha256":"ab","bytes":1,"truncated":true}"#
+            ),
+            Some(TaskLine::Matos(TaskMarker::CheckpointEnd {
+                seq: 2,
+                tool: "Bash".into(),
+                files: vec!["a b.txt".into()],
+                insertions: 3,
+                deletions: 1,
+                sha256: "ab".into(),
+                bytes: 1,
+                truncated: true
+            }))
         );
     }
 
@@ -151,7 +179,9 @@ mod tests {
             Some(TaskLine::Matos(TaskMarker::Quality {
                 lint: QualityStatus::Failed,
                 excerpt: Some("a\nb".into()),
-                repository: None
+                repository: None,
+                test: None,
+                test_excerpt: None
             }))
         );
         assert_eq!(
@@ -159,8 +189,48 @@ mod tests {
             Some(TaskLine::Matos(TaskMarker::Quality {
                 lint: QualityStatus::NotRun,
                 excerpt: None,
-                repository: None
+                repository: None,
+                test: None,
+                test_excerpt: None
             }))
+        );
+        assert_eq!(
+            parse_line(
+                r#"{"type":"matos","event":"quality","lint":"passed","test":"failed","test_excerpt":"x"}"#
+            ),
+            Some(TaskLine::Matos(TaskMarker::Quality {
+                lint: QualityStatus::Passed,
+                excerpt: None,
+                repository: None,
+                test: Some(QualityStatus::Failed),
+                test_excerpt: Some("x".into())
+            }))
+        );
+        assert_eq!(
+            parse_line(r#"{"type":"matos","event":"setup","status":"failed","excerpt":"e"}"#),
+            Some(TaskLine::Matos(TaskMarker::Setup {
+                status: QualityStatus::Failed,
+                excerpt: Some("e".into())
+            }))
+        );
+    }
+
+    #[test]
+    fn the_memory_marker_is_parsed() {
+        assert_eq!(
+            parse_line(
+                r#"{"type":"matos","event":"memory","facts":["Tests : `make test`","Le \"main\" est protégé"]}"#
+            ),
+            Some(TaskLine::Matos(TaskMarker::Memory {
+                facts: vec![
+                    "Tests : `make test`".into(),
+                    "Le \"main\" est protégé".into()
+                ]
+            }))
+        );
+        assert_eq!(
+            parse_line(r#"{"type":"matos","event":"memory"}"#),
+            Some(TaskLine::Matos(TaskMarker::Memory { facts: vec![] }))
         );
     }
 

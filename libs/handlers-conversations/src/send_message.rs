@@ -8,19 +8,27 @@ use axum::{
 use axum_extra::routing::TypedPath;
 use chrono::{DateTime, Utc};
 use futures_util::{Stream, stream};
-use matos_common::{ConversationId, CoreError};
-use matos_core::domain::{
-    authorization::Subject,
-    conversation::{
-        CAPTAIN_AGENT, MessageStatus,
-        service::TurnOutcome,
-        turn::{
-            CaptainRuntime, TurnEnd, TurnError, TurnEvent, TurnLimits, TurnRequest, TurnSink,
-            TurnState,
+use matos_common::{CardId, ConversationId, CoreError};
+use matos_core::{
+    MatosUseCase,
+    domain::{
+        attachment::ports::FileReaders,
+        authorization::Subject,
+        budget::{ReservationStatus, reservation::estimate},
+        card::edit::EditCard,
+        client::links::Change,
+        conversation::{
+            CAPTAIN_AGENT, MessageStatus,
+            service::TurnOutcome,
+            turn::{
+                CaptainRuntime, TurnEnd, TurnError, TurnEvent, TurnLimits, TurnRequest, TurnSink,
+                TurnState,
+            },
         },
+        delegation::{delegate_to_mcp, ports::TokenExchanger},
+        execution::ports::CodeHost,
+        provider::KeyRefusal,
     },
-    delegation::{delegate_to_mcp, ports::TokenExchanger},
-    execution::ports::CodeHost,
 };
 use matos_handlers::{ApiError, Caller};
 use serde::Deserialize;
@@ -38,14 +46,36 @@ pub struct MessagesPath {
     pub id: ConversationId,
 }
 
-struct ChannelSink(mpsc::Sender<Event>);
+struct ChannelSink {
+    sender: mpsc::Sender<Event>,
+    usecase: MatosUseCase,
+    member: Subject,
+    repositories: Vec<String>,
+}
 
 impl ChannelSink {
     async fn send(&self, name: &str, data: &Value) -> bool {
         match Event::default().event(name).json_data(data) {
-            Ok(event) => self.0.send(event).await.is_ok(),
+            Ok(event) => self.sender.send(event).await.is_ok(),
             Err(_) => true,
         }
+    }
+
+    async fn open_repositories(&self, card_id: CardId) -> Result<(), CoreError> {
+        if self.repositories.is_empty() {
+            return Ok(());
+        }
+        let card = self
+            .usecase
+            .card_detail(self.member.clone(), card_id)
+            .await?
+            .card;
+        let mut edit = EditCard::new(card.version);
+        edit.repositories = Change::Set(self.repositories.clone());
+        self.usecase
+            .edit_card(self.member.clone(), card_id, edit)
+            .await
+            .map(|_| ())
     }
 }
 
@@ -85,6 +115,9 @@ impl TurnSink for ChannelSink {
                 .await
             }
             TurnEvent::Card(card) => {
+                if let Err(error) = self.open_repositories(CardId(card.card_id)).await {
+                    tracing::error!(%error, card = %card.card_id, "the proposed card did not get the repositories of the conversation");
+                }
                 self.send(
                     "card",
                     &json!({ "card_id": card.card_id, "title": card.title }),
@@ -109,6 +142,13 @@ fn refusal(error: TurnError) -> ApiError {
             code: "captain_not_configured",
             message: "no model serves the Captain: choose one in Settings > Models".into(),
         },
+        TurnError::Refused(refusal) => ApiError::ConflictCode {
+            code: match refusal {
+                KeyRefusal::TokenOnly => "captain_needs_api_key",
+                KeyRefusal::AccountUnusable => "captain_account_unusable",
+            },
+            message: refusal.message().into(),
+        },
         TurnError::Core(error) => error.into(),
     }
 }
@@ -130,14 +170,14 @@ fn refusal(error: TurnError) -> ApiError {
         (status = 401, description = "Missing or invalid token", body = matos_handlers::errors::ApiErrorResponse),
         (status = 403, description = "Agents may not use conversations", body = matos_handlers::errors::ApiErrorResponse),
         (status = 404, description = "No such conversation for the caller", body = matos_handlers::errors::ApiErrorResponse),
-        (status = 409, description = "turn_in_progress, conversation_full, captain_not_configured or captain_unavailable", body = matos_handlers::errors::ApiErrorResponse),
-        (status = 422, description = "Empty or oversized message, archived conversation, or nothing to answer", body = matos_handlers::errors::ApiErrorResponse),
+        (status = 409, description = "turn_in_progress, conversation_full, captain_not_configured, captain_needs_api_key (its provider is only connected with a Claude Code token), captain_account_unusable (the account chosen for it was removed, disabled or belongs to someone else) or captain_unavailable", body = matos_handlers::errors::ApiErrorResponse),
+        (status = 422, description = "Empty or oversized message, archived conversation, nothing to answer, or files that are not free PDF, audio or video uploads of the caller", body = matos_handlers::errors::ApiErrorResponse),
     ),
     security(("bearer_auth" = []))
 )]
-pub async fn handler<R, H, X>(
+pub async fn handler<R, H, X, D>(
     MessagesPath { id }: MessagesPath,
-    State(state): State<ConversationsState<R, H, X>>,
+    State(state): State<ConversationsState<R, H, X, D>>,
     Extension(caller): Extension<Caller>,
     Json(request): Json<SendMessageRequest>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError>
@@ -145,8 +185,10 @@ where
     R: CaptainRuntime + 'static,
     H: CodeHost + 'static,
     X: TokenExchanger + 'static,
+    D: FileReaders + 'static,
 {
     let subject = caller.subject();
+    let message = request.into_message()?;
     state
         .usecase
         .check_conversation_writable(subject.clone(), id)
@@ -155,7 +197,7 @@ where
         .usecase
         .captain_target(subject.clone())
         .await?
-        .ok_or_else(|| refusal(TurnError::NotConfigured))?;
+        .map_err(|missing| refusal(missing.into()))?;
     let exchanger = state
         .exchanger
         .clone()
@@ -165,7 +207,7 @@ where
         })?;
     let started = state
         .usecase
-        .start_conversation_turn(subject.clone(), id, request.message)
+        .start_conversation_turn(subject.clone(), id, message)
         .await
         .map_err(refusal)?;
     let delegated = match delegate_to_mcp(
@@ -197,6 +239,8 @@ where
     let turn = TurnRequest {
         target,
         history: started.history,
+        repositories: started.conversation.repositories.as_slice().to_vec(),
+        documents: started.documents,
         mcp_token: delegated.token,
         traceparent: None,
         limits: TurnLimits::default(),
@@ -225,8 +269,8 @@ struct Finished {
     closing: Closing,
 }
 
-async fn run_turn<R, H, X>(
-    state: ConversationsState<R, H, X>,
+async fn run_turn<R, H, X, D>(
+    state: ConversationsState<R, H, X, D>,
     subject: Subject,
     id: ConversationId,
     leased_at: DateTime<Utc>,
@@ -236,6 +280,69 @@ async fn run_turn<R, H, X>(
     R: CaptainRuntime + 'static,
     H: CodeHost + 'static,
     X: TokenExchanger + 'static,
+    D: FileReaders + 'static,
+{
+    let history_bytes: usize = turn.history.iter().map(|message| message.text.len()).sum();
+    let estimate = estimate(
+        &state
+            .prices
+            .price_of(turn.target.model.provider, &turn.target.model.model)
+            .pricing,
+        history_bytes,
+        turn.limits.max_output_tokens,
+    );
+    let mut reservation_id = None;
+    let held = match state
+        .usecase
+        .reserve_for_conversation(subject.organization_id, id, estimate)
+        .await
+    {
+        Ok(reservation) => {
+            reservation_id = Some(reservation.id);
+            match reservation.status {
+                ReservationStatus::Reserved => None,
+                _ => Some(Closing::BudgetSpent(
+                    "the monthly budget of the organization is spent".into(),
+                )),
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%error, "the budget could not be read, the turn is refused");
+            Some(Closing::Failed(error))
+        }
+    };
+    let finished = if let Some(closing) = held {
+        Finished {
+            state: TurnState::default(),
+            status: MessageStatus::Failed,
+            closing,
+        }
+    } else {
+        run_worker(&state, &subject, id, &turn, &sender).await
+    };
+    let outcome = TurnOutcome {
+        content: finished.state.content(),
+        status: finished.status,
+        usage: finished.state.usage.clone(),
+        cost_micros: finished.state.cost_micros,
+        model: turn.target.model.clone(),
+        reservation_id,
+    };
+    close_turn(state, subject, id, leased_at, outcome, finished, sender).await
+}
+
+async fn run_worker<R, H, X, D>(
+    state: &ConversationsState<R, H, X, D>,
+    subject: &Subject,
+    id: ConversationId,
+    turn: &TurnRequest,
+    sender: &mpsc::Sender<Event>,
+) -> Finished
+where
+    R: CaptainRuntime + 'static,
+    H: CodeHost + 'static,
+    X: TokenExchanger + 'static,
+    D: FileReaders + 'static,
 {
     let worker = tokio::spawn(execute(
         state.clone(),
@@ -243,7 +350,7 @@ async fn run_turn<R, H, X>(
         turn.clone(),
         sender.clone(),
     ));
-    let finished = match worker.await {
+    match worker.await {
         Ok(finished) => finished,
         Err(join) => {
             tracing::error!(%join, conversation = %id, "the Captain's turn crashed");
@@ -253,14 +360,18 @@ async fn run_turn<R, H, X>(
                 closing: Closing::Failed(CoreError::Internal("the turn crashed".into())),
             }
         }
-    };
-    let outcome = TurnOutcome {
-        content: finished.state.content(),
-        status: finished.status,
-        usage: finished.state.usage.clone(),
-        cost_micros: finished.state.cost_micros,
-        model: turn.target.model.clone(),
-    };
+    }
+}
+
+async fn close_turn<R, H, X, D>(
+    state: ConversationsState<R, H, X, D>,
+    subject: Subject,
+    id: ConversationId,
+    leased_at: DateTime<Utc>,
+    outcome: TurnOutcome,
+    finished: Finished,
+    sender: mpsc::Sender<Event>,
+) {
     let stored = state
         .usecase
         .finish_conversation_turn(subject, id, leased_at, outcome)
@@ -283,6 +394,7 @@ async fn run_turn<R, H, X>(
             let message: String = error.to_string().chars().take(ERROR_MAX_CHARS).collect();
             error_event("provider_error", &message)
         }
+        (Closing::BudgetSpent(message), Ok(())) => error_event("budget_spent", &message),
         (Closing::TimedOut, Ok(())) => error_event(
             "turn_timeout",
             "the Captain took too long to answer; what it produced is kept",
@@ -293,8 +405,8 @@ async fn run_turn<R, H, X>(
     }
 }
 
-async fn execute<R, H, X>(
-    state: ConversationsState<R, H, X>,
+async fn execute<R, H, X, D>(
+    state: ConversationsState<R, H, X, D>,
     subject: Subject,
     turn: TurnRequest,
     sender: mpsc::Sender<Event>,
@@ -303,15 +415,24 @@ where
     R: CaptainRuntime + 'static,
     H: CodeHost + 'static,
     X: TokenExchanger + 'static,
+    D: FileReaders + 'static,
 {
-    let sink = ChannelSink(sender);
+    let sink = ChannelSink {
+        sender,
+        usecase: state.usecase.clone(),
+        member: subject.clone(),
+        repositories: turn.repositories.clone(),
+    };
     let tools = ApiTools {
         usecase: state.usecase.clone(),
         code_host: state.code_host.clone(),
         subject: Subject {
             actor: Some(CAPTAIN_AGENT.to_owned()),
-            ..subject
+            ..subject.clone()
         },
+        member: subject,
+        documents: turn.documents.clone(),
+        readers: state.readers.clone(),
     };
     let mut turn_state = TurnState::default();
     let result = tokio::time::timeout(
@@ -344,6 +465,7 @@ enum Closing {
     Done,
     Silent,
     TimedOut,
+    BudgetSpent(String),
     Failed(CoreError),
 }
 

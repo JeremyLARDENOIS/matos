@@ -245,13 +245,21 @@ async fn fixture_as(github: Github, actor: Option<&str>) -> Option<Fixture> {
                 act: None,
             }),
             roles: vec![],
+            scopes: vec![],
+            expires_at: None,
         },
         organization: organization.clone(),
         token: SecretToken::new("user-token"),
     };
-    let app = matos_handlers_cards::router(github)
-        .layer(Extension(caller))
-        .with_state(state);
+    let app = matos_handlers_cards::router(
+        github,
+        matos_handlers_cards::routing::TaskRouting::new(
+            matos_core::domain::routing::ports::MockTaskRouter::new(),
+            matos_core::domain::budget::prices::PriceBook::new(Vec::new()),
+        ),
+    )
+    .layer(Extension(caller))
+    .with_state(state);
     Some(Fixture {
         github_calls,
         pool,
@@ -361,6 +369,29 @@ async fn a_member_hands_a_todo_card_to_the_executor() {
         (status.as_str(), repository.as_str(), base_branch.as_str()),
         ("queued", "acme/web", "trunk")
     );
+}
+
+#[tokio::test]
+async fn fixing_the_ci_of_a_card_without_a_pull_request_is_refused() {
+    let Some(fixture) = fixture(true).await else {
+        return;
+    };
+    fixture.connect().await;
+    let card = fixture.todo_card().await;
+
+    let response = reqwest::Client::new()
+        .post(format!(
+            "{}/api/v1/cards/{}/fix-ci",
+            fixture.base, card.id.0
+        ))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 422);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["code"], "no_pull_request");
+    assert_eq!(fixture.runs(card.id).await, 0);
 }
 
 #[tokio::test]
@@ -1437,7 +1468,7 @@ impl Fixture {
             .create_crew_agent(
                 Subject {
                     organization_id,
-                    ..self.subject(false)
+                    ..self.subject(true)
                 },
                 CreateAgent {
                     slug: slug.into(),
@@ -1551,7 +1582,10 @@ async fn an_unknown_foreign_or_archived_relation_is_a_422_and_creates_nothing() 
     let archived = mine.agent_in(mine.organization.id, "old").await;
     mine.usecase
         .update_crew_agent(
-            mine.subject(false),
+            Subject {
+                is_admin: true,
+                ..mine.subject(false)
+            },
             archived.id,
             UpdateAgent {
                 archived: Some(true),

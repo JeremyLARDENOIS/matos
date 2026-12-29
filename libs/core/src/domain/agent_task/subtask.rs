@@ -1,6 +1,6 @@
 use matos_common::CoreError;
 
-use super::delegated_access::{Delegator, delegated};
+use super::delegated_access::{Delegator, delegated, may_work_on};
 use crate::domain::{
     card::{Card, Column},
     crew::CrewAgent,
@@ -25,6 +25,8 @@ pub enum SubtaskRefusal {
     TooDeep(usize),
     #[error("at most {0} subtasks may be open at once")]
     TooManyOpen(usize),
+    #[error("the monthly budget of {0} is spent")]
+    BudgetSpent(String),
 }
 
 pub struct SubtaskRequest<'a> {
@@ -64,8 +66,12 @@ pub fn vet_subtask(request: &SubtaskRequest<'_>) -> Result<(), SubtaskRefusal> {
     if target.reports_to != Some(delegator.id) {
         return Err(SubtaskRefusal::NotInTeam((*target_slug).to_owned()));
     }
-    if parent_depth + 1 > delegator.delegation_depth() {
-        return Err(SubtaskRefusal::TooDeep(delegator.delegation_depth()));
+    let depth = parents_of_parent
+        .iter()
+        .map(|above| above.agent.delegation_depth())
+        .fold(delegator.delegation_depth(), usize::min);
+    if parent_depth + 1 > depth {
+        return Err(SubtaskRefusal::TooDeep(depth));
     }
     if *open_subtasks >= delegator.delegation_parallel() {
         return Err(SubtaskRefusal::TooManyOpen(delegator.delegation_parallel()));
@@ -75,7 +81,7 @@ pub fn vet_subtask(request: &SubtaskRequest<'_>) -> Result<(), SubtaskRefusal> {
         agent: delegator,
     };
     for repository in *repositories {
-        let held = delegator.repository_grants.allows(repository)
+        let held = may_work_on(delegator, repository, parent)
             || delegated(repository, parent, parents_of_parent);
         let listed = parent
             .attributes
@@ -110,7 +116,7 @@ mod tests {
 
     use super::*;
     use crate::domain::{
-        agent_task::delegated_access::tests::{card, lead},
+        agent_task::delegated_access::tests::{card, lead, subtask},
         crew::AgentConfig,
     };
 
@@ -167,7 +173,8 @@ mod tests {
     #[test]
     fn a_repository_off_the_task_or_not_held_is_not_handable() {
         let boss = lead(&["acme/web"], true);
-        let task = task_of(&boss, &["acme/web", "acme/api"]);
+        let mut task = subtask(&["acme/web", "acme/api"], Column::InProgress);
+        task.attributes.assignee_agent_id = Some(boss.id);
         let helper = helper(&boss);
         for name in ["acme/other", "acme/api"] {
             assert_eq!(
@@ -175,6 +182,17 @@ mod tests {
                 Err(SubtaskRefusal::RepositoryNotHandable(name.into()))
             );
         }
+    }
+
+    #[test]
+    fn a_repository_the_member_put_on_the_task_is_handable_without_a_grant() {
+        let boss = lead(&[], true);
+        let task = task_of(&boss, &["acme/web"]);
+        let helper = helper(&boss);
+        assert_eq!(
+            vet(&boss, &task, Some(&helper), &["acme/web"], 0, 0),
+            Ok(())
+        );
     }
 
     #[test]
@@ -236,11 +254,42 @@ mod tests {
             Err(SubtaskRefusal::TooManyOpen(3))
         );
         boss.config =
-            AgentConfig::try_from(json!({"canDeleg": true, "dDepth": "4", "dPar": "5"})).unwrap();
-        assert_eq!(vet(&boss, &task, Some(&helper), &[], 3, 4), Ok(()));
+            AgentConfig::try_from(json!({"canDeleg": true, "dDepth": "3", "dPar": "5"})).unwrap();
+        assert_eq!(vet(&boss, &task, Some(&helper), &[], 2, 4), Ok(()));
         assert_eq!(
-            vet(&boss, &task, Some(&helper), &[], 4, 0),
-            Err(SubtaskRefusal::TooDeep(4))
+            vet(&boss, &task, Some(&helper), &[], 3, 0),
+            Err(SubtaskRefusal::TooDeep(3))
+        );
+    }
+
+    #[test]
+    fn a_report_goes_no_deeper_than_the_agents_above_it_allow() {
+        let mut root = lead(&[], true);
+        root.config = AgentConfig::try_from(json!({"canDeleg": true, "dDepth": 1})).unwrap();
+        let root_task = task_of(&root, &[]);
+        let mut boss = helper(&root);
+        boss.config = AgentConfig::try_from(json!({"canDeleg": true, "dDepth": 3})).unwrap();
+        let task = task_of(&boss, &[]);
+        let helper = helper(&boss);
+        let above = [Delegator {
+            card: &root_task,
+            agent: &root,
+        }];
+        let request = |parents_of_parent| SubtaskRequest {
+            parent: &task,
+            delegator: &boss,
+            target: Some(&helper),
+            target_slug: "helper",
+            repositories: &[],
+            parents_of_parent,
+            parent_depth: 1,
+            open_subtasks: 0,
+        };
+
+        assert_eq!(vet_subtask(&request(&[])), Ok(()));
+        assert_eq!(
+            vet_subtask(&request(&above)),
+            Err(SubtaskRefusal::TooDeep(1))
         );
     }
 }

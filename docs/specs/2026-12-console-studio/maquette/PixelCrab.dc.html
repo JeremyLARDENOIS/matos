@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Matos — Crabe pixel</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<svg viewBox="0 0 20 19" width="{{w}}" height="{{h}}" shape-rendering="crispEdges" role="img" aria-label="{{label}}" style="display: block">
+  <sc-for list="{{px}}" as="p" hint-placeholder-count="80"><rect x="{{p.x}}" y="{{p.y}}" width="1" height="1" fill="{{p.c}}"></rect></sc-for>
+</svg>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"hue":{"editor":"range","min":0,"max":359,"step":1,"default":317},"gear":{"editor":"enum","options":["none","hat","paper","clock","badge"],"default":"none"},"scale":{"editor":"int","default":6},"label":{"editor":null},"$preview":{"width":120,"height":114}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const h = Number(this.props.hue ?? 317);
+    const s = Number(this.props.scale ?? 6);
+    const gear = this.props.gear ?? 'none';
+    const top = (h + 200) % 360;
+    const C = {
+      L: 'hsl(' + h + ' 62% 58%)', T: 'hsl(' + top + ' 70% 76%)', S: 'hsl(' + h + ' 72% 66%)',
+      s: 'hsl(' + h + ' 60% 54%)', W: '#FFFFFF', K: '#1F2430'
+    };
+    const crab = [
+      'LL............LL', 'L.L..WW..WW..L.L', 'LLL..WK..KW..LLL', '.L....L..L....L.',
+      '.L...TTTTTT...L.', '..L.TTTTTTTT.L..', '...SSSSSSSSSS...', '..SSSSSSSSSSSS..',
+      '..SSSSSKKSSSSS..', '..ssssssssssss..', '...ssssssssss...', '..L.L......L.L..', '.L..L......L..L.'
+    ];
+    const px = [];
+    crab.forEach((row, y) => [...row].forEach((ch, x) => { if (C[ch]) px.push({ x: x + 2, y: y + 5, c: C[ch] }); }));
+    const add = (rows, ox, oy, pal) => rows.forEach((row, y) => [...row].forEach((ch, x) => { if (pal[ch]) px.push({ x: x + ox, y: y + oy, c: pal[ch] }); }));
+    if (gear === 'hat') add(['..YYYY..', '.YYYYYY.', 'yyyyyyyy'], 6, 2, { Y: '#F2B705', y: '#B98200' });
+    if (gear === 'paper') add(['bbbbb', 'bwwwb', 'bBBwb', 'bwwwb', 'bBBBb', 'bwwwb', 'bbbbb'], 15, 11, { b: '#9AA0AA', w: '#FFFFFF', B: '#3D5DF0' });
+    if (gear === 'clock') add(['.oooo.', 'owwwKo', 'owwKwo', 'owKKwo', 'owwwwo', '.oooo.'], 7, 0, { o: '#3D5DF0', w: '#FFFFFF', K: '#1F2430' });
+    if (gear === 'badge') add(['.g.', 'ggg', '.g.'], 9, 12, { g: '#F2B705' });
+    return { px, w: 20 * s, h: 19 * s, label: this.props.label ?? 'Crabe' };
+  }
+}
+</script>
+</body>
+</html>

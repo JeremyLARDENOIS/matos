@@ -83,7 +83,10 @@ impl World {
     ) -> CrewAgent {
         self.usecase
             .create_crew_agent(
-                self.person(),
+                Subject {
+                    is_admin: true,
+                    ..self.person()
+                },
                 CreateAgent {
                     slug: slug.into(),
                     name: slug.into(),
@@ -105,7 +108,10 @@ impl World {
         let lead = self.agent("lead", grants, None).await;
         self.usecase
             .update_crew_agent(
-                self.person(),
+                Subject {
+                    is_admin: true,
+                    ..self.person()
+                },
                 lead.id,
                 UpdateAgent {
                     config: Some(config),
@@ -129,6 +135,7 @@ impl World {
                     assignee_agent: Some(agent.id),
                     parent: None,
                     repositories: repositories.iter().map(|r| (*r).to_owned()).collect(),
+                    model: None,
                     attachment_ids: vec![],
                 },
             )
@@ -183,13 +190,15 @@ async fn a_delegating_agent_creates_a_todo_subtask_for_its_report_with_the_repos
 }
 
 #[tokio::test]
-async fn a_repository_the_agent_does_not_hold_or_the_task_does_not_list_creates_nothing() {
+async fn a_repository_the_task_does_not_list_creates_nothing() {
     let Some(world) = world().await else {
         return;
     };
-    let lead = world.lead(&["acme/web"], json!({"canDeleg": true})).await;
+    let lead = world
+        .lead(&["acme/web", "acme/api"], json!({"canDeleg": true}))
+        .await;
     world.agent("worker", &[], Some(&lead)).await;
-    let parent = world.task(&lead, &["acme/web", "acme/api"]).await;
+    let parent = world.task(&lead, &["acme/web"]).await;
 
     for name in ["acme/api", "acme/other"] {
         let refusal = world
@@ -202,6 +211,23 @@ async fn a_repository_the_agent_does_not_hold_or_the_task_does_not_list_creates_
         .delegate(&lead, &parent, "worker", &["acme/web"])
         .await;
     assert!(open.is_ok());
+}
+
+#[tokio::test]
+async fn a_repository_the_member_chose_goes_down_to_a_subtask_without_a_grant() {
+    let Some(world) = world().await else {
+        return;
+    };
+    let lead = world.lead(&[], json!({"canDeleg": true})).await;
+    world.agent("worker", &[], Some(&lead)).await;
+    let parent = world.task(&lead, &["acme/api"]).await;
+
+    let subtask = world
+        .delegate(&lead, &parent, "worker", &["acme/api"])
+        .await
+        .unwrap();
+
+    assert_eq!(subtask.attributes.repositories.as_slice(), ["acme/api"]);
 }
 
 #[tokio::test]

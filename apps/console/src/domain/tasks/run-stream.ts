@@ -1,8 +1,5 @@
 export type RunEventKind =
-	| 'assistant_text'
-	| 'tool_use'
-	| 'tool_result'
-	| 'system'
+	'assistant_text' | 'tool_use' | 'tool_result' | 'system'
 
 export interface RunStreamEvent {
 	seq: number

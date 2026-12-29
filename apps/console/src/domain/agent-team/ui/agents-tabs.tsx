@@ -5,10 +5,8 @@ import {
 } from '#/domain/agent-team/agent-filters'
 import { cn } from '#/lib/utils'
 
-export type AgentsTab = AgentFilter | 'organigramme'
-
 interface Props {
-	active: AgentsTab
+	active?: AgentFilter
 }
 
 const TAB =
@@ -36,13 +34,6 @@ export function AgentsTabs({ active }: Props) {
 					{filter.label}
 				</Link>
 			))}
-			<Link
-				to="/agents/organigramme"
-				{...mark(active === 'organigramme')}
-				className={cn(TAB, active === 'organigramme' && ON)}
-			>
-				Organigramme
-			</Link>
 		</nav>
 	)
 }

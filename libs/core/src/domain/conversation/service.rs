@@ -1,8 +1,10 @@
 use chrono::{DateTime, Utc};
 use matos_common::{ConversationId, CoreError};
+use uuid::Uuid;
 
 use super::{
-    Conversation, Message, MessageContent, MessageRole, MessageStatus, TURN_LEASE_SECS,
+    Conversation, ConversationCost, Message, MessageContent, MessageRole, MessageStatus,
+    TURN_LEASE_SECS,
     ports::{ConversationRepository, MessageRepository},
     title_of,
     turn::{ChatMessage, ChatRole, TurnError},
@@ -10,14 +12,39 @@ use super::{
 };
 use crate::domain::{
     agent::Usage,
+    attachment::{Attachment, AttachmentId, ports::AttachmentRepository, service::claim_documents},
     authorization::{AccessRequest, Action, ResourceKind, Subject, ports::Authorizer, require},
+    card::attributes::Repositories,
     provider::ModelRef,
 };
+
+#[derive(Debug, Clone, Default)]
+pub struct NewConversation {
+    pub message: String,
+    pub repositories: Vec<String>,
+    pub attachment_ids: Vec<AttachmentId>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct NewMessage {
+    pub text: String,
+    pub attachment_ids: Vec<AttachmentId>,
+}
+
+impl From<&str> for NewMessage {
+    fn from(text: &str) -> Self {
+        Self {
+            text: text.to_owned(),
+            attachment_ids: Vec::new(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct UpdateConversation {
     pub title: Option<String>,
     pub archived: Option<bool>,
+    pub repositories: Option<Vec<String>>,
 }
 
 /// What a turn leaves behind: the assistant message and what it cost.
@@ -28,6 +55,7 @@ pub struct TurnOutcome {
     pub usage: Usage,
     pub cost_micros: i64,
     pub model: ModelRef,
+    pub reservation_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone)]
@@ -35,6 +63,7 @@ pub struct StartedTurn {
     pub leased_at: DateTime<Utc>,
     pub conversation: Conversation,
     pub history: Vec<ChatMessage>,
+    pub documents: Vec<Attachment>,
 }
 
 pub struct ConversationService<'a, C, M, A> {
@@ -57,21 +86,24 @@ where
         }
     }
 
-    pub async fn create(
+    pub async fn create<R: AttachmentRepository>(
         mut self,
         subject: Subject,
-        message: String,
+        command: NewConversation,
+        attachments: &mut R,
     ) -> Result<Conversation, CoreError> {
         self.require(&subject, Action::ConversationWrite, None)
             .await?;
-        let message = valid_message(message)?;
+        let message = valid_message(command.message)?;
+        let repositories = Repositories::try_from(command.repositories)?;
         let now = Utc::now();
         let conversation = Conversation {
             id: ConversationId::new(),
             organization_id: subject.organization_id,
-            owner_subject: subject.id,
+            owner_subject: subject.id.clone(),
             title: title_of(&message),
             model: None,
+            repositories,
             input_tokens: 0,
             output_tokens: 0,
             cost_micros: 0,
@@ -80,7 +112,8 @@ where
             archived_at: None,
         };
         self.conversations.insert(&conversation).await?;
-        self.messages
+        let stored = self
+            .messages
             .append(
                 conversation.id,
                 MessageRole::User,
@@ -91,6 +124,7 @@ where
                 MessageStatus::Complete,
             )
             .await?;
+        claim_documents(attachments, &subject, &command.attachment_ids, stored.id).await?;
         Ok(conversation)
     }
 
@@ -102,16 +136,20 @@ where
             .await
     }
 
-    pub async fn get(
+    pub async fn get<R: AttachmentRepository>(
         mut self,
         subject: Subject,
         id: ConversationId,
-    ) -> Result<(Conversation, Vec<Message>), CoreError> {
+        attachments: &mut R,
+    ) -> Result<(Conversation, Vec<Message>, Vec<Attachment>), CoreError> {
         self.require(&subject, Action::ConversationRead, Some(id))
             .await?;
         let conversation = self.owned(&subject, id).await?;
         let messages = self.messages.list(id).await?;
-        Ok((conversation, messages))
+        let files = attachments
+            .for_conversation(subject.organization_id, id)
+            .await?;
+        Ok((conversation, messages, files))
     }
 
     /// Checks the caller may talk in this conversation, before anything else
@@ -139,6 +177,9 @@ where
         if let Some(title) = command.title {
             conversation.title = valid_title(title)?;
         }
+        if let Some(repositories) = command.repositories {
+            conversation.repositories = Repositories::try_from(repositories)?;
+        }
         match (command.archived, conversation.archived_at) {
             (Some(true), None) => conversation.archived_at = Some(now),
             (Some(false), Some(_)) => conversation.archived_at = None,
@@ -153,11 +194,12 @@ where
     /// message, in one transaction: the message exists before the model is
     /// ever called. Without `message`, the last unanswered message is
     /// answered, which is how the first turn of a new conversation starts.
-    pub async fn start_turn(
+    pub async fn start_turn<R: AttachmentRepository>(
         mut self,
         subject: Subject,
         id: ConversationId,
-        message: Option<String>,
+        message: Option<NewMessage>,
+        attachments: &mut R,
     ) -> Result<StartedTurn, TurnError> {
         self.require(&subject, Action::ConversationWrite, Some(id))
             .await?;
@@ -168,7 +210,14 @@ where
         if conversation.is_full() {
             return Err(TurnError::Full);
         }
-        let message = message.map(valid_message).transpose()?;
+        let message = message
+            .map(|message| {
+                valid_message(message.text).map(|text| NewMessage {
+                    text,
+                    attachment_ids: message.attachment_ids,
+                })
+            })
+            .transpose()?;
         let leased_at = micros(Utc::now());
         if !self
             .conversations
@@ -177,8 +226,13 @@ where
         {
             return Err(TurnError::InProgress);
         }
-        if let Some(text) = message {
-            self.messages
+        if let Some(NewMessage {
+            text,
+            attachment_ids,
+        }) = message
+        {
+            let stored = self
+                .messages
                 .append(
                     id,
                     MessageRole::User,
@@ -189,8 +243,12 @@ where
                     MessageStatus::Complete,
                 )
                 .await?;
+            claim_documents(attachments, &subject, &attachment_ids, stored.id).await?;
         }
-        let history = history_of(self.messages.list(id).await?);
+        let documents = attachments
+            .for_conversation(subject.organization_id, id)
+            .await?;
+        let history = history_of(self.messages.list(id).await?, &documents);
         if history.last().map(|last| last.role) != Some(ChatRole::User) {
             return Err(CoreError::Invalid("there is no message to answer".into()).into());
         }
@@ -198,6 +256,7 @@ where
             leased_at,
             conversation,
             history,
+            documents,
         })
     }
 
@@ -215,6 +274,24 @@ where
         if kept || outcome.status != MessageStatus::Complete {
             self.messages
                 .append(id, MessageRole::Assistant, &outcome.content, outcome.status)
+                .await?;
+        }
+        if outcome.usage.input_tokens > 0
+            || outcome.usage.output_tokens > 0
+            || outcome.cost_micros > 0
+        {
+            self.conversations
+                .record_cost(&ConversationCost {
+                    id: Uuid::now_v7(),
+                    organization_id: subject.organization_id,
+                    conversation_id: id,
+                    owner_subject: subject.id.clone(),
+                    model: outcome.model.model.clone(),
+                    input_tokens: i64::try_from(outcome.usage.input_tokens).unwrap_or(i64::MAX),
+                    output_tokens: i64::try_from(outcome.usage.output_tokens).unwrap_or(i64::MAX),
+                    cost_micros: outcome.cost_micros.max(0),
+                    created_at: Utc::now(),
+                })
                 .await?;
         }
         conversation.model = Some(outcome.model);
@@ -276,7 +353,7 @@ fn micros(at: DateTime<Utc>) -> DateTime<Utc> {
     DateTime::from_timestamp_micros(at.timestamp_micros()).unwrap_or(at)
 }
 
-fn history_of(messages: Vec<Message>) -> Vec<ChatMessage> {
+fn history_of(messages: Vec<Message>, documents: &[Attachment]) -> Vec<ChatMessage> {
     messages
         .into_iter()
         .filter_map(|message| {
@@ -292,6 +369,17 @@ fn history_of(messages: Vec<Message>) -> Vec<ChatMessage> {
             if message.status == MessageStatus::Interrupted && role == ChatRole::Assistant {
                 text.push_str("\n[réponse interrompue]");
             }
+            for (index, file) in documents.iter().enumerate() {
+                if file.message_id == Some(message.id) {
+                    text.push_str(&format!(
+                        "\n[document joint n° {} : {} ({}, {} Ko), contenu non fourni]",
+                        index + 1,
+                        file.one_line_name(),
+                        file.media_type.as_str(),
+                        file.size_kib(),
+                    ));
+                }
+            }
             Some(ChatMessage { role, text })
         })
         .collect()
@@ -305,9 +393,13 @@ mod tests {
 
     use super::*;
     use crate::domain::{
+        attachment::{
+            Home, MediaType, ports::MockAttachmentRepository, store_key, video::VideoMime,
+        },
         authorization::{Decision, ports::MockAuthorizer},
         conversation::ports::{MockConversationRepository, MockMessageRepository},
         provider::ProviderKind,
+        transcription::AudioMime,
     };
 
     fn subject(owner: &str) -> Subject {
@@ -335,6 +427,7 @@ mod tests {
             owner_subject: subject.id.clone(),
             title: "t".into(),
             model: None,
+            repositories: Repositories::default(),
             input_tokens: tokens,
             output_tokens: 0,
             cost_micros: 0,
@@ -355,6 +448,40 @@ mod tests {
                 ..MessageContent::default()
             },
             status: MessageStatus::Complete,
+            created_at: Utc::now(),
+        }
+    }
+
+    fn no_files() -> MockAttachmentRepository {
+        filed(Vec::new())
+    }
+
+    fn filed(files: Vec<Attachment>) -> MockAttachmentRepository {
+        let mut attachments = MockAttachmentRepository::new();
+        attachments
+            .expect_for_conversation()
+            .returning(move |_, _| {
+                let files = files.clone();
+                Box::pin(async move { Ok(files) })
+            });
+        attachments
+    }
+
+    fn file(message: &Message, name: &str, media_type: MediaType) -> Attachment {
+        let organization_id = OrganizationId::new();
+        let id = AttachmentId::new();
+        Attachment {
+            id,
+            organization_id,
+            card_id: None,
+            comment_id: None,
+            message_id: Some(message.id),
+            name: name.into(),
+            media_type,
+            size_bytes: 2_049,
+            sha256: String::new(),
+            storage_key: store_key(organization_id, id),
+            created_by_subject: "user-1".into(),
             created_at: Utc::now(),
         }
     }
@@ -411,7 +538,14 @@ mod tests {
         let authorizer = allow();
 
         let conversation = ConversationService::new(conversations, messages, &authorizer)
-            .create(owner.clone(), "  Ajoute un README\nau dépôt test ".into())
+            .create(
+                owner.clone(),
+                NewConversation {
+                    message: "  Ajoute un README\nau dépôt test ".into(),
+                    ..NewConversation::default()
+                },
+                &mut no_files(),
+            )
             .await
             .unwrap();
 
@@ -441,14 +575,19 @@ mod tests {
             MockMessageRepository::new(),
             &authorizer,
         )
-        .get(intruder.clone(), conversation.id)
+        .get(intruder.clone(), conversation.id, &mut no_files())
         .await;
         let turn = ConversationService::new(
             finding(conversation.clone(), true),
             MockMessageRepository::new(),
             &authorizer,
         )
-        .start_turn(intruder, conversation.id, Some("salut".into()))
+        .start_turn(
+            intruder,
+            conversation.id,
+            Some("salut".into()),
+            &mut no_files(),
+        )
         .await;
 
         assert!(matches!(read, Err(CoreError::NotFound)));
@@ -466,7 +605,12 @@ mod tests {
             MockMessageRepository::new(),
             &authorizer,
         )
-        .start_turn(owner, conversation.id, Some("salut".into()))
+        .start_turn(
+            owner,
+            conversation.id,
+            Some("salut".into()),
+            &mut no_files(),
+        )
         .await;
 
         assert!(matches!(refused, Err(TurnError::InProgress)));
@@ -483,7 +627,12 @@ mod tests {
             MockMessageRepository::new(),
             &authorizer,
         )
-        .start_turn(owner, conversation.id, Some("salut".into()))
+        .start_turn(
+            owner,
+            conversation.id,
+            Some("salut".into()),
+            &mut no_files(),
+        )
         .await;
 
         assert!(matches!(refused, Err(TurnError::Full)));
@@ -512,7 +661,12 @@ mod tests {
 
         let started =
             ConversationService::new(finding(conversation.clone(), true), messages, &authorizer)
-                .start_turn(owner, conversation.id, Some("Un README".into()))
+                .start_turn(
+                    owner,
+                    conversation.id,
+                    Some("Un README".into()),
+                    &mut no_files(),
+                )
                 .await
                 .unwrap();
 
@@ -538,7 +692,7 @@ mod tests {
 
         let refused =
             ConversationService::new(finding(conversation.clone(), true), messages, &authorizer)
-                .start_turn(owner, conversation.id, None)
+                .start_turn(owner, conversation.id, None, &mut no_files())
                 .await;
 
         assert!(matches!(
@@ -581,6 +735,10 @@ mod tests {
                 Box::pin(async { Ok(()) })
             });
         conversations
+            .expect_record_cost()
+            .times(1)
+            .returning(|_| Box::pin(async { Ok(()) }));
+        conversations
             .expect_end_turn()
             .times(1)
             .returning(|_, _| Box::pin(async { Ok(()) }));
@@ -601,12 +759,15 @@ mod tests {
                         model: "m".into(),
                         input_tokens: 40,
                         output_tokens: 7,
+                        ..Default::default()
                     },
                     cost_micros: 12,
                     model: ModelRef {
                         provider: ProviderKind::Anthropic,
                         model: "m".into(),
+                        key: None,
                     },
+                    reservation_id: None,
                 },
             )
             .await
@@ -632,12 +793,115 @@ mod tests {
         let conversation = stored(&owner, 0);
         let mut cut = message(&conversation, 2, MessageRole::Assistant, "Je cher");
         cut.status = MessageStatus::Interrupted;
-        let history = history_of(vec![
-            message(&conversation, 1, MessageRole::User, "Bonjour"),
-            cut,
-            message(&conversation, 3, MessageRole::Assistant, ""),
-        ]);
+        let history = history_of(
+            vec![
+                message(&conversation, 1, MessageRole::User, "Bonjour"),
+                cut,
+                message(&conversation, 3, MessageRole::Assistant, ""),
+            ],
+            &[],
+        );
         assert_eq!(history.len(), 2);
         assert!(history[1].text.ends_with("[réponse interrompue]"));
+    }
+
+    #[test]
+    fn a_file_is_named_and_numbered_under_the_message_that_carries_it() {
+        let owner = subject("user-1");
+        let conversation = stored(&owner, 0);
+        let first = message(&conversation, 1, MessageRole::User, "Voici le devis");
+        let last = message(&conversation, 3, MessageRole::User, "Et le contrat");
+        let files = [
+            file(&first, "devis\n.pdf", MediaType::Pdf),
+            file(&last, "contrat.pdf", MediaType::Pdf),
+        ];
+
+        let history = history_of(
+            vec![
+                first,
+                message(&conversation, 2, MessageRole::Assistant, "Vu"),
+                last,
+            ],
+            &files,
+        );
+
+        assert_eq!(
+            history[0].text,
+            "Voici le devis\n[document joint n° 1 : devis .pdf (application/pdf, 3 Ko), contenu non fourni]"
+        );
+        assert_eq!(history[1].text, "Vu");
+        assert!(history[2].text.contains("n° 2 : contrat.pdf"));
+    }
+
+    #[tokio::test]
+    async fn a_message_takes_the_files_it_names_when_they_can_be_read() {
+        for (media_type, accepted) in [
+            (MediaType::Pdf, true),
+            (MediaType::Audio(AudioMime::Mpeg), true),
+            (MediaType::Video(VideoMime::Webm), true),
+            (MediaType::Png, false),
+        ] {
+            let owner = subject("user-1");
+            let conversation = stored(&owner, 0);
+            let sent = message(&conversation, 1, MessageRole::User, "Résume");
+            let attached = file(&sent, "piece", media_type);
+            let mut messages = MockMessageRepository::new();
+            messages.expect_append().returning({
+                let sent = sent.clone();
+                move |_, _, _, _| {
+                    let sent = sent.clone();
+                    Box::pin(async move { Ok(sent) })
+                }
+            });
+            messages.expect_list().returning({
+                let sent = sent.clone();
+                move |_| {
+                    let all = vec![sent.clone()];
+                    Box::pin(async move { Ok(all) })
+                }
+            });
+            let mut attachments = filed(vec![attached.clone()]);
+            attachments
+                .expect_claim()
+                .withf(move |_, author, _, home| {
+                    author == "user-1" && *home == Home::Message(sent.id)
+                })
+                .times(1)
+                .returning({
+                    let attached = attached.clone();
+                    move |_, _, _, _| {
+                        let claimed = vec![attached.clone()];
+                        Box::pin(async move { Ok(claimed) })
+                    }
+                });
+            let authorizer = allow();
+
+            let started = ConversationService::new(
+                finding(conversation.clone(), true),
+                messages,
+                &authorizer,
+            )
+            .start_turn(
+                owner,
+                conversation.id,
+                Some(NewMessage {
+                    text: "Résume".into(),
+                    attachment_ids: vec![attached.id],
+                }),
+                &mut attachments,
+            )
+            .await;
+
+            match started {
+                Ok(started) => {
+                    assert!(accepted);
+                    assert_eq!(started.documents, [attached]);
+                }
+                Err(TurnError::Core(CoreError::Invalid(message))) => {
+                    assert!(!accepted && message.contains("PDF"));
+                }
+                Err(other) => panic!("{other:?}"),
+            }
+        }
     }
 }

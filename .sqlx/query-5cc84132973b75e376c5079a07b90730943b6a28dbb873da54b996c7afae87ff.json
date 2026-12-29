@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM github_routine_events WHERE status <> 'pending' AND settled_at < $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5cc84132973b75e376c5079a07b90730943b6a28dbb873da54b996c7afae87ff"
+}

@@ -19,7 +19,7 @@ pub struct GetCardPath {
     tag = super::TAG,
     params(("card_id" = CardId, Path, description = "Card identifier")),
     responses(
-        (status = 200, description = "The card with its comments and runs", body = CardDetailResponse),
+        (status = 200, description = "The card with its comments, its runs and, when it was sent with `auto`, how it found its agent", body = CardDetailResponse),
         (status = 401, description = "Missing or invalid token", body = matos_handlers::errors::ApiErrorResponse),
         (status = 404, description = "No such card in the caller's organization", body = matos_handlers::errors::ApiErrorResponse),
     ),
@@ -35,5 +35,11 @@ pub async fn handler(
         .usecase
         .card_attachments(caller.subject(), card_id)
         .await?;
-    Ok(Json(CardDetailResponse::new(detail, &attachments)))
+    let routing = state
+        .usecase
+        .card_routing(caller.subject(), card_id)
+        .await?;
+    Ok(Json(
+        CardDetailResponse::new(detail, &attachments).with_routing(routing.as_ref()),
+    ))
 }

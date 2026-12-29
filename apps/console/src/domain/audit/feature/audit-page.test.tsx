@@ -3,8 +3,10 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderAtPath } from '#/components/layout/test-router'
 import { AuditPage } from '#/domain/audit/feature/audit-page'
+import { formatCents } from '#/domain/audit/model'
 import { AUDIT_TABS, type AuditTab } from '#/domain/audit/tabs'
-import { clearAuth } from '#/store/auth.store'
+import { ADMIN_ROLE } from '#/domain/identity/roles'
+import { clearAuth, setAuth } from '#/store/auth.store'
 import {
 	type MockRoutes,
 	mockApi,
@@ -30,7 +32,16 @@ const event = (id: string, extra: Record<string, unknown> = {}) => ({
 	...extra,
 })
 
+const jwt = (claims: unknown) =>
+	`e30.${btoa(JSON.stringify(claims)).replace(/=+$/, '')}.sig`
+
+const plain = (text: string) => text.replace(/\s/g, ' ')
+
+const ADMIN_TOKEN = jwt({ realm_access: { roles: [ADMIN_ROLE] } })
+
 const budget = (extra: Record<string, unknown> = {}) => ({
+	id: 'b-org',
+	override_cents: 0,
 	scope: 'organization',
 	monthly_limit_cents: 40_000,
 	alert_threshold_percent: 80,
@@ -47,9 +58,22 @@ const BUDGETS = {
 	month_start: '2026-11-01',
 	month_end: '2026-12-01',
 	spent_micros: 100_000_000,
+	reserved_micros: 50_000_000,
+	overrides: [
+		{
+			id: 'o1',
+			budget_id: 'b-iris',
+			extra_cents: 2_500,
+			reason: 'Pic de retours',
+			granted_by: 'Camille',
+			created_at: ago(10),
+			expires_at: '2026-12-31T00:00:00Z',
+		},
+	],
 	items: [
 		budget(),
 		budget({
+			id: 'b-iris',
 			scope: 'agent',
 			agent_id: AGENT_ID,
 			agent_name: 'Iris (Relais retours)',
@@ -154,6 +178,76 @@ describe('AuditPage', () => {
 		expect(last?.url.searchParams.get('cursor')).toBe('cursor-2')
 	})
 
+	it('shows the decision and the cost, and opens a row on its facts', async () => {
+		const user = userEvent.setup()
+		await open('activite', {
+			...BASE,
+			'GET /api/v1/audit/events': {
+				items: [
+					event('e1', {
+						type: 'approval.decided',
+						summary: 'a refusé la poussée sur main',
+						severity: 'critical',
+						payload: {
+							status: 'rejected',
+							reason: 'Écriture hors fix/* interdite',
+						},
+					}),
+					event('e2', {
+						type: 'run.step_finished',
+						summary: 'a terminé une étape',
+						severity: 'success',
+						payload: { cost_micros: 80_000, initiated_by: 'nathael' },
+						card_id: 'c0ffee00-0000-4000-8000-000000000001',
+					}),
+				],
+				next_cursor: null,
+			},
+		})
+		const journal = await screen.findByRole('list', { name: 'Journal' })
+		const refused = within(journal).getByText('a refusé la poussée sur main')
+		const row = refused.closest('li') as HTMLElement
+		expect(within(row).getByText('Refusé')).toBeTruthy()
+		expect(within(row).getByText('Critique')).toBeTruthy()
+		expect(within(row).getByText('approval.decided')).toBeTruthy()
+		const step = within(journal).getByText('a terminé une étape')
+		const stepRow = step.closest('li') as HTMLElement
+		expect(
+			within(stepRow).getByText(/run\.step_finished → tâche c0ffee00/),
+		).toBeTruthy()
+		expect(plain(within(stepRow).getByText(/\$/).textContent ?? '')).toMatch(
+			/0,08/,
+		)
+		const details = step.closest('details') as HTMLDetailsElement
+		expect(details.open).toBe(false)
+		await user.click(step)
+		expect(details.open).toBe(true)
+		expect(within(details).getByText(`agent:${AGENT_ID}`)).toBeTruthy()
+		expect(within(details).getByText('user:nathael (act)')).toBeTruthy()
+		expect(
+			within(details)
+				.getByRole('link', { name: 'Voir la tâche' })
+				.getAttribute('href'),
+		).toBe('/tasks/c0ffee00-0000-4000-8000-000000000001')
+		expect(within(row).getByText('Écriture hors fix/* interdite')).toBeTruthy()
+	})
+
+	it('filters the journal by agent', async () => {
+		const fetchMock = await open('activite')
+		await screen.findByText('a lu la tâche NAT-679')
+		await pickOption(
+			screen.getByRole('combobox', { name: 'Filtrer le journal par agent' }),
+			AGENT_ID,
+		)
+		await waitFor(() =>
+			expect(
+				calls(fetchMock, '/api/v1/audit/events')
+					.at(-1)
+					?.url.searchParams.get('agent_id'),
+			).toBe(AGENT_ID),
+		)
+	})
+
 	it('shows an empty journal', async () => {
 		await open('activite', {
 			...BASE,
@@ -215,6 +309,153 @@ describe('AuditPage', () => {
 		expect(screen.getByText('Dépassé')).toBeTruthy()
 	})
 
+	it('shows the reserved amount and the active overrides', async () => {
+		await open('budgets')
+		expect(await screen.findByText('Réservé en cours')).toBeTruthy()
+		expect(screen.getByText(plain(formatCents(5_000)))).toBeTruthy()
+		expect(
+			screen.getByText(
+				new RegExp(
+					`Dérogation de \\+${plain(formatCents(2_500)).replace('$', '\\$')} : Pic de retours`,
+				),
+			),
+		).toBeTruthy()
+		expect(screen.getByText(/par Camille/)).toBeTruthy()
+		expect(screen.getByText(/jusqu'au 31 décembre 2026/)).toBeTruthy()
+	})
+
+	it('hides the override button from non-admins', async () => {
+		await open('budgets')
+		await screen.findByText('Réservé en cours')
+		expect(
+			screen.queryByRole('button', { name: /Accorder une dérogation/ }),
+		).toBeNull()
+	})
+
+	it('lets an admin grant an override and refreshes the budgets', async () => {
+		const fetchMock = mockApi({
+			...BASE,
+			'POST /api/v1/budgets/b-iris/overrides': {
+				status: 201,
+				body: { ...BUDGETS.overrides[0], resumed_run_ids: [] },
+			},
+		})
+		setAuth({ accessToken: ADMIN_TOKEN, isAuthenticated: true })
+		await renderAtPath(
+			withQueryClient(<AuditPage tab="budgets" />),
+			'/audit/budgets',
+			EXTRA,
+		)
+		await userEvent.click(
+			await screen.findByRole('button', {
+				name: 'Accorder une dérogation : Iris (Relais retours)',
+			}),
+		)
+		const dialog = await screen.findByRole('dialog')
+		await userEvent.click(
+			within(dialog).getByRole('button', { name: 'Accorder' }),
+		)
+		expect(
+			await within(dialog).findByText(/Motif requis|Montant invalide/),
+		).toBeTruthy()
+		await userEvent.type(
+			within(dialog).getByRole('textbox', { name: /Montant/ }),
+			'12,5',
+		)
+		await userEvent.type(
+			within(dialog).getByRole('textbox', { name: /Motif/ }),
+			'Campagne',
+		)
+		const before = calls(fetchMock, '/api/v1/budgets').length
+		await userEvent.click(
+			within(dialog).getByRole('button', { name: 'Accorder' }),
+		)
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+		const post = calls(fetchMock, '/api/v1/budgets/b-iris/overrides')[0]
+		expect(post?.init?.method).toBe('POST')
+		expect(JSON.parse(String(post?.init?.body))).toEqual({
+			extra_cents: 1_250,
+			reason: 'Campagne',
+		})
+		await waitFor(() =>
+			expect(calls(fetchMock, '/api/v1/budgets').length).toBeGreaterThan(
+				before,
+			),
+		)
+	})
+
+	it('shows the refusal when the API answers 403', async () => {
+		mockApi({
+			...BASE,
+			'POST /api/v1/budgets/b-org/overrides': {
+				status: 403,
+				body: { code: 'forbidden', message: 'forbidden', status: 403 },
+			},
+		})
+		setAuth({ accessToken: ADMIN_TOKEN, isAuthenticated: true })
+		await renderAtPath(
+			withQueryClient(<AuditPage tab="budgets" />),
+			'/audit/budgets',
+			EXTRA,
+		)
+		await userEvent.click(
+			await screen.findByRole('button', {
+				name: 'Accorder une dérogation : Organisation',
+			}),
+		)
+		const dialog = await screen.findByRole('dialog')
+		await userEvent.type(
+			within(dialog).getByRole('textbox', { name: /Montant/ }),
+			'5',
+		)
+		await userEvent.type(
+			within(dialog).getByRole('textbox', { name: /Motif/ }),
+			'Test',
+		)
+		await userEvent.click(
+			within(dialog).getByRole('button', { name: 'Accorder' }),
+		)
+		expect(
+			await within(dialog).findByText(
+				'Seuls les administrateurs de Matos peuvent accorder une dérogation.',
+			),
+		).toBeTruthy()
+	})
+
+	it('badges a run paused by the budget', async () => {
+		await open('runs', {
+			...BASE,
+			'GET /api/v1/runs': {
+				items: [
+					{
+						id: 'r2',
+						status: 'paused',
+						paused_reason: 'budget',
+						initiated_by: 'u1',
+						pipeline: [],
+						created_at: ago(5),
+						title: 'Run en pause',
+					},
+					{
+						id: 'r3',
+						status: 'paused',
+						initiated_by: 'u1',
+						pipeline: [],
+						created_at: ago(5),
+						title: 'Autre pause',
+					},
+				],
+				total: 2,
+			},
+		})
+		expect(
+			await screen.findByText('En pause : budget atteint', {
+				selector: 'span',
+			}),
+		).toBeTruthy()
+		expect(screen.getByText('en pause', { selector: 'span' })).toBeTruthy()
+	})
+
 	it('saves the whole budget set', async () => {
 		const fetchMock = await open('budgets', {
 			...BASE,
@@ -224,7 +465,7 @@ describe('AuditPage', () => {
 			await screen.findByRole('button', { name: 'Modifier les budgets' }),
 		)
 		const limit = screen.getByRole('textbox', {
-			name: 'Limite mensuelle en dollars : Organisation',
+			name: 'Limite mensuelle (USD) : Organisation',
 		})
 		await userEvent.clear(limit)
 		await userEvent.type(limit, '500')
@@ -251,6 +492,7 @@ describe('AuditPage', () => {
 					alert_threshold_percent: 80,
 				},
 			],
+			members: [],
 		})
 		expect(
 			await screen.findByRole('button', { name: 'Modifier les budgets' }),

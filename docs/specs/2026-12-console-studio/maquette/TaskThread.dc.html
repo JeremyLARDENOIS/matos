@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Matos — Tâche MAT-138</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#FAFAF9}
+a{color:#2B47D1;text-decoration:none}a:hover{color:#16181D}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #FAFAF9; color: #16181D; font-family: Inter, system-ui, sans-serif; letter-spacing: -0.01em; display: flex; flex-wrap: wrap; align-items: flex-start">
+  <dc-import name="Nav" page="Tâches" hint-size="256px,1040px"></dc-import>
+  <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-wrap: wrap; align-items: flex-start">
+    <div style="flex: 999 1 520px; min-width: 0; padding: 32px 48px 48px; box-sizing: border-box">
+      <div style="max-width: 720px; margin: 0 auto">
+        <a href="Tasks.dc.html" style="font-size: 13px; color: #6B6F76">← Tâches</a>
+        <div style="display: flex; align-items: center; gap: 10px; margin-top: 10px; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #6B6F76">MAT-138 <span style="font-family: Inter, sans-serif; font-weight: 600; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #E7ECFE; color: #2B47D1">En cours</span></div>
+        <h1 style="margin: 8px 0 0; font-size: 28px; font-weight: 600; letter-spacing: -0.035em">Corriger le test e2e de l'import de realm</h1>
+
+        <ol style="margin: 32px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 28px">
+          <li style="display: flex; justify-content: flex-end">
+            <div style="max-width: 520px; background: #F0F0ED; border-radius: 16px; corner-shape: squircle; padding: 12px 16px">
+              <div style="font-size: 15px; line-height: 1.5">Le test e2e <span style="font-family: 'JetBrains Mono', monospace; font-size: 13px">realm_import</span> échoue une fois sur deux en CI. Trouve pourquoi et corrige.</div>
+              <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px">
+                <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; padding: 3px 8px; border-radius: 6px; background: #FFFFFF">ferriskey/ferriskey</span>
+                <span style="font-size: 12px; padding: 3px 8px; border-radius: 6px; background: #FFFFFF">Issue #405</span>
+              </div>
+            </div>
+          </li>
+
+          <li style="display: flex; gap: 14px">
+            <span style="flex: none; width: 36px; height: 36px; border-radius: 10px; background: #F2F2EF; display: flex; align-items: center; justify-content: center"><dc-import name="PixelCrab" hue="124" scale="1" label="Exécutant" hint-size="20px,19px"></dc-import></span>
+            <div style="flex: 1; min-width: 0">
+              <div style="font-size: 13px; font-weight: 600">Exécutant <span style="font-weight: 400; color: #6B6F76">· Claude Code</span></div>
+              <p style="margin: 6px 0 0; font-size: 15px; line-height: 1.55">Je reproduis l'échec dans une VM isolée avant de toucher au code.</p>
+
+              <div style="margin-top: 12px; border: 1px solid #E8E8E4; border-radius: 14px; corner-shape: squircle; background: #FFFFFF; overflow: hidden">
+                <button type="button" onClick="{{toggleTools}}" aria-expanded="{{toolsAttr}}" style="width: 100%; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 14px; border: none; background: transparent; font: 500 13px Inter, sans-serif; color: #16181D; text-align: left; cursor: pointer">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6B6F76" stroke-width="2" aria-hidden="true"><path d="{{chev}}"></path></svg>
+                  4 outils utilisés <span style="font-weight: 400; color: #6B6F76">· lecture, recherche, tests</span>
+                  <span style="margin-left: auto; font-size: 12px; color: #6B6F76; font-weight: 400">3 min</span>
+                </button>
+                <sc-if value="{{toolsOpen}}" hint-placeholder-val="{{true}}">
+                  <ul style="margin: 0; padding: 4px 14px 10px; list-style: none; border-top: 1px solid #EFEFEB">
+                    <sc-for list="{{tools}}" as="t" hint-placeholder-count="4">
+                      <li style="display: flex; align-items: center; gap: 10px; padding: 7px 0; font-size: 13px">
+                        <span style="color: {{t.ink}}; font-weight: 700; width: 14px">{{t.mark}}</span>
+                        <span style="color: #6B6F76; width: 72px">{{t.kind}}</span>
+                        <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; min-width: 0; overflow-wrap: anywhere">{{t.what}}</span>
+                      </li>
+                    </sc-for>
+                  </ul>
+                </sc-if>
+              </div>
+
+              <p style="margin: 14px 0 0; font-size: 15px; line-height: 1.55">La cause : le client est créé avant que la transaction du realm soit visible. J'attends le commit avant de lancer l'import des clients. Les tests passent 5 fois sur 5.</p>
+              <div role="group" aria-label="Modification proposée" style="margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: #F2F2EF; font-family: 'JetBrains Mono', monospace; font-size: 12px; line-height: 1.7; overflow-wrap: anywhere">
+                <div style="color: #6B6F76">crates/realm/src/import.rs</div>
+                <div style="color: #B3261E">-  spawn_client_import(&amp;realm);</div>
+                <div style="color: #187A40">+  tx.commit().await?;</div>
+                <div style="color: #187A40">+  spawn_client_import(&amp;realm);</div>
+              </div>
+
+              <div style="margin-top: 16px; display: flex; flex-wrap: wrap; gap: 6px">
+                <sc-for list="{{steps}}" as="s" hint-placeholder-count="5">
+                  <span style="display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border-radius: 999px; background: {{s.bg}}; color: {{s.ink}}; font-size: 12.5px; font-weight: 500">{{s.mark}} {{s.name}}</span>
+                </sc-for>
+              </div>
+            </div>
+          </li>
+
+          <li style="margin-left: 50px; border: 1px solid #F0DDB0; background: #FDF8EC; border-radius: 16px; corner-shape: squircle; padding: 16px 18px">
+            <div style="display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: #8A6008"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 6v6c0 4 3 7 7 9 4-2 7-5 7-9V6z"></path></svg>Ton accord est demandé</div>
+            <p style="margin: 6px 0 0; font-size: 15px; line-height: 1.5">L'Exécutant veut ouvrir une pull request sur <span style="font-family: 'JetBrains Mono', monospace; font-size: 13px">ferriskey/ferriskey</span> depuis la branche <span style="font-family: 'JetBrains Mono', monospace; font-size: 13px">fix/realm-import</span>.</p>
+            <p style="margin: 4px 0 0; font-size: 13px; color: #6B6F76">La politique « écriture sur un dépôt client » exige une décision humaine. Elle sera inscrite au journal d'audit.</p>
+            <div style="display: flex; gap: 8px; margin-top: 14px">
+              <button type="button" style="min-height: 36px; padding: 0 16px; border-radius: 10px; border: none; background: #16181D; color: #FFFFFF; font: 500 14px Inter, sans-serif">Autoriser</button>
+              <button type="button" style="min-height: 36px; padding: 0 16px; border-radius: 10px; border: 1px solid #E8E8E4; background: #FFFFFF; color: #16181D; font: 500 14px Inter, sans-serif">Refuser</button>
+            </div>
+          </li>
+        </ol>
+
+        <div style="margin-top: 32px">
+          <dc-import name="Composer" agent="Exécutant" hue="124" model="claude-code" start-open="{{false}}" rows="1" hint-size="100%,110px"></dc-import>
+        </div>
+      </div>
+    </div>
+
+    <aside aria-label="Détails de la tâche" style="flex: 1 1 280px; max-width: 340px; min-width: 0; box-sizing: border-box; padding: 32px 28px; border-left: 1px solid #E8E8E4; align-self: stretch">
+      <h2 style="margin: 0; font-size: 13px; font-weight: 600; color: #6B6F76">Détails</h2>
+      <dl style="margin: 14px 0 0; display: flex; flex-direction: column; font-size: 13.5px">
+        <sc-for list="{{details}}" as="d" hint-placeholder-count="8">
+          <div style="display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid #EFEFEB"><dt style="color: #6B6F76">{{d.k}}</dt><dd style="margin: 0; text-align: right; font-family: {{d.font}}; font-size: {{d.size}}">{{d.v}}</dd></div>
+        </sc-for>
+      </dl>
+      <h2 style="margin: 28px 0 0; font-size: 13px; font-weight: 600; color: #6B6F76">Garde-fous</h2>
+      <ul style="margin: 12px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; font-size: 13px">
+        <li style="display: flex; gap: 8px"><span style="color: #187A40; font-weight: 700">✓</span>Écriture limitée aux branches fix/*</li>
+        <li style="display: flex; gap: 8px"><span style="color: #187A40; font-weight: 700">✓</span>VM isolée, aucun secret monté</li>
+        <li style="display: flex; gap: 8px"><span style="color: #8A6008; font-weight: 700">!</span>Pull request et fusion soumises à un humain</li>
+      </ul>
+      <a href="#" style="display: inline-block; margin-top: 18px; font-size: 13px">Voir dans le journal d'audit</a>
+    </aside>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1500}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { tools: true }; }
+  renderVals() {
+    const open = this.state.tools;
+    const ok = { mark: '✓', ink: '#187A40' };
+    const ko = { mark: '✕', ink: '#C8414A' };
+    return {
+      toolsOpen: open, toolsAttr: open ? 'true' : 'false', chev: open ? 'm6 9 6 6 6-6' : 'm9 6 6 6-6 6',
+      toggleTools: () => this.setState({ tools: !open }),
+      tools: [
+        { ...ok, kind: 'Lecture', what: 'crates/realm/src/import.rs, et 3 autres' },
+        { ...ok, kind: 'Recherche', what: 'spawn_client_import' },
+        { ...ko, kind: 'Tests', what: 'cargo nextest run realm_import · 2 échecs sur 5' },
+        { ...ok, kind: 'Tests', what: 'cargo nextest run realm_import · 5 sur 5' }
+      ],
+      steps: [
+        ['Issue lue', 'done'], ['Échec reproduit', 'done'], ['Correctif', 'done'], ['Tests verts', 'done'], ['Pull request', 'wait']
+      ].map(([name, s]) => ({ name, mark: s === 'done' ? '✓' : '…', bg: s === 'done' ? '#E3F1E8' : '#F8EED9', ink: s === 'done' ? '#187A40' : '#8A6008' })),
+      details: [
+        ['Agent', 'Exécutant'], ['Harnais', 'Claude Code'], ['Projet', 'FerrisKey'], ['Dépôt', 'ferriskey/ferriskey', 1], ['Branche', 'fix/realm-import', 1],
+        ['Origine', 'Issue #405'], ['Démarrée', 'il y a 12 min'], ['Jetons', '41 k'], ['Coût', '0,42 €']
+      ].map(([k, v, mono]) => ({ k, v, font: mono ? "'JetBrains Mono', monospace" : 'Inter, sans-serif', size: mono ? '12px' : '13.5px' }))
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -144,6 +144,7 @@ mod tests {
                     organization_id,
                     card_id: Some(CardId::new()),
                     comment_id: None,
+                    message_id: None,
                     name: "a.pdf".into(),
                     media_type: MediaType::Pdf,
                     size_bytes: 1,

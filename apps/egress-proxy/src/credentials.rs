@@ -1,12 +1,15 @@
 use std::future::Future;
 
-use matos_common::OrganizationId;
+use chrono::{DateTime, Utc};
+use matos_common::{OrganizationId, ProviderKeyId, RunId};
 use matos_core::{
     MatosUseCase,
     domain::{
         agent::SecretToken,
+        budget::BudgetReservation,
         execution::{ExecutionMode, RepositoryRef, TaskGrant},
         provider::ProviderKind,
+        run::step::Pricing,
     },
 };
 use matos_github::GithubApps;
@@ -27,14 +30,29 @@ pub trait Credentials: Send + Sync + 'static {
         token_sha256: [u8; 32],
     ) -> impl Future<Output = Result<Option<TaskGrant>, CredentialsError>> + Send;
 
-    /// The provider key of the run: its initiator's own one first, then the
-    /// organization's.
-    fn executor_key(
+    /// The provider keys of the run in the order to try them: those chosen for
+    /// its agent and no others, else its initiator's own, then the organization's.
+    fn executor_keys(
         &self,
         provider: ProviderKind,
+        grant: &TaskGrant,
+    ) -> impl Future<Output = Result<Vec<(ProviderKeyId, SecretToken)>, CredentialsError>> + Send;
+
+    /// Writes the pause of a key in the database, where every replica reads it.
+    fn pause_key(
+        &self,
         organization_id: OrganizationId,
-        initiated_by: Option<&str>,
-    ) -> impl Future<Output = Result<Option<SecretToken>, CredentialsError>> + Send;
+        key: ProviderKeyId,
+        until: DateTime<Utc>,
+    ) -> impl Future<Output = Result<(), CredentialsError>> + Send;
+
+    /// Records the key an executor run's step went out with.
+    fn record_key(
+        &self,
+        run_id: RunId,
+        organization_id: OrganizationId,
+        key: ProviderKeyId,
+    ) -> impl Future<Output = Result<(), CredentialsError>> + Send;
 
     /// An installation token over the run's repository; a read-only run gets
     /// one that can only read its contents.
@@ -51,6 +69,26 @@ pub trait Credentials: Send + Sync + 'static {
         organization_id: OrganizationId,
         subject: &str,
     ) -> impl Future<Output = Result<Option<SecretToken>, CredentialsError>> + Send;
+
+    /// Holds the estimated cost of one call against the month's budgets; the
+    /// database decides, a refusal is an answer and not an error.
+    fn reserve(
+        &self,
+        run_id: RunId,
+        organization_id: OrganizationId,
+        estimate_micros: i64,
+    ) -> impl Future<Output = Result<BudgetReservation, CredentialsError>> + Send;
+
+    fn model_prices(
+        &self,
+        organization_id: OrganizationId,
+    ) -> impl Future<Output = Result<Vec<(ProviderKind, String, Pricing)>, CredentialsError>> + Send;
+
+    fn settle(
+        &self,
+        reservation: BudgetReservation,
+        actual_micros: i64,
+    ) -> impl Future<Output = Result<(), CredentialsError>> + Send;
 }
 
 pub struct Live {
@@ -72,18 +110,48 @@ impl Credentials for Live {
             .map_err(CredentialsError::from_display)
     }
 
-    async fn executor_key(
+    async fn executor_keys(
         &self,
         provider: ProviderKind,
-        organization_id: OrganizationId,
-        initiated_by: Option<&str>,
-    ) -> Result<Option<SecretToken>, CredentialsError> {
+        grant: &TaskGrant,
+    ) -> Result<Vec<(ProviderKeyId, SecretToken)>, CredentialsError> {
         Ok(self
             .usecase
-            .executor_access(organization_id, initiated_by, provider)
+            .executor_keys(
+                grant.organization_id,
+                grant.initiated_by.as_deref(),
+                &grant.provider_keys,
+                provider,
+            )
             .await
             .map_err(CredentialsError::from_display)?
-            .map(|access| access.secret))
+            .into_iter()
+            .filter_map(|access| Some((access.key?, access.secret)))
+            .collect())
+    }
+
+    async fn pause_key(
+        &self,
+        organization_id: OrganizationId,
+        key: ProviderKeyId,
+        until: DateTime<Utc>,
+    ) -> Result<(), CredentialsError> {
+        self.usecase
+            .cool_down_key(organization_id, key, until)
+            .await
+            .map_err(CredentialsError::from_display)
+    }
+
+    async fn record_key(
+        &self,
+        run_id: RunId,
+        organization_id: OrganizationId,
+        key: ProviderKeyId,
+    ) -> Result<(), CredentialsError> {
+        self.usecase
+            .record_executor_key(organization_id, run_id, key)
+            .await
+            .map_err(CredentialsError::from_display)
     }
 
     async fn github_token(
@@ -132,6 +200,40 @@ impl Credentials for Live {
         self.usecase
             .member_git_access_token(organization_id, subject)
             .await
+            .map_err(CredentialsError::from_display)
+    }
+
+    async fn reserve(
+        &self,
+        run_id: RunId,
+        organization_id: OrganizationId,
+        estimate_micros: i64,
+    ) -> Result<BudgetReservation, CredentialsError> {
+        self.usecase
+            .hold_for_run(run_id, organization_id, estimate_micros)
+            .await
+            .map_err(CredentialsError::from_display)
+    }
+
+    async fn model_prices(
+        &self,
+        organization_id: OrganizationId,
+    ) -> Result<Vec<(ProviderKind, String, Pricing)>, CredentialsError> {
+        self.usecase
+            .stored_model_prices(organization_id)
+            .await
+            .map_err(CredentialsError::from_display)
+    }
+
+    async fn settle(
+        &self,
+        reservation: BudgetReservation,
+        actual_micros: i64,
+    ) -> Result<(), CredentialsError> {
+        self.usecase
+            .settle_reservation(reservation.id, actual_micros)
+            .await
+            .map(|_| ())
             .map_err(CredentialsError::from_display)
     }
 }

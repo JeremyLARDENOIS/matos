@@ -4,12 +4,12 @@ use matos_macros::transactional;
 
 use super::MatosUseCase;
 use crate::domain::{
-    audit::{AuditFilter, AuditPage, service::AuditService},
+    audit::{AuditFilter, AuditPage, AuditSummary, service::AuditService},
     authorization::Subject,
     budget::{BudgetOverview, BudgetSettings, service::BudgetService},
     cost::{
-        AgentSpend, CostFilter, CostReport, DaySpend, Period, ProjectSpend, TaskSpend, UserSpend,
-        service::CostService,
+        AgentSpend, CardFlow, CostFilter, CostReport, DaySpend, ModelSpend, Period, ProjectSpend,
+        TaskSpend, UserSpend, service::CostService,
     },
 };
 
@@ -22,6 +22,17 @@ impl MatosUseCase {
     ) -> Result<AuditPage, CoreError> {
         AuditService::new(audit_repository, authz)
             .list(subject, filter)
+            .await
+    }
+
+    #[transactional(audit, authz)]
+    pub async fn audit_summary(
+        &self,
+        subject: Subject,
+        period: Period,
+    ) -> Result<AuditSummary, CoreError> {
+        AuditService::new(audit_repository, authz)
+            .summary(subject, period)
             .await
     }
 
@@ -101,6 +112,25 @@ impl MatosUseCase {
     ) -> Result<CostReport<DaySpend>, CoreError> {
         CostService::new(cost_repository, authz)
             .days(subject, period, filter)
+            .await
+    }
+
+    #[transactional(cost, authz)]
+    pub async fn model_costs(
+        &self,
+        subject: Subject,
+        period: Period,
+        filter: CostFilter,
+    ) -> Result<CostReport<ModelSpend>, CoreError> {
+        CostService::new(cost_repository, authz)
+            .models(subject, period, filter)
+            .await
+    }
+
+    #[transactional(cost, authz)]
+    pub async fn card_flow(&self, subject: Subject, period: Period) -> Result<CardFlow, CoreError> {
+        CostService::new(cost_repository, authz)
+            .card_flow(subject, period)
             .await
     }
 }

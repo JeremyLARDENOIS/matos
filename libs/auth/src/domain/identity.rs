@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 
+use chrono::{DateTime, Utc};
+
 use super::claims::{Actor, Claims};
 use super::errors::AuthError;
 use matos_core::domain::agent_identity::AgentClientId;
@@ -14,6 +16,8 @@ pub struct Identity {
     pub display_name: Option<String>,
     pub actor: Option<Actor>,
     pub roles: Vec<String>,
+    pub scopes: Vec<String>,
+    pub expires_at: Option<DateTime<Utc>>,
 }
 
 impl TryFrom<Claims> for Identity {
@@ -37,6 +41,12 @@ impl TryFrom<Claims> for Identity {
                 .realm_access
                 .map(|access| access.roles)
                 .unwrap_or_default(),
+            scopes: claims
+                .scope
+                .as_deref()
+                .map(|scope| scope.split_whitespace().map(str::to_owned).collect())
+                .unwrap_or_default(),
+            expires_at: DateTime::from_timestamp(claims.exp, 0),
         })
     }
 }
@@ -97,7 +107,25 @@ mod tests {
             family_name: Some("Doe".into()),
             act: None,
             realm_access: None,
+            scope: None,
         }
+    }
+
+    #[test]
+    fn scopes_are_split_on_whitespace_and_default_to_none() {
+        assert!(Identity::try_from(claims()).unwrap().scopes.is_empty());
+        let mut scoped = claims();
+        scoped.scope = Some("openid  profile email".into());
+        let identity = Identity::try_from(scoped).unwrap();
+        assert_eq!(identity.scopes, ["openid", "profile", "email"]);
+    }
+
+    #[test]
+    fn expiry_comes_from_the_exp_claim() {
+        let mut expiring = claims();
+        expiring.exp = 1_700_000_000;
+        let identity = Identity::try_from(expiring).unwrap();
+        assert_eq!(identity.expires_at.unwrap().timestamp(), 1_700_000_000);
     }
 
     #[test]

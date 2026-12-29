@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE runs\n            SET status = $2, failure = $3, started_at = $4, finished_at = $5, trace_id = $6,\n                heartbeat_at = COALESCE($7, heartbeat_at), paused_reason = $8\n            WHERE id = $1 AND status <> 'cancelled'\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "Text",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "38ff4401d458936712f301393196fb396b6725788f1ef5a87579ed123b0b0203"
+}

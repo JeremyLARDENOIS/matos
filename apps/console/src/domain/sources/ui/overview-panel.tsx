@@ -8,6 +8,7 @@ import { relativeAge } from '#/domain/dashboard/format'
 import type { IssuedSource, Source } from '#/domain/sources/model'
 import { IssuedWebhook } from '#/domain/sources/ui/issued-webhook'
 import { KeyValueRows } from '#/domain/sources/ui/key-value-rows'
+import { formatDateNumeric } from '#/lib/format'
 
 interface Props {
 	source: Source
@@ -45,7 +46,7 @@ export function OverviewPanel({
 					key="agent"
 					to="/agents/$agentId/{-$tab}"
 					params={{ agentId: source.default_agent_id }}
-					className="text-primary"
+					className="text-link"
 				>
 					{agentName ?? 'Agent inconnu'}
 				</Link>
@@ -56,7 +57,7 @@ export function OverviewPanel({
 		['Projet', source.project_id ? (projectName ?? 'Projet inconnu') : 'Aucun'],
 		["Lancer l'agent automatiquement", yesNo(source.auto_run)],
 		['Écritures sans approbation', yesNo(source.allow_writes)],
-		['Créée le', new Date(source.created_at).toLocaleDateString('fr-FR')],
+		['Créée le', formatDateNumeric(source.created_at)],
 	]
 	if (source.description) rows.splice(1, 0, ['Description', source.description])
 	return (

@@ -132,7 +132,10 @@ impl Fixture {
         let agent = self
             .usecase
             .create_crew_agent(
-                self.subject(),
+                Subject {
+                    is_admin: true,
+                    ..self.subject()
+                },
                 CreateAgent {
                     slug: slug.into(),
                     name: slug.into(),

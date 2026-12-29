@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Matos — Modèles</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#FAFAF9}
+a{color:#2B47D1;text-decoration:none}a:hover{color:#16181D}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #FAFAF9; color: #16181D; font-family: Inter, system-ui, sans-serif; letter-spacing: -0.01em; display: flex; flex-wrap: wrap; align-items: flex-start">
+  <dc-import name="Nav" page="Modèles" hint-size="256px,1040px"></dc-import>
+  <main style="flex: 999 1 560px; min-width: 0">
+    <div style="width: 100%; max-width: 1120px; margin: 0 auto; padding: 56px 48px 72px; box-sizing: border-box; display: flex; flex-direction: column; gap: 48px">
+      <header>
+        <h1 style="margin: 0; font-size: 34px; font-weight: 600; letter-spacing: -0.04em">Modèles</h1>
+        <p style="margin: 8px 0 0; font-size: 15px; color: #6B6F76">Un modèle par rôle d'agent, chez le fournisseur de ton choix. 85 % des exécutions restent en local.</p>
+      </header>
+
+      <section aria-labelledby="roles-h">
+        <h2 id="roles-h" style="margin: 0; font-size: 21px; font-weight: 600; letter-spacing: -0.025em">Rôles <span style="font-weight: 400; color: #6B6F76; margin-left: 6px">Qui pense avec quoi.</span></h2>
+        <ul style="margin: 18px 0 0; padding: 0; list-style: none; border-top: 1px solid #E8E8E4">
+          <sc-for list="{{roles}}" as="r" hint-placeholder-count="5">
+            <li style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 14px 0; border-bottom: 1px solid #E8E8E4">
+              <span style="flex: none; width: 40px; height: 40px; border-radius: 10px; background: #F2F2EF; display: flex; align-items: center; justify-content: center"><dc-import name="PixelCrab" hue="{{r.hue}}" scale="1" hint-size="20px,19px"></dc-import></span>
+              <span style="flex: 1 1 200px; min-width: 0"><span style="display: block; font-size: 15px; font-weight: 600">{{r.role}}</span><span style="display: block; font-size: 13px; color: #6B6F76; margin-top: 2px">{{r.need}}</span></span>
+              <button type="button" aria-label="Changer le modèle du rôle {{r.role}}" style="display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid #E8E8E4; background: #FFFFFF; font: 400 13px 'JetBrains Mono', monospace; color: #16181D; min-width: 220px; justify-content: space-between">{{r.model}}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#6B6F76" stroke-width="2" aria-hidden="true"><path d="m7 10 5 5 5-5"></path></svg></button>
+              <span style="width: 120px; font-size: 13px; color: #3B4049">{{r.provider}}</span>
+              <span style="width: 64px"><span style="font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 6px; background: {{r.whereBg}}; color: {{r.whereInk}}">{{r.where}}</span></span>
+              <span style="width: 70px; text-align: right; font-size: 13px; font-variant-numeric: tabular-nums">{{r.cost}}</span>
+            </li>
+          </sc-for>
+        </ul>
+        <p style="margin: 12px 0 0; font-size: 13px; color: #6B6F76">Seuls les admins (rôle FerrisKey <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px">matos-admin</span>) changent ces choix. Les membres les voient en lecture.</p>
+      </section>
+
+      <section aria-labelledby="prov-h">
+        <div style="display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 12px">
+          <h2 id="prov-h" style="margin: 0; font-size: 21px; font-weight: 600; letter-spacing: -0.025em">Fournisseurs <span style="font-weight: 400; color: #6B6F76; margin-left: 6px">Où tournent les modèles.</span></h2>
+          <button type="button" style="min-height: 34px; padding: 0 14px; border-radius: 9px; border: none; background: #F0F0ED; font: 500 13px Inter, sans-serif; color: #16181D">Ajouter un fournisseur</button>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; margin-top: 18px">
+          <sc-for list="{{providers}}" as="p" hint-placeholder-count="4">
+            <div style="display: flex; flex-direction: column; gap: 10px; padding: 18px; border-radius: 16px; corner-shape: squircle; background: {{p.bg}}; border: 1px solid #E8E8E4">
+              <span style="display: flex; align-items: center; gap: 10px">
+                <span aria-hidden="true" style="width: 36px; height: 36px; border-radius: 10px; corner-shape: squircle; background: {{p.tile}}; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-weight: 700">{{p.initial}}</span>
+                <span><span style="display: block; font-size: 15px; font-weight: 600">{{p.name}}</span><span style="display: block; font-size: 12px; color: #6B6F76">{{p.kind}}</span></span>
+              </span>
+              <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #3B4049">{{p.detail}}</span>
+              <span style="display: flex; align-items: center; justify-content: space-between; margin-top: 4px; font-size: 12.5px"><span style="display: inline-flex; align-items: center; gap: 6px; color: {{p.stateInk}}"><span aria-hidden="true" style="width: 6px; height: 6px; border-radius: 50%; background: {{p.stateDot}}"></span>{{p.state}}</span><button type="button" style="min-height: 30px; padding: 0 10px; border-radius: 8px; border: none; background: #F0F0ED; font: 500 12.5px Inter, sans-serif; color: #16181D">{{p.cta}}</button></span>
+            </div>
+          </sc-for>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1100}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const local = { where: 'Local', whereBg: '#E3F1E8', whereInk: '#187A40' };
+    const cloud = { where: 'Cloud', whereBg: '#ECEEF2', whereInk: '#3B4049' };
+    const ok = { state: 'Testé il y a 2 h', stateDot: '#187A40', stateInk: '#187A40', cta: 'Tester', bg: '#FFFFFF' };
+    return {
+      roles: [
+        { role: 'Capitaine', need: 'Chat avec outils · Bernard', model: 'mistral-small-3.2', provider: 'vLLM (DGX)', cost: '1,10 €', hue: 109, ...local },
+        { role: 'Extracteur', need: 'Lecture longue, citations', model: 'mistral-small-3.2', provider: 'vLLM (DGX)', cost: '1,50 €', hue: 80, ...local },
+        { role: 'Rédacteur', need: 'Écriture structurée', model: 'qwen3-32b', provider: 'vLLM (DGX)', cost: '1,70 €', hue: 286, ...local },
+        { role: 'Exécutant', need: 'Harnais de code', model: 'claude-code', provider: 'Anthropic', cost: '8,10 €', hue: 124, ...cloud },
+        { role: 'Veille', need: 'Résumés hebdomadaires', model: 'mistral-small-3.2', provider: 'vLLM (DGX)', cost: '0,00 €', hue: 233, ...local }
+      ],
+      providers: [
+        { name: 'vLLM', kind: 'Auto-hébergé', detail: 'http://dgx.local:8000/v1', initial: 'v', tile: '#16181D', ...ok },
+        { name: 'Anthropic', kind: 'API', detail: 'clé ••••4f2a', initial: 'A', tile: '#B4500F', ...ok },
+        { name: 'Mistral', kind: 'API', detail: 'clé ••••91c0', initial: 'M', tile: '#EB6834', ...ok, state: 'En secours' },
+        { name: 'OpenAI', kind: 'API', detail: 'Aucune clé', initial: 'O', tile: '#6B6F76', state: 'Non configuré', stateDot: '#C9CCD3', stateInk: '#6B6F76', cta: 'Ajouter une clé', bg: '#F7F7F5' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

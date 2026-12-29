@@ -1,0 +1,100 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT run_id, organization_id, repository, branch, model, expires_at, revoked_at,\n                   mode, initiated_by, companions, git_identity, writable_repositories,\n                attachment_paths, provider_key_ids\n            FROM task_grants\n            WHERE token_sha256 = $1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "run_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "organization_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "repository",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "branch",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "model",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "expires_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 6,
+        "name": "revoked_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 7,
+        "name": "mode",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "initiated_by",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "companions",
+        "type_info": "TextArray"
+      },
+      {
+        "ordinal": 10,
+        "name": "git_identity",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 11,
+        "name": "writable_repositories",
+        "type_info": "TextArray"
+      },
+      {
+        "ordinal": 12,
+        "name": "attachment_paths",
+        "type_info": "TextArray"
+      },
+      {
+        "ordinal": 13,
+        "name": "provider_key_ids",
+        "type_info": "UuidArray"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c63eab9217f4331ff9762dd2385b43e34314e8b90be4c9a2a46ec36bd30d452f"
+}

@@ -59,6 +59,19 @@ pub struct RunFinished {
     pub failure: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunPaused {
+    pub run_id: Uuid,
+    pub organization_id: Uuid,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunResumed {
+    pub run_id: Uuid,
+    pub organization_id: Uuid,
+}
+
 macro_rules! run_event {
     ($event:ty, $kind:literal) => {
         impl DomainEvent for $event {
@@ -79,6 +92,8 @@ macro_rules! run_event {
 run_event!(RunStarted, "run.started");
 run_event!(StepFinished, "run.step_finished");
 run_event!(RunFinished, "run.finished");
+run_event!(RunPaused, "run.paused");
+run_event!(RunResumed, "run.resumed");
 
 #[cfg(test)]
 mod tests {

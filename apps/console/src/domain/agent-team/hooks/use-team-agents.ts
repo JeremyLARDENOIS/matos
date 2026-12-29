@@ -4,7 +4,8 @@ import {
 	useQuery,
 	useQueryClient,
 } from '@tanstack/react-query'
-import { tanstackApi } from '#/api'
+import { api, tanstackApi } from '#/api'
+import { useIdempotentMutation } from '#/api/idempotency'
 import { useAccessToken } from '#/domain/identity/hooks/use-access-token'
 
 function invalidatePath(client: QueryClient, path: string) {
@@ -55,6 +56,25 @@ export function useTeamAgentIdentity(agentId: string) {
 	})
 }
 
+export function useTeamAgentMemory(agentId: string, enabled = true) {
+	const accessToken = useAccessToken()
+	return useQuery({
+		...tanstackApi.get('/api/v1/team/agents/{agent_id}/memory', {
+			path: { agent_id: agentId },
+		}).queryOptions,
+		enabled: Boolean(accessToken) && enabled,
+	})
+}
+
+export function useReplaceTeamAgentMemory() {
+	const client = useQueryClient()
+	return useMutation({
+		...tanstackApi.mutation('put', '/api/v1/team/agents/{agent_id}/memory')
+			.mutationOptions,
+		onSuccess: () => invalidatePath(client, '/api/v1/team/agents'),
+	})
+}
+
 export function useAgentCards(agentId: string) {
 	const accessToken = useAccessToken()
 	return useQuery({
@@ -75,9 +95,31 @@ export function useActiveRuns() {
 
 export function useCreateTeamAgent() {
 	const client = useQueryClient()
-	return useMutation({
+	return useIdempotentMutation({
 		...tanstackApi.mutation('post', '/api/v1/team/agents').mutationOptions,
 		onSuccess: () => invalidatePath(client, '/api/v1/team/agents'),
+	})
+}
+
+export function useImportTeamAgent() {
+	const client = useQueryClient()
+	return useMutation({
+		...tanstackApi.mutation('post', '/api/v1/team/agents/import')
+			.mutationOptions,
+		onSuccess: () =>
+			Promise.all([
+				invalidatePath(client, '/api/v1/team/agents'),
+				invalidatePath(client, '/api/v1/skills'),
+			]),
+	})
+}
+
+export function useExportTeamAgent() {
+	return useMutation({
+		mutationFn: (agentId: string) =>
+			api.get('/api/v1/team/agents/{agent_id}/export', {
+				path: { agent_id: agentId },
+			}),
 	})
 }
 
@@ -98,5 +140,14 @@ export function useRestoreTeamAgentRevision() {
 			'/api/v1/team/agents/{agent_id}/revisions/{revision}/restore',
 		).mutationOptions,
 		onSuccess: () => invalidatePath(client, '/api/v1/team/agents'),
+	})
+}
+
+export function useAgentTemplates(enabled = true) {
+	const accessToken = useAccessToken()
+	return useQuery({
+		...tanstackApi.get('/api/v1/team/agent-templates').queryOptions,
+		enabled: Boolean(accessToken) && enabled,
+		staleTime: Number.POSITIVE_INFINITY,
 	})
 }

@@ -23,7 +23,7 @@ use crate::{NetworkPolicy, guard};
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_TOOLS: usize = 500;
 const DESCRIPTION_MAX_CHARS: usize = 2_000;
-const RECONNECT: &str = "la connexion a expiré, reconnectez-vous";
+const RECONNECT: &str = "the connection expired, reconnect";
 
 struct GuardedResolver {
     policy: NetworkPolicy,
@@ -69,7 +69,7 @@ impl McpHttp {
         token: &SecretToken,
     ) -> Result<RunningService<RoleClient, ClientConfig>, CoreError> {
         let target = Url::parse(url)
-            .map_err(|_| CoreError::Invalid("l'URL du serveur MCP n'est pas valide".into()))?;
+            .map_err(|_| CoreError::Invalid("the MCP server URL is not valid".into()))?;
         guard::check_url(self.policy, &target)
             .await
             .map_err(|failure| refusal("le serveur MCP", &failure))?;
@@ -109,7 +109,7 @@ fn remote_error(error: &(dyn std::error::Error + 'static)) -> CoreError {
     {
         CoreError::Conflict(RECONNECT.into())
     } else {
-        CoreError::Invalid("le serveur MCP a refusé ou n'a pas pu traiter la requête".into())
+        CoreError::Invalid("the MCP server refused or could not process the request".into())
     }
 }
 

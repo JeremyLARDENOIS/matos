@@ -1,15 +1,31 @@
-import { Link } from '@tanstack/react-router'
-import { PanelLeft, Search, SquarePen, Users } from 'lucide-react'
-import type { ReactNode } from 'react'
-import type { NavItem, NavSection } from '#/components/layout/nav-items'
+import { Link, useLocation } from '@tanstack/react-router'
+import type { LucideIcon } from 'lucide-react'
+import { Menu, PanelLeft, Plus, Search } from 'lucide-react'
+import { type ReactNode, useState } from 'react'
+import { MatosMark } from '#/components/brand/matos-mark'
+import { PixelCrab } from '#/components/brand/pixel-crab'
+import {
+	ATTENTION_DESTINATIONS,
+	type NavItem,
+	type NavSection,
+} from '#/components/layout/nav-items'
+import {
+	RAIL_FOCUS,
+	RAIL_ICON,
+	RAIL_ITEM,
+} from '#/components/layout/rail-styles'
 import { moveFocusBetweenLinks } from '#/components/layout/roving-focus'
+import {
+	Sheet,
+	SheetContent,
+	SheetDescription,
+	SheetTitle,
+} from '#/components/ui/sheet'
 import {
 	Tooltip,
 	TooltipContent,
 	TooltipTrigger,
 } from '#/components/ui/tooltip'
-import { AgentFace } from '#/domain/dashboard/ui/avatars'
-import { LiveLabel } from '#/domain/dashboard/ui/live-label'
 import { cn } from '#/lib/utils'
 
 export type RailBadges = Readonly<Partial<Record<NavItem['to'], number>>>
@@ -24,6 +40,7 @@ interface Props {
 	sections: ReadonlyArray<NavSection>
 	expanded: boolean
 	canExpand: boolean
+	mobile?: boolean
 	onExpandedChange: (expanded: boolean) => void
 	footer?: (expanded: boolean) => ReactNode
 	badges?: RailBadges
@@ -34,25 +51,45 @@ interface Props {
 	liveAgents?: ReadonlyArray<RailAgent>
 }
 
-const FOCUS =
-	'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring'
+const ICON_BUTTON = cn(
+	'grid size-8 shrink-0 place-items-center rounded-lg text-rail-foreground transition-colors duration-150 hover:bg-rail-accent/60',
+	RAIL_FOCUS,
+)
 
-const NO_CURRENT =
-	'aria-[current=page]:bg-transparent aria-[current=page]:before:hidden hover:aria-[current=page]:bg-secondary'
+const VISIBLE_CREW = 3
 
-const NAV =
-	'group relative flex h-7 w-full items-center gap-[9px] rounded-[6px] px-2 text-left whitespace-nowrap text-muted-foreground transition-colors duration-150 hover:bg-secondary hover:text-foreground aria-[current=page]:bg-secondary aria-[current=page]:text-foreground aria-[current=page]:before:absolute aria-[current=page]:before:inset-y-1.5 aria-[current=page]:before:-left-1.5 aria-[current=page]:before:w-0.5 aria-[current=page]:before:rounded-sm aria-[current=page]:before:bg-primary'
-
-const GROUP =
-	'px-2 pt-3 pb-1 font-mono text-[10px] leading-none font-medium tracking-[0.09em] whitespace-nowrap text-faint uppercase'
-
-function Dot() {
+function Dot({ attention }: { attention: boolean }) {
 	return (
 		<span
 			aria-hidden="true"
-			className="absolute top-1 right-[5px] size-1.5 rounded-full bg-primary"
+			className={cn(
+				'absolute top-1.5 right-2 size-1.5 rounded-full',
+				attention ? 'bg-signal-attention' : 'bg-primary',
+			)}
 		/>
 	)
+}
+
+function WithTooltip({
+	expanded,
+	label,
+	children,
+}: {
+	expanded: boolean
+	label: string
+	children: ReactNode
+}) {
+	if (expanded) return children
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>{children}</TooltipTrigger>
+			<TooltipContent side="right">{label}</TooltipContent>
+		</Tooltip>
+	)
+}
+
+function ItemIcon({ icon: Icon }: { icon: LucideIcon }) {
+	return <Icon aria-hidden="true" strokeWidth={1.7} className={RAIL_ICON} />
 }
 
 function RailLink({
@@ -66,64 +103,86 @@ function RailLink({
 	count: number | undefined
 	liveCount: number
 }) {
-	const Icon = item.icon
+	const attention = ATTENTION_DESTINATIONS.has(item.to)
 	const live = item.live === true && liveCount > 0
 	const shown = count !== undefined && count >= 100 ? '100+' : count
-	const link = (
-		<Link
-			to={item.to}
-			activeOptions={{ exact: item.to === '/' }}
-			aria-label={expanded ? undefined : item.label}
-			className={cn(NAV, !expanded && 'justify-center px-0', FOCUS)}
-		>
-			<Icon aria-hidden="true" className="size-4 shrink-0" />
-			{expanded ? (
-				<>
-					<span className="flex-1 truncate">{item.label}</span>
-					{live ? <LiveLabel>{`${liveCount} en direct`}</LiveLabel> : null}
-					{shown !== undefined ? (
-						<span className="figures rounded-lg bg-secondary px-1.5 text-[11px] leading-4 text-foreground group-aria-[current=page]:bg-border">
-							{shown}
-						</span>
-					) : null}
-				</>
-			) : live || (count !== undefined && count > 0) ? (
-				<Dot />
-			) : null}
-		</Link>
-	)
-
-	if (expanded) return link
 	return (
-		<Tooltip>
-			<TooltipTrigger asChild>{link}</TooltipTrigger>
-			<TooltipContent side="right">{item.label}</TooltipContent>
-		</Tooltip>
+		<WithTooltip expanded={expanded} label={item.label}>
+			<Link
+				to={item.to}
+				activeOptions={{ exact: item.to === '/' }}
+				aria-label={expanded ? undefined : item.label}
+				className={cn(
+					RAIL_ITEM,
+					!expanded && 'justify-center px-0',
+					RAIL_FOCUS,
+				)}
+			>
+				<ItemIcon icon={item.icon} />
+				{expanded ? (
+					<>
+						<span className="min-w-0 flex-1 truncate">{item.label}</span>
+						{shown !== undefined ? (
+							<span
+								className={cn(
+									'figures text-xs font-semibold',
+									attention
+										? 'text-signal-attention-ink'
+										: 'text-rail-foreground',
+								)}
+							>
+								{shown}
+							</span>
+						) : null}
+					</>
+				) : live || (count !== undefined && count > 0) ? (
+					<Dot attention={attention && count !== undefined && count > 0} />
+				) : null}
+			</Link>
+		</WithTooltip>
 	)
 }
 
-function ActionButton({
-	label,
-	icon: Icon,
-	expanded,
-	onClick,
-}: {
-	label: string
-	icon: typeof Search
-	expanded: boolean
-	onClick: () => void
-}) {
+function CrewCard({ agents }: { agents: ReadonlyArray<RailAgent> }) {
+	const count = agents.length
+	const title =
+		count === 0
+			? 'Aucun agent actif'
+			: count === 1
+				? '1 agent actif'
+				: `${count} agents actifs`
 	return (
-		<button
-			type="button"
-			onClick={onClick}
-			aria-label={expanded ? undefined : label}
-			title={label}
-			className={cn(NAV, !expanded && 'justify-center px-0', FOCUS)}
+		<Link
+			to="/agents"
+			className={cn(
+				'squircle mx-3 mb-2.5 block rounded-xl border bg-card px-3.5 py-3 text-foreground transition-colors duration-150 hover:border-input/60',
+				RAIL_FOCUS,
+			)}
 		>
-			<Icon aria-hidden="true" className="size-4 shrink-0" />
-			{expanded ? <span className="flex-1 truncate">{label}</span> : null}
-		</button>
+			<span className="flex items-center">
+				{agents.slice(0, VISIBLE_CREW).map((agent) => (
+					<span
+						key={agent.id}
+						className="squircle -mr-1.5 grid size-7 place-items-center rounded-lg border-2 border-card bg-tile"
+					>
+						<PixelCrab hue={agent.hue} />
+					</span>
+				))}
+				<span
+					className={cn(
+						'text-[13px] font-semibold whitespace-nowrap',
+						count > 0 && 'ml-3.5',
+					)}
+				>
+					{title}
+				</span>
+			</span>
+			<span className="mt-1.5 block truncate text-xs text-muted-foreground">
+				{count > 0
+					? agents.map((agent) => agent.name).join(', ')
+					: "Voir l'équipe"}
+			</span>
+		</Link>
 	)
 }
 
@@ -131,6 +190,7 @@ export function AppRail({
 	sections,
 	expanded,
 	canExpand,
+	mobile = false,
 	onExpandedChange,
 	footer,
 	badges,
@@ -140,164 +200,216 @@ export function AppRail({
 	liveCount = 0,
 	liveAgents,
 }: Props) {
-	const isExpanded = expanded && canExpand
-	const toggleLabel = isExpanded ? 'Réduire le menu' : 'Déplier le menu'
-	const agents = liveAgents ?? []
+	const { pathname } = useLocation()
+	const [menuPath, setMenuPath] = useState<string | null>(null)
+	const menuOpen = menuPath === pathname
+	const isExpanded = mobile || (expanded && canExpand)
+	const toggleLabel = isExpanded
+		? 'Réduire la navigation'
+		: 'Déplier la navigation'
+
+	const body = (
+		<>
+			<div className="flex flex-1 flex-col px-2.5 pt-1 pb-3">
+				{onNewTask ? (
+					<WithTooltip expanded={isExpanded} label="Nouvelle tâche">
+						<button
+							type="button"
+							onClick={onNewTask}
+							aria-label={isExpanded ? undefined : 'Nouvelle tâche'}
+							className={cn(
+								RAIL_ITEM,
+								!isExpanded && 'justify-center px-0',
+								RAIL_FOCUS,
+							)}
+						>
+							<ItemIcon icon={Plus} />
+							{isExpanded ? (
+								<span className="flex-1 truncate">Nouvelle tâche</span>
+							) : null}
+						</button>
+					</WithTooltip>
+				) : null}
+				<nav
+					aria-label="Navigation principale"
+					className="flex flex-col"
+					onKeyDown={moveFocusBetweenLinks}
+				>
+					{sections.map((section, index) => {
+						const labelId = `rail-section-${index}`
+						return (
+							<div
+								key={section.label || 'general'}
+								className={cn(
+									'flex flex-col gap-px',
+									index > 0 && (isExpanded ? 'mt-4' : 'mt-3.5'),
+								)}
+							>
+								{section.label ? (
+									<p
+										id={labelId}
+										className={cn(
+											'px-2.5 pb-1.5 text-xs text-muted-foreground',
+											!isExpanded && 'sr-only',
+										)}
+									>
+										{section.label}
+									</p>
+								) : null}
+								<ul
+									aria-labelledby={section.label ? labelId : undefined}
+									aria-label={section.label ? undefined : 'Général'}
+									className="flex flex-col gap-px"
+								>
+									{section.items.map((item) => (
+										<li key={item.to}>
+											<RailLink
+												item={item}
+												expanded={isExpanded}
+												count={badges?.[item.to]}
+												liveCount={liveCount}
+											/>
+										</li>
+									))}
+								</ul>
+							</div>
+						)
+					})}
+				</nav>
+			</div>
+
+			{isExpanded ? <CrewCard agents={liveAgents ?? []} /> : null}
+
+			<div
+				className={cn(
+					'flex items-center gap-2.5 border-t border-rail-border pt-3 pb-3.5',
+					isExpanded ? 'px-3.5' : 'justify-center px-0',
+				)}
+			>
+				{footer ? footer(isExpanded) : null}
+			</div>
+		</>
+	)
+
+	if (mobile) {
+		return (
+			<>
+				<header
+					data-mobile-bar="true"
+					className="sticky top-0 z-30 flex h-12 shrink-0 items-center gap-2 border-b border-rail-border bg-rail px-3"
+				>
+					<button
+						type="button"
+						onClick={() => setMenuPath(pathname)}
+						aria-label="Ouvrir la navigation"
+						aria-expanded={menuOpen}
+						className={ICON_BUTTON}
+					>
+						<Menu
+							aria-hidden="true"
+							strokeWidth={1.8}
+							className="size-[18px]"
+						/>
+					</button>
+					<span
+						aria-hidden="true"
+						className="squircle grid size-[26px] shrink-0 place-items-center rounded-sm bg-action text-action-foreground"
+					>
+						<MatosMark className="size-4" />
+					</span>
+					{organization ? (
+						<b className="min-w-0 flex-1 truncate text-[14px] font-semibold">
+							{organization}
+						</b>
+					) : (
+						<span className="flex-1" />
+					)}
+					{onSearch ? (
+						<button
+							type="button"
+							onClick={onSearch}
+							aria-label="Rechercher"
+							className={ICON_BUTTON}
+						>
+							<Search
+								aria-hidden="true"
+								strokeWidth={1.8}
+								className="size-[17px]"
+							/>
+						</button>
+					) : null}
+				</header>
+				<Sheet
+					open={menuOpen}
+					onOpenChange={(open) => setMenuPath(open ? pathname : null)}
+				>
+					<SheetContent className="right-auto left-0 bg-rail text-foreground data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left sm:max-w-[320px] sm:border-r sm:border-l-0">
+						<SheetTitle className="sr-only">Navigation</SheetTitle>
+						<SheetDescription className="sr-only">
+							Destinations de la console
+						</SheetDescription>
+						<div className="flex min-h-0 flex-1 flex-col overflow-y-auto pt-10">
+							{body}
+						</div>
+					</SheetContent>
+				</Sheet>
+			</>
+		)
+	}
 
 	return (
 		<aside
 			data-expanded={isExpanded}
 			className={cn(
-				'sticky top-0 flex h-dvh shrink-0 flex-col gap-0.5 overflow-x-hidden overflow-y-auto border-r bg-card px-1.5 py-2 transition-[width] duration-200 ease-out-expo',
-				isExpanded ? 'w-[204px]' : 'w-12',
+				'sticky top-0 flex h-dvh shrink-0 flex-col overflow-x-hidden overflow-y-auto border-r border-rail-border bg-rail transition-[width] duration-200 ease-out-expo',
+				isExpanded ? 'w-64' : 'w-16',
 			)}
 		>
-			{organization ? (
+			<div
+				className={cn(
+					'flex gap-1 pt-3.5 pb-2.5',
+					isExpanded ? 'items-center pr-2 pl-2.5' : 'flex-col items-center',
+				)}
+			>
 				<div
 					title={organization}
 					className={cn(
-						'mb-1.5 flex h-[34px] w-full items-center gap-2 rounded-md border bg-background px-1.5',
-						!isExpanded && 'justify-center px-0',
+						'flex min-h-9 min-w-0 items-center gap-2 px-1',
+						isExpanded && 'flex-1',
 					)}
 				>
 					<span
 						aria-hidden="true"
-						className="grid size-5 shrink-0 place-items-center rounded-[5px] bg-linear-to-br from-brand-from to-brand-to text-[11px] font-bold text-white"
+						className="squircle grid size-[26px] shrink-0 place-items-center rounded-sm bg-action text-action-foreground"
 					>
-						{organization.charAt(0).toUpperCase()}
+						<MatosMark className="size-4" />
 					</span>
-					<b
-						className={cn(
-							'flex-1 truncate font-semibold whitespace-nowrap',
-							!isExpanded && 'sr-only',
-						)}
+					{organization ? (
+						<b
+							className={cn(
+								'truncate text-[14px] font-semibold',
+								!isExpanded && 'sr-only',
+							)}
+						>
+							{organization}
+						</b>
+					) : null}
+				</div>
+				{onSearch && isExpanded ? (
+					<button
+						type="button"
+						onClick={onSearch}
+						aria-label="Rechercher (⌘K)"
+						title="Rechercher (⌘K)"
+						className={ICON_BUTTON}
 					>
-						{organization}
-					</b>
-				</div>
-			) : null}
-			{onNewTask ? (
-				<ActionButton
-					label="Nouvelle tâche"
-					icon={SquarePen}
-					expanded={isExpanded}
-					onClick={onNewTask}
-				/>
-			) : null}
-			{onSearch ? (
-				<ActionButton
-					label="Rechercher"
-					icon={Search}
-					expanded={isExpanded}
-					onClick={onSearch}
-				/>
-			) : null}
-			<nav
-				aria-label="Navigation principale"
-				className="flex flex-1 flex-col gap-0.5"
-				onKeyDown={moveFocusBetweenLinks}
-			>
-				{sections.map((section, index) => {
-					const labelId = `rail-section-${index}`
-					return (
-						<div key={section.label} className="flex flex-col gap-0.5">
-							{section.label ? (
-								isExpanded ? (
-									<p id={labelId} className={GROUP}>
-										{section.label}
-									</p>
-								) : (
-									<>
-										<p id={labelId} className="sr-only">
-											{section.label}
-										</p>
-										<div
-											aria-hidden="true"
-											className="mx-1.5 my-2 h-px bg-border"
-										/>
-									</>
-								)
-							) : null}
-							<ul
-								aria-labelledby={section.label ? labelId : undefined}
-								aria-label={section.label ? undefined : 'Général'}
-								className="flex flex-col gap-0.5"
-							>
-								{section.items.map((item) => (
-									<li key={item.to}>
-										<RailLink
-											item={item}
-											expanded={isExpanded}
-											count={badges?.[item.to]}
-											liveCount={liveCount}
-										/>
-									</li>
-								))}
-							</ul>
-						</div>
-					)
-				})}
-				<div className="flex flex-col gap-0.5">
-					{isExpanded ? (
-						<p className={GROUP}>Agents</p>
-					) : (
-						<div aria-hidden="true" className="mx-1.5 my-2 h-px bg-border" />
-					)}
-					<ul aria-label="Agents en direct" className="flex flex-col gap-0.5">
-						{agents.map((agent) => (
-							<li key={agent.id}>
-								<Link
-									to="/agents/$agentId/{-$tab}"
-									params={{ agentId: agent.id }}
-									aria-label={isExpanded ? undefined : agent.name}
-									title={agent.name}
-									className={cn(
-										NAV,
-										NO_CURRENT,
-										!isExpanded && 'justify-center px-0',
-										FOCUS,
-									)}
-								>
-									<AgentFace hue={agent.hue} size={18} />
-									{isExpanded ? (
-										<>
-											<span className="flex-1 truncate">{agent.name}</span>
-											<LiveLabel>en direct</LiveLabel>
-										</>
-									) : null}
-								</Link>
-							</li>
-						))}
-						<li>
-							<Link
-								to="/agents"
-								aria-label={isExpanded ? undefined : 'Voir tous les agents'}
-								title="Tous les agents"
-								className={cn(
-									NAV,
-									NO_CURRENT,
-									!isExpanded && 'justify-center px-0',
-									FOCUS,
-								)}
-							>
-								<Users aria-hidden="true" className="size-4 shrink-0" />
-								{isExpanded ? (
-									<span className="flex-1 truncate text-faint">
-										Voir tous les agents
-									</span>
-								) : null}
-							</Link>
-						</li>
-					</ul>
-				</div>
-			</nav>
-			<div
-				className={cn(
-					'mt-1.5 flex gap-2 border-t px-1 pt-1.5 text-muted-foreground',
-					isExpanded ? 'items-center' : 'flex-col items-center',
-				)}
-			>
-				{footer ? footer(isExpanded) : null}
+						<Search
+							aria-hidden="true"
+							strokeWidth={1.8}
+							className="size-[17px]"
+						/>
+					</button>
+				) : null}
 				{canExpand ? (
 					<button
 						type="button"
@@ -305,15 +417,18 @@ export function AppRail({
 						aria-label={toggleLabel}
 						aria-expanded={isExpanded}
 						title={toggleLabel}
-						className={cn(
-							'grid size-7 shrink-0 place-items-center rounded-[6px] text-muted-foreground hover:bg-secondary hover:text-foreground',
-							FOCUS,
-						)}
+						className={ICON_BUTTON}
 					>
-						<PanelLeft aria-hidden="true" className="size-4" />
+						<PanelLeft
+							aria-hidden="true"
+							strokeWidth={1.8}
+							className="size-[17px]"
+						/>
 					</button>
 				) : null}
 			</div>
+
+			{body}
 		</aside>
 	)
 }

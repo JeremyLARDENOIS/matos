@@ -5,11 +5,13 @@ use matos_core::{
     domain::{
         agent::ports::AgentRuntime,
         agent_task::ports::TaskRuntime,
+        attachment::ports::FileReaders,
         delegation::ports::TokenExchanger,
         execution::ports::{CodeHost, TaskRunner},
         integration::{intervention::IntegratorRuntime, ports::IntegrationConnector},
         mcp::ports::{McpGateway, McpOAuth},
         similarity::ports::{Embedder, VectorStore},
+        web::ports::PageReader,
     },
 };
 
@@ -98,12 +100,14 @@ where
     }
 }
 
-impl<R, O, G, H> RunPipelines for AgentTaskPipeline<R, O, G, H>
+impl<R, O, G, H, D, W> RunPipelines for AgentTaskPipeline<R, O, G, H, D, W>
 where
     R: TaskRuntime + 'static,
     O: McpOAuth + 'static,
     G: McpGateway + 'static,
     H: CodeHost + 'static,
+    D: FileReaders + 'static,
+    W: PageReader + 'static,
 {
     fn usecase(&self) -> &MatosUseCase {
         AgentTaskPipeline::usecase(self)

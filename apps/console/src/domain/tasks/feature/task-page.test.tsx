@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Schemas } from '#/api/api.client'
 import { renderAtPath } from '#/components/layout/test-router'
 import { TaskPage } from '#/domain/tasks/feature/task-page'
 import { cancellingStore } from '#/domain/tasks/hooks/use-cancel-run'
@@ -8,13 +9,15 @@ import {
 	AGENT_LEAD,
 	AGENT_SUB,
 	AGENTS_ROUTE,
+	agent,
 	card,
 	jsonBody,
 } from '#/domain/tasks/test-fixtures'
 import { type RunSubscriptionHandlers, realtimeStore } from '#/lib/realtime'
 import { clearAuth } from '#/store/auth.store'
 import { mockApi, withQueryClient } from '#/test-utils/api-mock'
-import { changeField } from '#/test-utils/select'
+import { HARNESS_ROUTES } from '#/test-utils/harnesses'
+import { changeField, pickOption } from '#/test-utils/select'
 
 const realtime = vi.hoisted(() => ({
 	handlers: null as RunSubscriptionHandlers | null,
@@ -82,7 +85,6 @@ afterEach(() => {
 	cancellingStore.setState(() => ({ runIds: [] }))
 	vi.unstubAllGlobals()
 	clearAuth()
-	document.getElementById('topbar-actions')?.remove()
 })
 
 const open = (pathId: string) =>
@@ -93,6 +95,140 @@ const open = (pathId: string) =>
 	)
 
 describe('TaskPage', () => {
+	describe('model of the task', () => {
+		const GENERALIST = 'a0000000-0000-4000-8000-0000000000ff'
+		const route = (extra: Partial<Schemas.CardResponse>) => {
+			const shown = { ...root, ...extra }
+			return mockApi({
+				...BASE,
+				...HARNESS_ROUTES,
+				'GET /api/v1/team/agents': {
+					items: [
+						agent(AGENT_LEAD, 'Veille légale (lead)'),
+						agent(GENERALIST, 'Généraliste', {
+							generalist: true,
+							model: 'claude-sonnet-5-5',
+						}),
+					],
+				},
+				[`GET /api/v1/cards/${ROOT}`]: { card: shown, comments: [], runs: [] },
+				'GET /api/v1/cards': list([shown]),
+				[`PATCH /api/v1/cards/${ROOT}`]: shown,
+			})
+		}
+		const pick = async (model: string | RegExp) => {
+			const user = userEvent.setup()
+			await user.click(await screen.findByRole('button', { name: /^Agent : / }))
+			await user.click(
+				await screen.findByRole('menuitem', { name: /Généraliste/ }),
+			)
+			fireEvent.click(await screen.findByRole('menuitemradio', { name: model }))
+		}
+		const patched = (fetchMock: ReturnType<typeof mockApi>) =>
+			waitFor(() => {
+				const body = jsonBody(fetchMock, 'PATCH', `/api/v1/cards/${ROOT}`)
+				expect(body).toBeDefined()
+				return body
+			})
+
+		it('hands the task to the Généraliste with the chosen model', async () => {
+			const fetchMock = route({})
+			await open(ROOT)
+			await pick('gpt-6-sol')
+			expect(await patched(fetchMock)).toEqual({
+				assignee_agent_id: GENERALIST,
+				model: 'gpt-6-sol',
+				expected_version: 7,
+			})
+		})
+
+		it('shows the model of the task and goes back to the own one with Auto', async () => {
+			const fetchMock = route({
+				assignee_agent_id: GENERALIST,
+				model: 'gpt-6-sol',
+			})
+			await open(ROOT)
+			expect((await screen.findAllByText('gpt-6-sol')).length).toBeGreaterThan(
+				0,
+			)
+			await pick(/^Auto/)
+			expect(await patched(fetchMock)).toEqual({
+				model: null,
+				expected_version: 7,
+			})
+		})
+	})
+
+	describe('repositories', () => {
+		const GITHUB = {
+			'GET /api/v1/integrations/github': {
+				app: null,
+				installation: { account_login: 'acme' },
+			},
+			'GET /api/v1/integrations/github/repositories': {
+				repositories: ['web', 'api'].map((name) => ({
+					full_name: `acme/${name}`,
+					html_url: '',
+					name,
+					owner: 'acme',
+					private: false,
+				})),
+			},
+		}
+		const openMenu = async () => {
+			const user = userEvent.setup()
+			await user.click(
+				await screen.findByRole('button', {
+					name: 'Ajouter un fichier, un projet ou des dépôts',
+				}),
+			)
+			await user.click(await screen.findByRole('menuitem', { name: /Dépôts/ }))
+		}
+
+		it('opens any repository of the installation for this task', async () => {
+			const fetchMock = mockApi({
+				...BASE,
+				...GITHUB,
+				[`PATCH /api/v1/cards/${ROOT}`]: root,
+			})
+			await open(ROOT)
+			await openMenu()
+			fireEvent.click(
+				await screen.findByRole('menuitemcheckbox', { name: 'acme/web' }),
+			)
+			await waitFor(() =>
+				expect(jsonBody(fetchMock, 'PATCH', `/api/v1/cards/${ROOT}`)).toEqual({
+					repositories: ['acme/web'],
+					expected_version: 7,
+				}),
+			)
+		})
+
+		it('keeps a subtask made by an agent on what it was handed', async () => {
+			mockApi({
+				...BASE,
+				...GITHUB,
+				[`GET /api/v1/cards/${ROOT}`]: {
+					card: {
+						...root,
+						created_by_agent: 'agent:lead',
+						repositories: ['acme/api'],
+					},
+					comments: [],
+					runs: [],
+				},
+			})
+			await open(ROOT)
+			await openMenu()
+			expect(
+				await screen.findByText(/^Sous-tâche créée par un agent/),
+			).toBeTruthy()
+			expect(
+				screen.getAllByRole('menuitemcheckbox').map((item) => item.textContent),
+			).toEqual(['acme/api'])
+		})
+	})
+
 	it('shows the plan waiting on the task and applies it', async () => {
 		const plan = {
 			id: 'ap-7',
@@ -108,6 +244,8 @@ describe('TaskPage', () => {
 			card_id: ROOT,
 			run_id: 'run-1',
 			status: 'pending',
+			on_approve: 'apply_plan',
+			expires_at: new Date(Date.now() + 3_600_000).toISOString(),
 			decided_by: null,
 			decided_at: null,
 			decision_note: null,
@@ -128,11 +266,21 @@ describe('TaskPage', () => {
 			},
 		})
 		await open(ROOT)
-		const panel = await screen.findByRole('region', { name: 'Plan proposé' })
+		const panel = await screen.findByRole('region', {
+			name: 'Décisions demandées',
+		})
 		expect(within(panel).getAllByRole('article')).toHaveLength(1)
+		expect(within(panel).getByText('Ton accord est demandé')).toBeTruthy()
 		expect(within(panel).getByText('Retirer Pitchout du menu')).toBeTruthy()
+		expect(within(panel).getByText(/Autoriser applique le plan/)).toBeTruthy()
+		const details = screen.getByRole('complementary', {
+			name: 'Détails de la tâche',
+		})
+		expect(
+			within(details).getByText('Une décision attend ton accord'),
+		).toBeTruthy()
 		fireEvent.click(
-			within(panel).getByRole('button', { name: `Appliquer : ${plan.title}` }),
+			within(panel).getByRole('button', { name: `Autoriser : ${plan.title}` }),
 		)
 		expect(await within(panel).findByText(/Plan appliqué/)).toBeTruthy()
 		expect(
@@ -151,15 +299,26 @@ describe('TaskPage', () => {
 			'Tâche racine',
 		)
 		expect(screen.getAllByText('11111111').length).toBeGreaterThan(0)
-		expect(screen.getByText('Contexte détaillé')).toBeTruthy()
+		expect(screen.getAllByText('Contexte détaillé').length).toBeGreaterThan(0)
 		expect(screen.getByText('Premier commentaire')).toBeTruthy()
 		expect(screen.getByText('Nathaël')).toBeTruthy()
-		const props = screen.getByRole('group', { name: 'Propriétés' })
+		expect(screen.getByText('À faire')).toBeTruthy()
+		expect(
+			screen.getByRole('link', { name: 'Tâches' }).getAttribute('href'),
+		).toContain('/tasks')
+		const props = screen.getByRole('complementary', {
+			name: 'Détails de la tâche',
+		})
+		expect(within(props).getByText('Veille légale')).toBeTruthy()
 		expect(within(props).getByText('Haute')).toBeTruthy()
 		expect(within(props).getByText('Site vitrine')).toBeTruthy()
 		expect(within(props).getByText('Acme')).toBeTruthy()
 		expect(within(props).getByText('routine')).toBeTruthy()
-		expect(within(props).getByText(/Créée le/)).toBeTruthy()
+		expect(within(props).getByText('Créée')).toBeTruthy()
+		expect(within(props).getByText('Aucun dépôt accessible')).toBeTruthy()
+		expect(
+			within(props).getByRole('link', { name: "Voir dans le journal d'audit" }),
+		).toBeTruthy()
 	})
 
 	it('shows the parent banner for a sub-task', async () => {
@@ -212,7 +371,7 @@ describe('TaskPage', () => {
 		})
 		await open(ROOT)
 		const user = userEvent.setup()
-		await user.click(await screen.findByRole('button', { name: 'Agent' }))
+		await user.click(await screen.findByRole('button', { name: /^Agent/ }))
 		await user.click(
 			await screen.findByRole('menuitemradio', { name: /Registre/ }),
 		)
@@ -230,6 +389,50 @@ describe('TaskPage', () => {
 						new URL(String(input)).pathname === `/api/v1/cards/${ROOT}`,
 				).length,
 			).toBeGreaterThan(2),
+		)
+	})
+
+	it('saves one edited field with the card version', async () => {
+		const fetchMock = mockApi({
+			...BASE,
+			'GET /api/v1/members': { items: [] },
+			'GET /api/v1/clients': { items: [] },
+			[`PATCH /api/v1/cards/${ROOT}`]: {
+				...root,
+				priority: 'urgent',
+				version: 8,
+			},
+		})
+		await open(ROOT)
+		await pickOption(await screen.findByLabelText('Priorité'), 'urgent')
+		await waitFor(() =>
+			expect(jsonBody(fetchMock, 'PATCH', `/api/v1/cards/${ROOT}`)).toEqual({
+				priority: 'urgent',
+				expected_version: 7,
+			}),
+		)
+	})
+
+	it('shows the conflict message and restores the server value on a 409', async () => {
+		mockApi({
+			...BASE,
+			'GET /api/v1/members': { items: [] },
+			'GET /api/v1/clients': { items: [] },
+			[`PATCH /api/v1/cards/${ROOT}`]: {
+				status: 409,
+				body: { code: 'version_conflict', message: 'stale', status: 409 },
+			},
+		})
+		await open(ROOT)
+		const priority = await screen.findByLabelText('Priorité')
+		await pickOption(priority, 'low')
+		expect(
+			await screen.findByText('Cette tâche a changé entre-temps, réessaie'),
+		).toBeTruthy()
+		await waitFor(() =>
+			expect(screen.getByLabelText('Priorité').getAttribute('data-value')).toBe(
+				'high',
+			),
 		)
 	})
 
@@ -909,6 +1112,268 @@ describe('TaskPage live thread', () => {
 			expect(
 				fetchMock.mock.calls.some(([, init]) => init?.method === 'DELETE'),
 			).toBe(false)
+		})
+	})
+})
+
+describe('TaskPage routing', () => {
+	const routing: Schemas.RoutingResponse = {
+		agent_id: AGENT_SUB,
+		reason: 'La tâche porte sur le registre des sociétés',
+		fallback: null,
+		router_model: 'router-small',
+		cost_micros: 1100,
+		changed_to_agent_id: null,
+		changed_by: null,
+		changed_at: null,
+		created_at: new Date().toISOString(),
+	}
+	const routed = (extra: Partial<Schemas.RoutingResponse>) => ({
+		...BASE,
+		[`GET /api/v1/cards/${ROOT}`]: {
+			card: { ...root, assignee_agent_id: AGENT_SUB },
+			comments: [],
+			runs: [],
+			routing: { ...routing, ...extra },
+		},
+	})
+
+	it('shows who got the task and why', async () => {
+		mockApi(routed({}))
+		await open(ROOT)
+		const line = (await screen.findByText(/^Confié à/)).closest('p')
+		expect(line?.textContent).toContain(
+			'Confié à Registre : La tâche porte sur le registre des sociétés',
+		)
+		expect(
+			within(line as HTMLElement).getByRole('button', { name: 'Changer' }),
+		).toBeTruthy()
+	})
+
+	it('shows the fallback cause when the Généraliste got the task', async () => {
+		mockApi(
+			routed({ agent_id: AGENT_LEAD, reason: null, fallback: 'no_router' }),
+		)
+		await open(ROOT)
+		const line = (await screen.findByText(/^Confié à/)).closest('p')
+		expect(line?.textContent).toContain(
+			"aucun modèle n'est choisi pour le Routeur",
+		)
+	})
+
+	it('shows no routing line for a task assigned by hand', async () => {
+		mockApi(BASE)
+		await open(ROOT)
+		await screen.findByRole('heading', { level: 1 })
+		expect(screen.queryByText(/^Confié à/)).toBeNull()
+	})
+
+	it('Changer hands the task to the picked agent', async () => {
+		const fetchMock = mockApi({
+			...routed({}),
+			[`POST /api/v1/cards/${ROOT}/routing/change`]: {
+				routing: {
+					...routing,
+					changed_to_agent_id: AGENT_LEAD,
+					changed_by: 'user-1',
+					changed_at: new Date().toISOString(),
+				},
+				agent_run: null,
+			},
+		})
+		await open(ROOT)
+		const user = userEvent.setup()
+		await user.click(await screen.findByRole('button', { name: 'Changer' }))
+		expect(await screen.findByText('Confier à un autre agent')).toBeTruthy()
+		await user.click(
+			await screen.findByRole('menuitemradio', { name: /Veille légale/ }),
+		)
+		await waitFor(() =>
+			expect(
+				jsonBody(fetchMock, 'POST', `/api/v1/cards/${ROOT}/routing/change`),
+			).toEqual({ agent_id: AGENT_LEAD }),
+		)
+		expect(await screen.findByText(/^Confiée à Veille légale/)).toBeTruthy()
+	})
+
+	it('Changer reports a paused agent', async () => {
+		mockApi({
+			...routed({}),
+			[`POST /api/v1/cards/${ROOT}/routing/change`]: {
+				status: 422,
+				body: { code: 'agent_paused', message: 'agent_paused' },
+			},
+		})
+		await open(ROOT)
+		const user = userEvent.setup()
+		await user.click(await screen.findByRole('button', { name: 'Changer' }))
+		await user.click(
+			await screen.findByRole('menuitemradio', { name: /Veille légale/ }),
+		)
+		expect(await screen.findByText('Cet agent est en pause.')).toBeTruthy()
+	})
+})
+
+const PROD_INSTANCE = {
+	id: 'i1',
+	client_id: 'c1',
+	kind: 'odoo_json2',
+	name: 'Odoo prod',
+	environment: 'production',
+	base_url: 'https://acme.odoo.com',
+	database: null,
+	login: null,
+	secret_preview: '…c3d4',
+	server_version: '19.0',
+	checked_at: null,
+	created_by: 'ada',
+	created_at: '2026-10-16T09:00:00Z',
+	updated_at: '2026-10-16T09:00:00Z',
+	archived_at: null,
+}
+
+const JOURNAL_ACTION = {
+	id: 'ac1',
+	run_id: 'run-1',
+	card_id: ROOT,
+	instance_id: 'i1',
+	instance_name: 'Odoo prod',
+	instance_environment: 'production',
+	instance_kind: 'odoo_json2',
+	actor: 'agent',
+	tool: 'odoo_write',
+	access: 'write',
+	target: { model: 'res.partner', ids: [2] },
+	arguments: {},
+	outcome: 'succeeded',
+	revertible: true,
+	created_at: new Date().toISOString(),
+}
+
+const call = (
+	fetchMock: ReturnType<typeof mockApi>,
+	method: string,
+	path: string,
+) =>
+	fetchMock.mock.calls.find(
+		([url, init]) =>
+			init?.method === method && new URL(String(url)).pathname === path,
+	)
+
+describe('TaskPage integrations', () => {
+	it('confides the task to the Intervenant with grants and the production confirmation', async () => {
+		const fetchMock = mockApi({
+			...BASE,
+			'GET /api/v1/clients/c1/integrations': { items: [PROD_INSTANCE] },
+			[`POST /api/v1/cards/${ROOT}/interventions`]: {
+				status: 202,
+				body: { run_id: 'run-9', card: root },
+			},
+		})
+		await open(ROOT)
+		const user = userEvent.setup()
+		await user.click(
+			await screen.findByRole('button', { name: 'Actions de la tâche' }),
+		)
+		await user.click(
+			await screen.findByRole('menuitem', { name: 'Intervenir' }),
+		)
+		const dialog = await screen.findByRole('dialog')
+		await user.click(
+			await within(
+				await within(dialog).findByRole('radiogroup', { name: 'Odoo prod' }),
+			).findByRole('radio', { name: 'Écriture' }),
+		)
+		const send = within(dialog).getByRole('button', { name: 'Confier' })
+		expect((send as HTMLButtonElement).disabled).toBe(true)
+		await user.click(
+			within(dialog).getByLabelText('J’autorise l’écriture en production'),
+		)
+		await user.click(send)
+		await waitFor(() =>
+			expect(call(fetchMock, 'POST', `/api/v1/cards/${ROOT}/interventions`)),
+		)
+		const posted = call(
+			fetchMock,
+			'POST',
+			`/api/v1/cards/${ROOT}/interventions`,
+		)
+		expect(JSON.parse(String(posted?.[1]?.body))).toEqual({
+			grants: [{ instance_id: 'i1', access: 'write' }],
+			expected_version: 7,
+			confirm_production_writes: true,
+		})
+	})
+
+	it('shows the French message of a production write refusal', async () => {
+		mockApi({
+			...BASE,
+			'GET /api/v1/clients/c1/integrations': { items: [PROD_INSTANCE] },
+			[`POST /api/v1/cards/${ROOT}/interventions`]: {
+				status: 422,
+				body: {
+					code: 'production_write_not_confirmed',
+					message: 'confirm',
+					status: 422,
+				},
+			},
+		})
+		await open(ROOT)
+		const user = userEvent.setup()
+		await user.click(
+			await screen.findByRole('button', { name: 'Actions de la tâche' }),
+		)
+		await user.click(
+			await screen.findByRole('menuitem', { name: 'Intervenir' }),
+		)
+		const dialog = await screen.findByRole('dialog')
+		await user.click(
+			await within(
+				await within(dialog).findByRole('radiogroup', { name: 'Odoo prod' }),
+			).findByRole('radio', { name: 'Écriture' }),
+		)
+		await user.click(
+			within(dialog).getByLabelText('J’autorise l’écriture en production'),
+		)
+		await user.click(within(dialog).getByRole('button', { name: 'Confier' }))
+		expect(
+			await within(dialog).findByText(
+				'Cochez l’autorisation d’écriture en production.',
+			),
+		).toBeTruthy()
+	})
+
+	it('lists the journal and reverts a production action with the confirmation', async () => {
+		const fetchMock = mockApi({
+			...BASE,
+			[`GET /api/v1/cards/${ROOT}/integration-actions`]: {
+				items: [JOURNAL_ACTION],
+			},
+			'POST /api/v1/integration-actions/ac1/revert': {
+				items: [{ ...JOURNAL_ACTION, id: 'ac2', reverts_action_id: 'ac1' }],
+			},
+		})
+		await open(ROOT)
+		const user = userEvent.setup()
+		expect(await screen.findByText('Journal des actions')).toBeTruthy()
+		await user.click(await screen.findByRole('button', { name: 'Annuler' }))
+		const dialog = await screen.findByRole('alertdialog')
+		await user.click(
+			within(dialog).getByLabelText('J’autorise l’écriture en production'),
+		)
+		await user.click(
+			within(dialog).getByRole('button', { name: 'Annuler l’action' }),
+		)
+		await waitFor(() =>
+			expect(call(fetchMock, 'POST', '/api/v1/integration-actions/ac1/revert')),
+		)
+		const posted = call(
+			fetchMock,
+			'POST',
+			'/api/v1/integration-actions/ac1/revert',
+		)
+		expect(JSON.parse(String(posted?.[1]?.body))).toEqual({
+			confirm_production: true,
 		})
 	})
 })

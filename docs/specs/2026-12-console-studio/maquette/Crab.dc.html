@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Matos — Crabe (avatar d'agent)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<span role="img" aria-label="{{label}}" style="display: inline-grid; place-items: center; width: {{px}}; height: {{px}}; flex: none">
+  <svg viewBox="0 0 32 32" style="width: 100%; height: 100%; overflow: visible" aria-hidden="true">
+    <defs>
+      <linearGradient id="{{shellId}}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{{shellTop}}"></stop><stop offset="1" stop-color="{{shellBottom}}"></stop></linearGradient>
+      <linearGradient id="{{limbId}}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{{limbTop}}"></stop><stop offset="1" stop-color="{{limbBottom}}"></stop></linearGradient>
+    </defs>
+    <g fill="none" stroke="{{limbUrl}}" stroke-linecap="round" stroke-width="2.2">
+      <path d="M9 21.5 Q6.5 23.5 6 26"></path><path d="M12 23.5 Q11 25.5 11 27.5"></path>
+      <path d="M23 21.5 Q25.5 23.5 26 26"></path><path d="M20 23.5 Q21 25.5 21 27.5"></path>
+      <path d="M8 17 Q5.5 16 4.8 13"></path><path d="M24 17 Q26.5 16 27.2 13"></path>
+      <path d="M13 13 L12.4 8.6" stroke-width="1.6"></path><path d="M19 13 L19.6 8.6" stroke-width="1.6"></path>
+    </g>
+    <path d="M4.6 12.4L4.35 8.81A3.6 3.6 0 1 1 1.62 10.39Z" fill="{{limbUrl}}"></path>
+    <path d="M27.4 12.4L30.38 10.39A3.6 3.6 0 1 1 27.65 8.81Z" fill="{{limbUrl}}"></path>
+    <path d="M6.5 18.5 C6.5 12.8 10.6 10.8 16 10.8 C21.4 10.8 25.5 12.8 25.5 18.5 C25.5 21.6 22.3 23.2 16 23.2 C9.7 23.2 6.5 21.6 6.5 18.5 Z" fill="{{shellUrl}}"></path>
+    <circle cx="12.3" cy="7.4" r="2.5" fill="#FFFFFF"></circle><circle cx="19.7" cy="7.4" r="2.5" fill="#FFFFFF"></circle>
+    <circle cx="12.6" cy="7.6" r="1.15" fill="#1F2430"></circle><circle cx="20" cy="7.6" r="1.15" fill="#1F2430"></circle>
+    <path d="M14 18.2 Q16 19.9 18 18.2" fill="none" stroke="#1F2430" stroke-width="1.2" stroke-linecap="round"></path>
+  </svg>
+</span>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"hue":{"editor":"range","min":0,"max":359,"step":1,"default":250},"size":{"editor":"int","default":96},"label":{"editor":null},"$preview":{"width":96,"height":96}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const h = Number(this.props.hue ?? 250);
+    const size = Number(this.props.size ?? 96);
+    const top = (h + 200) % 360;
+    const shellId = 'crab-s-' + h, limbId = 'crab-l-' + h;
+    return {
+      px: size + 'px', label: this.props.label ?? 'Agent',
+      shellId, limbId, shellUrl: 'url(#' + shellId + ')', limbUrl: 'url(#' + limbId + ')',
+      shellTop: 'hsl(' + top + ' 78% 76%)', shellBottom: 'hsl(' + h + ' 74% 66%)',
+      limbTop: 'hsl(' + h + ' 70% 70%)', limbBottom: 'hsl(' + h + ' 66% 60%)'
+    };
+  }
+}
+</script>
+</body>
+</html>

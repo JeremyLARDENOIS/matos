@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT r.id AS \"run_id!\", r.card_id AS \"card_id!\", r.initiated_by AS \"initiated_by!\",\n                   p.key AS \"repository!\", p.value AS \"url!\", s.output->>'branch' AS branch\n            FROM run_steps s\n            JOIN runs r ON r.id = s.run_id\n            CROSS JOIN LATERAL jsonb_each_text(\n                CASE WHEN jsonb_typeof(s.output->'pull_requests') = 'object'\n                     THEN s.output->'pull_requests' ELSE '{}'::jsonb END\n            ) AS p(key, value)\n            WHERE s.organization_id = $1 AND s.kind = 'execute' AND r.card_id = $2\n            ORDER BY s.started_at DESC, (lower(p.key) = lower(r.repository)) DESC\n            LIMIT 1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "run_id!",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "card_id!",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "initiated_by!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "repository!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "url!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "branch",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "324e14fa08fbfd30f8a7903d22d13c07182197e1b147cd08d609b4e7f76a6e7e"
+}

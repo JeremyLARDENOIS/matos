@@ -3,7 +3,7 @@
 use axum::{Extension, Router};
 use chrono::{DateTime, Utc};
 use matos_auth::{AcceptedClients, Actor, FerrisKeyVerifier, Identity};
-use matos_common::OrganizationId;
+use matos_common::{CoreError, OrganizationId, RoutineId};
 use matos_core::{
     MatosUseCase, Organization, OrganizationSlug,
     domain::{
@@ -13,6 +13,7 @@ use matos_core::{
             CrewAgent,
             service::{CreateAgent, UpdateAgent},
         },
+        routine::HOOKS_PER_MINUTE,
     },
     infrastructure::{crypto::SecretCipher, postgres},
 };
@@ -91,6 +92,8 @@ async fn fixture(actor: Option<&str>) -> Option<Fixture> {
                 act: None,
             }),
             roles: vec![],
+            scopes: vec![],
+            expires_at: None,
         },
         organization: organization.clone(),
         token: SecretToken::new("user-token"),
@@ -161,7 +164,10 @@ impl Fixture {
     async fn agent(&self, slug: &str) -> CrewAgent {
         self.usecase
             .create_crew_agent(
-                self.subject(),
+                Subject {
+                    is_admin: true,
+                    ..self.subject()
+                },
                 CreateAgent {
                     slug: slug.into(),
                     name: slug.into(),
@@ -432,6 +438,153 @@ async fn a_webhook_trigger_runs_the_routine_and_follows_if_open() {
 }
 
 #[tokio::test]
+async fn a_webhook_call_counts_the_passages_of_a_call_still_holding_the_trigger() {
+    let Some(fixture) = fixture(None).await else {
+        return;
+    };
+    let agent = fixture.agent("agathe").await;
+    let created = fixture
+        .create(json!({"name": "Relance", "prompt": "Relance.", "agent_id": agent.id}))
+        .await;
+    let routine_id: Uuid = created["id"].as_str().unwrap().parse().unwrap();
+    let (status, issued) = fixture
+        .post(
+            &format!("/api/v1/routines/{routine_id}/triggers"),
+            json!({"kind": "webhook"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{issued}");
+    let token = issued["token"].as_str().unwrap().to_owned();
+    let trigger_id: Uuid = issued["trigger_id"].as_str().unwrap().parse().unwrap();
+    let mut holder = fixture.pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM routine_triggers WHERE id = $1 FOR UPDATE")
+        .bind(trigger_id)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO routine_runs (id, organization_id, routine_id, trigger_id, origin, scheduled_for, started_at, status)
+         SELECT gen_random_uuid(), $1, $2, $3, 'webhook', now(), now(), 'skipped'
+         FROM generate_series(1, $4)",
+    )
+    .bind(fixture.organization.id.0)
+    .bind(routine_id)
+    .bind(trigger_id)
+    .bind(HOOKS_PER_MINUTE as i32)
+    .execute(&mut *holder)
+    .await
+    .unwrap();
+
+    let url = format!("{}/hooks/routines/{token}", fixture.base);
+    let call = tokio::spawn(async move {
+        reqwest::Client::new()
+            .post(url)
+            .body("{}")
+            .send()
+            .await
+            .unwrap()
+            .status()
+    });
+    let mut waiting = 0_i64;
+    for _ in 0..10_000 {
+        waiting = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks WHERE NOT granted AND locktype IN ('transactionid', 'tuple')",
+        )
+        .fetch_one(&fixture.pool)
+        .await
+        .unwrap();
+        if waiting > 0 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    holder.commit().await.unwrap();
+
+    assert!(waiting > 0, "the call never waited for the trigger");
+    assert_eq!(call.await.unwrap(), StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn a_webhook_over_its_rate_is_refused_and_creates_nothing() {
+    let Some(fixture) = fixture(None).await else {
+        return;
+    };
+    let agent = fixture.agent("agathe").await;
+    let created = fixture
+        .create(json!({"name": "Relance", "prompt": "Relance.", "agent_id": agent.id}))
+        .await;
+    let routine_id: Uuid = created["id"].as_str().unwrap().parse().unwrap();
+    let (status, issued) = fixture
+        .post(
+            &format!("/api/v1/routines/{routine_id}/triggers"),
+            json!({"kind": "webhook"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{issued}");
+    let token = issued["token"].as_str().unwrap().to_owned();
+    let trigger_id: Uuid = issued["trigger_id"].as_str().unwrap().parse().unwrap();
+
+    sqlx::query(
+        "INSERT INTO routine_runs (id, organization_id, routine_id, trigger_id, origin, scheduled_for, started_at, status)
+         SELECT gen_random_uuid(), $1, $2, $3, 'webhook', now(), now() - interval '2 minutes', 'skipped'
+         FROM generate_series(1, $4)",
+    )
+    .bind(fixture.organization.id.0)
+    .bind(routine_id)
+    .bind(trigger_id)
+    .bind(HOOKS_PER_MINUTE as i32)
+    .execute(&fixture.pool)
+    .await
+    .unwrap();
+    let (status, accepted) = fixture.hook(&token).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{accepted}");
+
+    sqlx::query("UPDATE routine_runs SET started_at = now() WHERE trigger_id = $1")
+        .bind(trigger_id)
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    let runs_before: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM routine_runs WHERE trigger_id = $1")
+            .bind(trigger_id)
+            .fetch_one(&fixture.pool)
+            .await
+            .unwrap();
+    let cards_before: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM cards WHERE organization_id = $1")
+            .bind(fixture.organization.id.0)
+            .fetch_one(&fixture.pool)
+            .await
+            .unwrap();
+
+    let response = reqwest::Client::new()
+        .post(format!("{}/hooks/routines/{token}", fixture.base))
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(response.headers()["retry-after"], "60");
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["code"], "rate_limited");
+
+    let runs_after: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM routine_runs WHERE trigger_id = $1")
+            .bind(trigger_id)
+            .fetch_one(&fixture.pool)
+            .await
+            .unwrap();
+    let cards_after: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM cards WHERE organization_id = $1")
+            .bind(fixture.organization.id.0)
+            .fetch_one(&fixture.pool)
+            .await
+            .unwrap();
+    assert_eq!(runs_after, runs_before);
+    assert_eq!(cards_after, cards_before);
+}
+
+#[tokio::test]
 async fn a_planning_trigger_is_added_patched_and_validated() {
     let Some(fixture) = fixture(None).await else {
         return;
@@ -491,7 +644,10 @@ async fn invalid_input_and_a_duplicate_slug_are_refused() {
     fixture
         .usecase
         .update_crew_agent(
-            fixture.subject(),
+            Subject {
+                is_admin: true,
+                ..fixture.subject()
+            },
             archived.id,
             UpdateAgent {
                 archived: Some(true),
@@ -542,6 +698,47 @@ async fn invalid_input_and_a_duplicate_slug_are_refused() {
             .await
             .unwrap();
     assert_eq!(stored, 1);
+}
+
+#[tokio::test]
+async fn only_the_creator_or_an_admin_changes_or_launches_a_routine() {
+    let Some(fixture) = fixture(None).await else {
+        return;
+    };
+    let agent = fixture.agent("archibald").await;
+    let created = fixture
+        .create(json!({
+            "name": "Revue",
+            "prompt": "Liste les partages externes.",
+            "agent_id": agent.id,
+            "schedule": weekly(),
+        }))
+        .await;
+    let id = RoutineId(created["id"].as_str().unwrap().parse().unwrap());
+    let other = Subject {
+        id: "user-2".into(),
+        ..fixture.subject()
+    };
+    let admin = Subject {
+        is_admin: true,
+        ..other.clone()
+    };
+
+    let archived = fixture.usecase.archive_routine(other.clone(), id).await;
+    let launched = fixture.usecase.launch_routine(other.clone(), id).await;
+    let read = fixture.usecase.get_routine(other, id).await;
+
+    assert!(matches!(archived, Err(CoreError::Forbidden { .. })));
+    assert!(matches!(launched, Err(CoreError::Forbidden { .. })));
+    assert!(read.is_ok());
+    assert!(fixture.usecase.archive_routine(admin, id).await.is_ok());
+    assert!(
+        fixture
+            .usecase
+            .archive_routine(fixture.subject(), id)
+            .await
+            .is_ok()
+    );
 }
 
 #[tokio::test]

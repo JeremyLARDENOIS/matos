@@ -1,14 +1,17 @@
+use std::collections::BTreeMap;
+
 use axum_extra::routing::TypedPath;
 use chrono::{DateTime, Utc};
-use matos_common::CoreError;
+use matos_common::{CoreError, ProviderKeyId};
 use matos_core::{
     application::ModelListing,
     domain::execution::ExecutorModel,
     domain::execution::harness::Harness,
     domain::provider::{
-        ModelAssignments, ModelRef, ProviderKind, ProviderSummary, ports::CatalogModel,
+        AgentRole, KeyAuth, KeySummary, ModelAssignments, ModelRef, ProviderKind, RoutingStrategy,
+        keys::ProviderGroup, ports::CatalogModel, price::ModelPrice,
     },
-    domain::user_provider::UserProviderSummary,
+    domain::user_provider::{UserProviderGroup, UserProviderPreference},
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -58,81 +61,265 @@ impl std::fmt::Display for ProviderKindDto {
 }
 
 #[derive(TypedPath, Deserialize)]
-#[typed_path("/api/v1/providers/{kind}")]
-pub struct ProviderPath {
+#[typed_path("/api/v1/providers/{kind}/keys")]
+pub struct ProviderKeysPath {
     pub kind: ProviderKindDto,
 }
 
 #[derive(TypedPath, Deserialize)]
-#[typed_path("/api/v1/providers/{kind}/test")]
-pub struct TestProviderPath {
+#[typed_path("/api/v1/providers/keys/{key_id}")]
+pub struct ProviderKeyPath {
+    pub key_id: ProviderKeyId,
+}
+
+#[derive(TypedPath, Deserialize)]
+#[typed_path("/api/v1/providers/keys/{key_id}/test")]
+pub struct TestProviderKeyPath {
+    pub key_id: ProviderKeyId,
+}
+
+#[derive(TypedPath, Deserialize)]
+#[typed_path("/api/v1/providers/{kind}/routing")]
+pub struct ProviderRoutingPath {
     pub kind: ProviderKindDto,
 }
 
 #[derive(TypedPath, Deserialize)]
-#[typed_path("/api/v1/me/providers/{kind}")]
-pub struct UserProviderPath {
+#[typed_path("/api/v1/me/providers/{kind}/keys")]
+pub struct UserProviderKeysPath {
     pub kind: ProviderKindDto,
 }
 
 #[derive(TypedPath, Deserialize)]
-#[typed_path("/api/v1/me/providers/{kind}/test")]
-pub struct TestUserProviderPath {
+#[typed_path("/api/v1/me/providers/keys/{key_id}")]
+pub struct UserProviderKeyPath {
+    pub key_id: ProviderKeyId,
+}
+
+#[derive(TypedPath, Deserialize)]
+#[typed_path("/api/v1/me/providers/keys/{key_id}/test")]
+pub struct TestUserProviderKeyPath {
+    pub key_id: ProviderKeyId,
+}
+
+#[derive(TypedPath, Deserialize)]
+#[typed_path("/api/v1/me/providers/{kind}/routing")]
+pub struct UserProviderRoutingPath {
     pub kind: ProviderKindDto,
 }
 
-/// A provider the caller connected with their own key. The key itself is
-/// never part of any response.
-#[derive(Debug, Serialize, ToSchema)]
-pub struct UserProviderResponse {
+#[derive(TypedPath, Deserialize)]
+#[typed_path("/api/v1/me/providers/{kind}/preferences")]
+pub struct UserProviderPreferencesPath {
     pub kind: ProviderKindDto,
-    pub base_url: Option<String>,
-    pub default_model: String,
-    /// The last four characters of the key.
-    pub preview: String,
-    pub is_default: bool,
-    pub updated_at: DateTime<Utc>,
 }
 
-impl From<UserProviderSummary> for UserProviderResponse {
-    fn from(summary: UserProviderSummary) -> Self {
-        Self {
-            kind: summary.kind.into(),
-            base_url: summary.base_url,
-            default_model: summary.default_model,
-            preview: summary.preview,
-            is_default: summary.is_default,
-            updated_at: summary.updated_at,
+/// How keys of equal priority are picked: `priority` keeps the order of the
+/// ids, `round_robin` takes the least recently used first, `most_remaining`
+/// the least recently used whatever the priority, `sticky` keeps the last
+/// key that answered until it fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingStrategyDto {
+    Priority,
+    RoundRobin,
+    MostRemaining,
+    Sticky,
+}
+
+impl From<RoutingStrategy> for RoutingStrategyDto {
+    fn from(strategy: RoutingStrategy) -> Self {
+        match strategy {
+            RoutingStrategy::Priority => Self::Priority,
+            RoutingStrategy::RoundRobin => Self::RoundRobin,
+            RoutingStrategy::MostRemaining => Self::MostRemaining,
+            RoutingStrategy::Sticky => Self::Sticky,
         }
     }
 }
 
-/// A configured provider. The key itself is never part of any response.
+impl From<RoutingStrategyDto> for RoutingStrategy {
+    fn from(strategy: RoutingStrategyDto) -> Self {
+        match strategy {
+            RoutingStrategyDto::Priority => Self::Priority,
+            RoutingStrategyDto::RoundRobin => Self::RoundRobin,
+            RoutingStrategyDto::MostRemaining => Self::MostRemaining,
+            RoutingStrategyDto::Sticky => Self::Sticky,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyAuthDto {
+    ApiKey,
+    Subscription,
+}
+
+impl From<KeyAuth> for KeyAuthDto {
+    fn from(auth: KeyAuth) -> Self {
+        match auth {
+            KeyAuth::ApiKey => Self::ApiKey,
+            KeyAuth::Subscription => Self::Subscription,
+        }
+    }
+}
+
+/// A provider key. The secret itself is never part of any response.
 #[derive(Debug, Serialize, ToSchema)]
-pub struct ProviderResponse {
+pub struct KeyResponse {
+    pub id: ProviderKeyId,
     pub kind: ProviderKindDto,
+    pub auth: KeyAuthDto,
+    pub label: String,
     pub base_url: Option<String>,
     /// The last four characters of the key.
     pub preview: String,
+    /// From 0 (tried first) to 100.
+    pub priority: u8,
+    pub enabled: bool,
+    /// The key is not chosen before this instant.
+    pub cooldown_until: Option<DateTime<Utc>>,
+    pub last_used_at: Option<DateTime<Utc>>,
     pub created_by: String,
     pub updated_at: DateTime<Utc>,
 }
 
-impl From<ProviderSummary> for ProviderResponse {
-    fn from(summary: ProviderSummary) -> Self {
+impl From<KeySummary> for KeyResponse {
+    fn from(key: KeySummary) -> Self {
         Self {
-            kind: summary.kind.into(),
-            base_url: summary.base_url,
-            preview: summary.preview,
-            created_by: summary.created_by,
-            updated_at: summary.updated_at,
+            id: key.id,
+            kind: key.kind.into(),
+            auth: key.auth.into(),
+            label: key.label,
+            base_url: key.base_url,
+            preview: key.preview,
+            priority: key.priority.get(),
+            enabled: key.enabled,
+            cooldown_until: key.cooldown_until,
+            last_used_at: key.last_used_at,
+            created_by: key.created_by,
+            updated_at: key.updated_at,
+        }
+    }
+}
+
+/// The organization's keys of one provider.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ProviderGroupResponse {
+    pub kind: ProviderKindDto,
+    pub strategy: RoutingStrategyDto,
+    pub keys: Vec<KeyResponse>,
+}
+
+impl From<ProviderGroup> for ProviderGroupResponse {
+    fn from(group: ProviderGroup) -> Self {
+        Self {
+            kind: group.kind.into(),
+            strategy: group.strategy.into(),
+            keys: group.keys.into_iter().map(KeyResponse::from).collect(),
         }
     }
 }
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ProviderListResponse {
-    pub providers: Vec<ProviderResponse>,
+    pub providers: Vec<ProviderGroupResponse>,
+}
+
+/// A member's own keys of one provider and what they chose for it.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct UserProviderGroupResponse {
+    pub kind: ProviderKindDto,
+    pub strategy: RoutingStrategyDto,
+    pub keys: Vec<KeyResponse>,
+    /// The model the caller's agent runs use when the agent names none; `null`
+    /// until set with the preferences route.
+    pub default_model: Option<String>,
+    pub is_default: bool,
+}
+
+impl From<UserProviderGroup> for UserProviderGroupResponse {
+    fn from(entry: UserProviderGroup) -> Self {
+        let group = ProviderGroupResponse::from(entry.group);
+        Self {
+            kind: group.kind,
+            strategy: group.strategy,
+            keys: group.keys,
+            is_default: entry
+                .preference
+                .as_ref()
+                .is_some_and(|preference| preference.is_default),
+            default_model: entry.preference.map(|preference| preference.default_model),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct UserProviderListResponse {
+    pub providers: Vec<UserProviderGroupResponse>,
+}
+
+/// Neither `Debug` nor `Serialize`: the key must not end up in a log line.
+#[derive(Deserialize, ToSchema)]
+pub struct AddKeyRequest {
+    /// Shown next to the key, at most 100 characters.
+    #[serde(default)]
+    pub label: String,
+    /// Empty or absent only for an `openai_compatible` endpoint without a key.
+    #[serde(default)]
+    pub api_key: String,
+    /// Required for `openai_compatible`, ignored otherwise.
+    pub base_url: Option<String>,
+    /// From 0 (tried first, the default) to 100.
+    #[serde(default)]
+    pub priority: i64,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpdateKeyRequest {
+    pub label: Option<String>,
+    /// From 0 (tried first) to 100.
+    pub priority: Option<i64>,
+    pub enabled: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct RoutingRequest {
+    pub strategy: RoutingStrategyDto,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct PreferencesRequest {
+    pub default_model: String,
+    /// Makes this provider the caller's default. The first one is the default
+    /// whatever is sent.
+    pub is_default: Option<bool>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PreferencesResponse {
+    pub kind: ProviderKindDto,
+    pub default_model: String,
+    pub is_default: bool,
+}
+
+impl From<UserProviderPreference> for PreferencesResponse {
+    fn from(preference: UserProviderPreference) -> Self {
+        Self {
+            kind: preference.kind.into(),
+            default_model: preference.default_model,
+            is_default: preference.is_default,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TestKeyResponse {
+    pub ok: bool,
+    /// What the provider answered when it could not be reached, without the key.
+    pub error: Option<String>,
+    pub models: Vec<ModelResponse>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -143,6 +330,12 @@ pub struct CapabilitiesResponse {
     pub transcription: bool,
     /// Whether the model can read a PDF (Mistral OCR).
     pub ocr: bool,
+    /// Whether the provider announces that the model reads images; false when
+    /// it does not say.
+    pub image_input: bool,
+    /// Whether the provider announces that the model reads PDF files; false
+    /// when it does not say.
+    pub pdf_input: bool,
 }
 
 /// Per million tokens, in millionths of the provider's currency unit.
@@ -150,6 +343,7 @@ pub struct CapabilitiesResponse {
 pub struct PriceResponse {
     pub input_per_mtok_micros: Option<u64>,
     pub output_per_mtok_micros: Option<u64>,
+    pub custom: bool,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -160,6 +354,8 @@ pub struct ModelResponse {
     pub capabilities: CapabilitiesResponse,
     pub context_window: Option<u64>,
     pub price: Option<PriceResponse>,
+    /// The accounts that announce the model.
+    pub key_ids: Vec<ProviderKeyId>,
 }
 
 impl From<CatalogModel> for ModelResponse {
@@ -175,12 +371,49 @@ impl From<CatalogModel> for ModelResponse {
                 embeddings: model.embeddings,
                 transcription: model.transcription,
                 ocr: model.ocr,
+                image_input: model.image_input,
+                pdf_input: model.pdf_input,
             },
             context_window: model.context_window,
             price: priced.then_some(PriceResponse {
                 input_per_mtok_micros: model.input_price_per_mtok_micros,
                 output_per_mtok_micros: model.output_price_per_mtok_micros,
+                custom: false,
             }),
+            key_ids: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpdateModelPriceRequest {
+    pub provider: ProviderKindDto,
+    pub model: String,
+    pub input_per_mtok_micros: u64,
+    pub output_per_mtok_micros: u64,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ModelPriceResponse {
+    pub provider: ProviderKindDto,
+    pub model: String,
+    pub price: PriceResponse,
+    pub updated_by: String,
+    pub updated_at: DateTime<Utc>,
+}
+
+impl From<ModelPrice> for ModelPriceResponse {
+    fn from(price: ModelPrice) -> Self {
+        Self {
+            provider: price.provider.into(),
+            model: price.model,
+            price: PriceResponse {
+                input_per_mtok_micros: Some(price.input_per_mtok_micros),
+                output_per_mtok_micros: Some(price.output_per_mtok_micros),
+                custom: true,
+            },
+            updated_by: price.updated_by,
+            updated_at: price.updated_at,
         }
     }
 }
@@ -188,29 +421,51 @@ impl From<CatalogModel> for ModelResponse {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ProviderErrorResponse {
     pub provider: ProviderKindDto,
+    /// The account that did not answer.
+    pub key_id: Option<ProviderKeyId>,
     pub message: String,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ModelCatalogResponse {
     pub models: Vec<ModelResponse>,
-    /// Providers that did not answer; the others are still listed.
+    /// Accounts that did not answer; the others are still listed.
     pub errors: Vec<ProviderErrorResponse>,
 }
 
 impl From<ModelListing> for ModelCatalogResponse {
     fn from(listing: ModelListing) -> Self {
+        let custom = listing.custom_prices;
+        let served_by = listing.served_by;
         Self {
             models: listing
                 .models
                 .into_iter()
-                .map(ModelResponse::from)
+                .map(|model| {
+                    let is_custom = custom
+                        .iter()
+                        .any(|(kind, id)| *kind == model.provider && *id == model.id);
+                    let key_ids = served_by
+                        .iter()
+                        .filter(|(kind, id, _)| *kind == model.provider && *id == model.id)
+                        .map(|(_, _, key)| *key)
+                        .collect();
+                    let mut response = ModelResponse {
+                        key_ids,
+                        ..ModelResponse::from(model)
+                    };
+                    if let Some(price) = response.price.as_mut() {
+                        price.custom = is_custom;
+                    }
+                    response
+                })
                 .collect(),
             errors: listing
                 .failures
                 .into_iter()
                 .map(|failure| ProviderErrorResponse {
                     provider: failure.provider.into(),
+                    key_id: failure.key,
                     message: failure.message,
                 })
                 .collect(),
@@ -222,6 +477,10 @@ impl From<ModelListing> for ModelCatalogResponse {
 pub struct ModelRefDto {
     pub provider: ProviderKindDto,
     pub model: String,
+    /// The only account of the provider that serves the model. Without one,
+    /// Matos picks among the usable accounts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_id: Option<ProviderKeyId>,
 }
 
 impl From<ModelRef> for ModelRefDto {
@@ -229,6 +488,7 @@ impl From<ModelRef> for ModelRefDto {
         Self {
             provider: model.provider.into(),
             model: model.model,
+            key_id: model.key,
         }
     }
 }
@@ -238,6 +498,7 @@ impl From<ModelRefDto> for ModelRef {
         Self {
             provider: model.provider.into(),
             model: model.model,
+            key: model.key_id,
         }
     }
 }
@@ -272,10 +533,23 @@ pub struct ModelAssignmentsDto {
     #[serde(default, deserialize_with = "present_or_null")]
     #[schema(value_type = Option<ModelRefDto>)]
     pub integrator: Option<Option<ModelRefDto>>,
+    /// The model of the Routeur, which picks the specialized agent of a task
+    /// sent with `assignee_agent_id: "auto"` (a chat model). On a PUT, an
+    /// absent key keeps the current one and an explicit `null` clears it;
+    /// without one, such tasks go to the Généraliste.
+    #[serde(default, deserialize_with = "present_or_null")]
+    #[schema(value_type = Option<ModelRefDto>)]
+    pub router: Option<Option<ModelRefDto>>,
     /// The Anthropic model Claude Code runs on. When absent on a PUT, the
     /// current value (or the default) is kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub executor: Option<String>,
+    /// Per role name (extractor, judge, writer, captain, integrator), the
+    /// models to try in order when every key of the role's provider is paused
+    /// or failing. On a PUT, an absent key keeps the current chains and a
+    /// present one replaces them all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallbacks: Option<BTreeMap<String, Vec<ModelRefDto>>>,
 }
 
 fn present_or_null<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
@@ -297,7 +571,20 @@ impl From<ModelAssignments> for ModelAssignmentsDto {
             reader: Some(assignments.reader.map(Into::into)),
             captain: Some(assignments.captain.map(Into::into)),
             integrator: Some(assignments.integrator.map(Into::into)),
+            router: Some(assignments.router.map(Into::into)),
             executor: Some(assignments.executor.as_str().to_owned()),
+            fallbacks: Some(
+                assignments
+                    .fallbacks
+                    .into_iter()
+                    .map(|(role, chain)| {
+                        (
+                            role.as_str().to_owned(),
+                            chain.into_iter().map(Into::into).collect(),
+                        )
+                    })
+                    .collect(),
+            ),
         }
     }
 }
@@ -327,6 +614,23 @@ impl ModelAssignmentsDto {
             Some(chosen) => chosen.map(Into::into),
             None => current.and_then(|c| c.integrator.clone()),
         };
+        let router = match self.router {
+            Some(chosen) => chosen.map(Into::into),
+            None => current.and_then(|c| c.router.clone()),
+        };
+        let fallbacks = match self.fallbacks {
+            Some(chains) => chains
+                .into_iter()
+                .map(|(name, chain)| {
+                    let role = AgentRole::ALL
+                        .into_iter()
+                        .find(|role| role.as_str() == name)
+                        .ok_or_else(|| CoreError::Invalid(format!("unknown role {name}")))?;
+                    Ok((role, chain.into_iter().map(Into::into).collect()))
+                })
+                .collect::<Result<_, CoreError>>()?,
+            None => current.map(|c| c.fallbacks.clone()).unwrap_or_default(),
+        };
         Ok(ModelAssignments {
             extractor: self.extractor.into(),
             judge: self.judge.into(),
@@ -336,7 +640,9 @@ impl ModelAssignmentsDto {
             reader,
             captain,
             integrator,
+            router,
             executor,
+            fallbacks,
         })
     }
 }
@@ -505,6 +811,7 @@ mod tests {
         current.transcriber = Some(ModelRef {
             provider: ProviderKind::Mistral,
             model: "voxtral-mini-latest".into(),
+            key: None,
         });
 
         let kept = wire(None).into_assignments(Some(&current)).unwrap();
@@ -534,6 +841,7 @@ mod tests {
         assignments.transcriber = Some(ModelRef {
             provider: ProviderKind::Mistral,
             model: "voxtral-mini-latest".into(),
+            key: None,
         });
         let some = serde_json::to_value(ModelAssignmentsDto::from(assignments)).unwrap();
 
@@ -556,6 +864,7 @@ mod tests {
         current.reader = Some(ModelRef {
             provider: ProviderKind::Mistral,
             model: "mistral-ocr-latest".into(),
+            key: None,
         });
 
         let kept = wire_reader(None).into_assignments(Some(&current)).unwrap();
@@ -585,6 +894,7 @@ mod tests {
         assignments.reader = Some(ModelRef {
             provider: ProviderKind::Mistral,
             model: "mistral-ocr-latest".into(),
+            key: None,
         });
         let some = serde_json::to_value(ModelAssignmentsDto::from(assignments)).unwrap();
 
@@ -602,6 +912,8 @@ mod tests {
             embeddings: false,
             transcription: false,
             ocr: false,
+            image_input: false,
+            pdf_input: false,
             context_window: None,
             input_price_per_mtok_micros: None,
             output_price_per_mtok_micros: None,
@@ -624,6 +936,7 @@ mod tests {
         current.captain = Some(ModelRef {
             provider: matos_core::domain::provider::ProviderKind::Anthropic,
             model: "claude-sonnet-5-5".into(),
+            key: None,
         });
         let kept = wire_captain(None).into_assignments(Some(&current)).unwrap();
         let cleared = wire_captain(Some(serde_json::Value::Null))
@@ -645,5 +958,37 @@ mod tests {
             ))
         );
         assert_eq!(first_time.captain, None);
+    }
+
+    #[test]
+    fn an_absent_router_keeps_the_current_one_and_null_clears_it() {
+        let mut current = ModelAssignments::defaults("chat", "embed");
+        current.router = Some(ModelRef {
+            provider: matos_core::domain::provider::ProviderKind::Anthropic,
+            model: "claude-haiku-5-5".into(),
+            key: None,
+        });
+        let wire = |router: Option<serde_json::Value>| {
+            let mut body = serde_json::to_value(dto(None)).unwrap();
+            body.as_object_mut().unwrap().remove("router");
+            if let Some(value) = router {
+                body["router"] = value;
+            }
+            serde_json::from_value::<ModelAssignmentsDto>(body).unwrap()
+        };
+        let kept = wire(None).into_assignments(Some(&current)).unwrap();
+        let cleared = wire(Some(serde_json::Value::Null))
+            .into_assignments(Some(&current))
+            .unwrap();
+        assert_eq!(kept.router, current.router);
+        assert_eq!(cleared.router, None);
+        assert_eq!(
+            ModelAssignmentsDto::from(current).router,
+            Some(Some(ModelRefDto {
+                key_id: None,
+                provider: ProviderKindDto::Anthropic,
+                model: "claude-haiku-5-5".into()
+            }))
+        );
     }
 }

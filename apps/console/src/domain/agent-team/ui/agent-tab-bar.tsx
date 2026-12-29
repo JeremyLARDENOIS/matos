@@ -14,7 +14,7 @@ export function AgentTabBar({ agentId, active }: Props) {
 	return (
 		<nav
 			aria-label="Sections de l'agent"
-			className="mt-8 flex gap-0.5 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--color-border)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+			className="mt-6 first:mt-0 flex lg:hidden gap-0.5 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0_var(--color-border)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
 		>
 			{AGENT_TABS.map((tab) => {
 				const props = {
@@ -24,6 +24,7 @@ export function AgentTabBar({ agentId, active }: Props) {
 					<Link
 						key={tab.id}
 						to="/agents/$agentId/{-$tab}"
+						resetScroll={false}
 						params={{ agentId, tab: tab.id }}
 						activeProps={props}
 						inactiveProps={props}

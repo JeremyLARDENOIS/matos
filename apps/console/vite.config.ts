@@ -5,6 +5,7 @@ import { defineConfig } from 'vite'
 
 export default defineConfig({
 	resolve: { tsconfigPaths: true },
+	worker: { format: 'es' },
 	plugins: [
 		tailwindcss(),
 		tanstackStart({

@@ -1,8 +1,13 @@
 #![allow(clippy::unwrap_used)]
 
 use chrono::{DateTime, Utc};
-use matos_common::{CoreError, OrganizationId, RunId};
-use matos_core::{MatosUseCase, domain::authorization::Subject, infrastructure::postgres};
+use matos_common::{CardId, CoreError, OrganizationId, RunId};
+use matos_core::{
+    MatosUseCase,
+    application::TaskStage,
+    domain::{authorization::Subject, run::Run},
+    infrastructure::postgres,
+};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -297,5 +302,90 @@ async fn a_finished_run_cannot_be_cancelled() {
         );
         assert_eq!(stored(&pool, run).await.status, status);
         assert!(finished_events(&pool, run).await.is_empty());
+    }
+}
+
+async fn card_in_progress(pool: &PgPool, org: OrganizationId) -> CardId {
+    let card = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO cards (id, organization_id, title, description, \"column\", created_by_subject, version, created_at, updated_at)
+         VALUES ($1, $2, 'Relire', '', 'in_progress', $3, 1, now(), now())",
+    )
+    .bind(card)
+    .bind(org.0)
+    .bind(INITIATOR)
+    .execute(pool)
+    .await
+    .unwrap();
+    CardId(card)
+}
+
+async fn card_run(pool: &PgPool, org: OrganizationId, card: CardId, status: &str) -> RunId {
+    let run = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO runs (id, organization_id, card_id, repository, base_branch, initiated_by, status, pipeline, created_at)
+         VALUES ($1, $2, $3, 'acme/web', 'main', $4, $5, '{execute}', now())",
+    )
+    .bind(run)
+    .bind(org.0)
+    .bind(card.0)
+    .bind(INITIATOR)
+    .bind(status)
+    .execute(pool)
+    .await
+    .unwrap();
+    RunId(run)
+}
+
+async fn column(pool: &PgPool, card: CardId) -> String {
+    sqlx::query_scalar("SELECT \"column\" FROM cards WHERE id = $1")
+        .bind(card.0)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn cancelling_the_run_of_a_card_puts_the_card_back_to_do() {
+    let Some((pool, usecase, org)) = setup().await else {
+        return;
+    };
+    for status in ["queued", "running", "paused"] {
+        let card = card_in_progress(&pool, org).await;
+        let run = card_run(&pool, org, card, status).await;
+
+        usecase
+            .cancel_run(subject(org, INITIATOR, false, None), run)
+            .await
+            .unwrap();
+
+        assert_eq!(column(&pool, card).await, "todo", "{status}");
+    }
+}
+
+#[tokio::test]
+async fn a_run_that_ended_leaves_the_card_to_the_run_that_took_over() {
+    let Some((pool, usecase, org)) = setup().await else {
+        return;
+    };
+    let card = card_in_progress(&pool, org).await;
+    let (ended, _) = Run::queue_execution(
+        org,
+        card,
+        "acme/web".parse().unwrap(),
+        "main".into(),
+        Vec::new(),
+        INITIATOR.into(),
+        Utc::now(),
+    );
+    card_run(&pool, org, card, "queued").await;
+
+    for stage in [
+        TaskStage::Succeeded,
+        TaskStage::Failed,
+        TaskStage::Cancelled,
+    ] {
+        usecase.follow_run(&ended, stage).await;
+        assert_eq!(column(&pool, card).await, "in_progress", "{stage:?}");
     }
 }

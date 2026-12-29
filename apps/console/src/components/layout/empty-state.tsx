@@ -20,16 +20,16 @@ export function EmptyState({
 	return (
 		<div
 			className={cn(
-				'flex flex-col items-center gap-3 rounded-lg border border-dashed border-input/60 bg-card px-6 py-12 text-center',
+				'squircle flex flex-col items-center justify-center gap-4 rounded-xl border-[1.5px] border-border border-dashed px-5 py-12 text-center',
 				className,
 			)}
 		>
-			<span className="flex size-10 items-center justify-center rounded-md border bg-card text-foreground">
+			<span className="squircle flex size-11 items-center justify-center rounded-lg bg-tile text-foreground">
 				<Icon className="size-5" aria-hidden="true" />
 			</span>
 			<div className="flex max-w-sm flex-col gap-1">
-				<p className="text-sm font-semibold">{title}</p>
-				<p className="text-[13px] text-muted-foreground">{description}</p>
+				<p className="m-0 text-[15px] font-semibold">{title}</p>
+				<p className="m-0 text-[13px] text-muted-foreground">{description}</p>
 			</div>
 			{action}
 		</div>

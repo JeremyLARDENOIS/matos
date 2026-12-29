@@ -6,12 +6,12 @@ interface Props {
 	className?: string
 }
 
-/** Contenu d'une page : 14 px de marge, pleine largeur, comme la maquette. */
+/** Contenu d'une page : colonne centrée de 1120 px, marges aérées (maquette Studio). */
 export function Page({ children, className }: Props) {
 	return (
 		<div
 			className={cn(
-				'flex w-full min-w-0 flex-col px-3.5 pt-3.5 pb-7',
+				'mx-auto flex w-full max-w-[1120px] min-w-0 flex-col px-4 pt-5 pb-8 sm:px-5 sm:pt-6 sm:pb-10 md:px-8 md:pt-8',
 				className,
 			)}
 		>

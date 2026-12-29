@@ -10,6 +10,19 @@ output "console_client_id" {
   value = ferriskey_client.console.client_id
 }
 
+output "cli_client_id" {
+  value = ferriskey_client.cli.client_id
+}
+
+output "console_client_uuid" {
+  value = ferriskey_client.console.client_uuid
+}
+
+# The console signs out to its origin followed by "/" (apps/console/src/lib/oidc.ts).
+output "console_post_logout_uris" {
+  value = [for origin in var.console_origins : "${origin}/"]
+}
+
 output "api_client_uuid" {
   value = ferriskey_client.api.client_uuid
 }

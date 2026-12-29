@@ -34,18 +34,17 @@ afterEach(() => {
 })
 
 describe('Mascot', () => {
-	it.each([
-		'idle',
-		'running',
-		'sleep',
-	] as const)('renders the %s state', (state) => {
-		mockFrames()
-		const { container } = render(<Mascot name="Darnold" state={state} />)
-		const svg = container.querySelector('svg')
-		expect(svg).not.toBeNull()
-		expect(svg?.getAttribute('data-state')).toBe(state)
-		expect(svg?.getAttribute('aria-hidden')).toBe('true')
-	})
+	it.each(['idle', 'running', 'sleep'] as const)(
+		'renders the %s state',
+		(state) => {
+			mockFrames()
+			const { container } = render(<Mascot name="Darnold" state={state} />)
+			const svg = container.querySelector('svg')
+			expect(svg).not.toBeNull()
+			expect(svg?.getAttribute('data-state')).toBe(state)
+			expect(svg?.getAttribute('aria-hidden')).toBe('true')
+		},
+	)
 
 	it('exposes an accessible label only when asked', () => {
 		mockFrames()

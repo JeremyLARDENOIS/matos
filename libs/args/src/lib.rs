@@ -87,18 +87,31 @@ pub struct AuthArgs {
         long = "auth-accepted-clients",
         env = "AUTH_ACCEPTED_CLIENTS",
         value_delimiter = ',',
-        default_value = "matos-console"
+        default_value = "matos-console,matos-cli"
     )]
     pub accepted_clients: Vec<String>,
 
     /// Required `aud` with `oidc`: the API's resource indicator (RFC 8707),
-    /// which the console requests at login.
+    /// which the console requests at login. A public client (console, CLI)
+    /// must send it as the RFC 8707 `resource` parameter on the
+    /// authorization/device and token requests, otherwise `aud` does not
+    /// match and the API returns 401.
     #[arg(
         long = "auth-audience",
         env = "AUTH_AUDIENCE",
         value_parser = NonEmptyStringValueParser::new()
     )]
     pub audience: Option<String>,
+
+    /// Client id the `matos` CLI signs in with, announced by
+    /// `GET /api/v1/auth/config`.
+    #[arg(
+        long = "auth-cli-client-id",
+        env = "AUTH_CLI_CLIENT_ID",
+        default_value = "matos-cli",
+        value_parser = NonEmptyStringValueParser::new()
+    )]
+    pub cli_client_id: String,
 }
 
 impl AuthArgs {
@@ -354,6 +367,118 @@ impl fmt::Debug for AttachmentArgs {
     }
 }
 
+/// The SMTP relay the worker sends notification emails through. Email is
+/// off while either is unset.
+#[derive(Clone, Args)]
+pub struct SmtpArgs {
+    /// `smtps://user:password@host:465`.
+    #[arg(
+        id = "notify_smtp_url",
+        long = "notify-smtp-url",
+        env = "NOTIFY_SMTP_URL",
+        hide_env_values = true
+    )]
+    pub url: Option<String>,
+
+    /// The sender, e.g. `Matos <matos@example.com>`.
+    #[arg(
+        id = "notify_email_from",
+        long = "notify-email-from",
+        env = "NOTIFY_EMAIL_FROM"
+    )]
+    pub from: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SmtpSettings {
+    pub url: String,
+    pub from: String,
+}
+
+impl SmtpArgs {
+    pub fn smtp(&self) -> Result<Option<SmtpSettings>, String> {
+        match (&self.url, &self.from) {
+            (None, None) => Ok(None),
+            (Some(url), Some(from)) => Ok(Some(SmtpSettings {
+                url: url.clone(),
+                from: from.clone(),
+            })),
+            _ => Err("NOTIFY_SMTP_URL and NOTIFY_EMAIL_FROM must be set together".into()),
+        }
+    }
+}
+
+impl fmt::Debug for SmtpArgs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SmtpArgs")
+            .field("url", &masked(&self.url))
+            .field("from", &self.from)
+            .finish()
+    }
+}
+
+/// The Slack App notifications go through: its bot token posts the
+/// messages, its signing secret authenticates the button clicks. Slack is
+/// off while either is unset.
+#[derive(Clone, Args)]
+pub struct SlackArgs {
+    #[arg(
+        id = "notify_slack_bot_token",
+        long = "notify-slack-bot-token",
+        env = "NOTIFY_SLACK_BOT_TOKEN",
+        hide_env_values = true
+    )]
+    pub bot_token: Option<String>,
+
+    #[arg(
+        id = "notify_slack_signing_secret",
+        long = "notify-slack-signing-secret",
+        env = "NOTIFY_SLACK_SIGNING_SECRET",
+        hide_env_values = true
+    )]
+    pub signing_secret: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct SlackSettings {
+    pub bot_token: String,
+    pub signing_secret: String,
+}
+
+impl fmt::Debug for SlackSettings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SlackSettings")
+            .field("bot_token", &"***")
+            .field("signing_secret", &"***")
+            .finish()
+    }
+}
+
+impl SlackArgs {
+    pub fn slack(&self) -> Result<Option<SlackSettings>, String> {
+        match (&self.bot_token, &self.signing_secret) {
+            (None, None) => Ok(None),
+            (Some(bot_token), Some(signing_secret)) => Ok(Some(SlackSettings {
+                bot_token: bot_token.clone(),
+                signing_secret: signing_secret.clone(),
+            })),
+            _ => Err(
+                "NOTIFY_SLACK_BOT_TOKEN and NOTIFY_SLACK_SIGNING_SECRET must be set together"
+                    .into(),
+            ),
+        }
+    }
+}
+
+impl fmt::Debug for SlackArgs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SlackArgs")
+            .field("bot_token", &masked(&self.bot_token))
+            .field("signing_secret", &masked(&self.signing_secret))
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone, Args)]
 pub struct LogArgs {
     #[arg(long = "log-filter", env = "LOG_FILTER", default_value = "info")]
@@ -364,12 +489,21 @@ pub struct LogArgs {
 }
 
 #[derive(Debug, Clone, Args)]
+pub struct HealthArgs {
+    #[arg(long = "health-host", env = "HEALTH_HOST", default_value = "0.0.0.0")]
+    pub host: String,
+
+    #[arg(long = "health-port", env = "HEALTH_PORT")]
+    pub port: Option<u16>,
+}
+
+#[derive(Debug, Clone, Args)]
 pub struct ObservabilityArgs {
     #[arg(long = "otlp-endpoint", env = "OTLP_ENDPOINT")]
     pub otlp_endpoint: Option<String>,
 }
 
-#[derive(Debug, Clone, Args)]
+#[derive(Clone, Args)]
 pub struct GithubArgs {
     #[arg(
         id = "github_api_base",
@@ -386,6 +520,27 @@ pub struct GithubArgs {
         default_value = "https://github.com"
     )]
     pub web_base: String,
+
+    /// The secret of the GitHub App webhook, `POST /api/v1/github/webhook`,
+    /// which answers 404 while it is unset.
+    #[arg(
+        id = "github_webhook_secret",
+        long = "github-webhook-secret",
+        env = "GITHUB_WEBHOOK_SECRET",
+        hide_env_values = true,
+        value_parser = NonEmptyStringValueParser::new()
+    )]
+    pub webhook_secret: Option<String>,
+}
+
+impl fmt::Debug for GithubArgs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GithubArgs")
+            .field("api_base", &self.api_base)
+            .field("web_base", &self.web_base)
+            .field("webhook_secret", &masked(&self.webhook_secret))
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Args)]
@@ -474,6 +629,88 @@ pub struct ExecutorArgs {
         default_value_t = 2
     )]
     pub concurrency: usize,
+
+    /// CPU limit of a task pod, as a Kubernetes quantity.
+    #[arg(
+        id = "executor_cpu_limit",
+        long = "executor-cpu-limit",
+        env = "EXECUTOR_CPU_LIMIT",
+        default_value = "2"
+    )]
+    pub cpu_limit: String,
+
+    /// Memory limit of a task pod, as a Kubernetes quantity. A build or a test
+    /// suite the agent runs counts against it.
+    #[arg(
+        id = "executor_memory_limit",
+        long = "executor-memory-limit",
+        env = "EXECUTOR_MEMORY_LIMIT",
+        default_value = "2Gi"
+    )]
+    pub memory_limit: String,
+
+    /// Ephemeral storage limit of a task pod, its writable directories included.
+    #[arg(
+        id = "executor_storage_limit",
+        long = "executor-storage-limit",
+        env = "EXECUTOR_STORAGE_LIMIT",
+        default_value = "6Gi"
+    )]
+    pub storage_limit: String,
+
+    /// Size of /workspace in a task pod: the clones and their build output.
+    #[arg(
+        id = "executor_workspace_size",
+        long = "executor-workspace-size",
+        env = "EXECUTOR_WORKSPACE_SIZE",
+        default_value = "4Gi"
+    )]
+    pub workspace_size: String,
+
+    /// Size of /tmp in a task pod, where compilers write their temporary files.
+    #[arg(
+        id = "executor_tmp_size",
+        long = "executor-tmp-size",
+        env = "EXECUTOR_TMP_SIZE",
+        default_value = "1Gi"
+    )]
+    pub tmp_size: String,
+
+    /// Storage class of the per-repository build cache. Unset or empty, no cache.
+    #[arg(
+        id = "executor_cache_storage_class",
+        long = "executor-cache-storage-class",
+        env = "EXECUTOR_CACHE_STORAGE_CLASS"
+    )]
+    pub cache_storage_class: Option<String>,
+
+    /// Size of each per-repository build cache volume.
+    #[arg(
+        id = "executor_cache_size",
+        long = "executor-cache-size",
+        env = "EXECUTOR_CACHE_SIZE",
+        default_value = "30Gi"
+    )]
+    pub cache_size: String,
+
+    /// Locked slots in a build cache: the runs of one repository that can use it at once.
+    #[arg(
+        id = "executor_cache_slots",
+        long = "executor-cache-slots",
+        env = "EXECUTOR_CACHE_SLOTS",
+        default_value_t = 2,
+        value_parser = clap::value_parser!(u16).range(1..)
+    )]
+    pub cache_slots: u16,
+
+    /// Seconds to wait for a build cache volume to bind before running without it.
+    #[arg(
+        id = "executor_cache_bind_timeout_secs",
+        long = "executor-cache-bind-timeout-secs",
+        env = "EXECUTOR_CACHE_BIND_TIMEOUT_SECS",
+        default_value_t = 60
+    )]
+    pub cache_bind_timeout_secs: u64,
 }
 
 #[derive(Debug, Clone, Args)]
@@ -961,6 +1198,17 @@ mod tests {
         let github = GithubCli::parse_from(["bin"]).github;
         assert_eq!(github.api_base, "https://api.github.com");
         assert_eq!(github.web_base, "https://github.com");
+        assert_eq!(github.webhook_secret, None);
+    }
+
+    #[test]
+    fn the_webhook_secret_is_read_and_never_shown() {
+        let github =
+            GithubCli::parse_from(["bin", "--github-webhook-secret", "s3cr3t-hook"]).github;
+        assert_eq!(github.webhook_secret.as_deref(), Some("s3cr3t-hook"));
+        let shown = format!("{github:?}");
+        assert!(!shown.contains("s3cr3t-hook"), "{shown}");
+        assert!(GithubCli::try_parse_from(["bin", "--github-webhook-secret", ""]).is_err());
     }
 
     #[derive(Parser)]
@@ -999,6 +1247,59 @@ mod tests {
         assert_eq!(ExecutorCli::parse_from(["bin"]).executor.concurrency, 2);
         let cli = ExecutorCli::parse_from(["bin", "--executor-concurrency", "5"]);
         assert_eq!(cli.executor.concurrency, 5);
+    }
+
+    #[test]
+    fn task_pod_limits_default_to_two_cpus_and_two_gibibytes() {
+        let defaults = ExecutorCli::parse_from(["bin"]).executor;
+        assert_eq!(defaults.cpu_limit, "2");
+        assert_eq!(defaults.memory_limit, "2Gi");
+        let cli = ExecutorCli::parse_from([
+            "bin",
+            "--executor-cpu-limit",
+            "4",
+            "--executor-memory-limit",
+            "8Gi",
+        ]);
+        assert_eq!(cli.executor.cpu_limit, "4");
+        assert_eq!(cli.executor.memory_limit, "8Gi");
+    }
+
+    #[test]
+    fn task_pod_storage_defaults_to_six_gibibytes_with_four_for_the_workspace() {
+        let defaults = ExecutorCli::parse_from(["bin"]).executor;
+        assert_eq!(defaults.storage_limit, "6Gi");
+        assert_eq!(defaults.workspace_size, "4Gi");
+        assert_eq!(defaults.tmp_size, "1Gi");
+    }
+
+    #[test]
+    fn the_build_cache_is_off_by_default_with_its_defaults_ready() {
+        let defaults = ExecutorCli::parse_from(["bin"]).executor;
+        assert_eq!(defaults.cache_storage_class, None);
+        assert_eq!(defaults.cache_size, "30Gi");
+        assert_eq!(defaults.cache_slots, 2);
+        assert_eq!(defaults.cache_bind_timeout_secs, 60);
+        let cli = ExecutorCli::parse_from([
+            "bin",
+            "--executor-cache-storage-class",
+            "longhorn",
+            "--executor-cache-slots",
+            "4",
+            "--executor-cache-bind-timeout-secs",
+            "5",
+        ]);
+        assert_eq!(
+            cli.executor.cache_storage_class.as_deref(),
+            Some("longhorn")
+        );
+        assert_eq!(cli.executor.cache_slots, 4);
+        assert_eq!(cli.executor.cache_bind_timeout_secs, 5);
+    }
+
+    #[test]
+    fn a_build_cache_needs_at_least_one_slot() {
+        assert!(ExecutorCli::try_parse_from(["bin", "--executor-cache-slots", "0"]).is_err());
     }
 
     #[test]
@@ -1063,5 +1364,52 @@ mod tests {
         .attachments;
         assert_eq!(full.s3().unwrap().unwrap().bucket, "b");
         assert!(!format!("{full:?}").contains("\"s\""));
+    }
+
+    #[derive(Parser)]
+    struct NotifyCli {
+        #[command(flatten)]
+        smtp: SmtpArgs,
+        #[command(flatten)]
+        slack: SlackArgs,
+    }
+
+    #[test]
+    fn notifications_are_off_until_both_halves_of_a_channel_are_set() {
+        let none = NotifyCli::parse_from(["bin"]);
+        assert_eq!(none.smtp.smtp().unwrap(), None);
+        assert_eq!(none.slack.slack().unwrap(), None);
+        let half = NotifyCli::parse_from([
+            "bin",
+            "--notify-smtp-url",
+            "smtps://u:p@smtp.test:465",
+            "--notify-slack-bot-token",
+            "xoxb-secret",
+        ]);
+        assert!(half.smtp.smtp().is_err());
+        assert!(half.slack.slack().is_err());
+        let full = NotifyCli::parse_from([
+            "bin",
+            "--notify-smtp-url",
+            "smtps://u:p@smtp.test:465",
+            "--notify-email-from",
+            "matos@acme.test",
+            "--notify-slack-bot-token",
+            "xoxb-secret",
+            "--notify-slack-signing-secret",
+            "signing-secret",
+        ]);
+        assert_eq!(full.smtp.smtp().unwrap().unwrap().from, "matos@acme.test");
+        let slack = full.slack.slack().unwrap().unwrap();
+        assert_eq!(slack.signing_secret, "signing-secret");
+        for shown in [
+            format!("{:?}", full.smtp),
+            format!("{:?}", full.slack),
+            format!("{slack:?}"),
+        ] {
+            for secret in ["xoxb-secret", "signing-secret", "u:p"] {
+                assert!(!shown.contains(secret), "{shown}");
+            }
+        }
     }
 }

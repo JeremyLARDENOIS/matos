@@ -3,7 +3,6 @@ import {
 	assignSlots,
 	cumulate,
 	deltaPercent,
-	donutArcs,
 	fillDays,
 	niceMax,
 	OTHER_KEY,
@@ -80,27 +79,6 @@ describe('assignSlots', () => {
 		assignSlots(slots, ['c', 'd'])
 		expect(slots.get('c')).toBe(2)
 		expect(slots.get('d')).toBe(0)
-	})
-})
-
-describe('donutArcs', () => {
-	it('lays the arcs end to end with a gap between them', () => {
-		const arcs = donutArcs(
-			[
-				{ key: 'a', share: 0.5 },
-				{ key: 'b', share: 0.5 },
-			],
-			100,
-			2,
-		)
-		expect(arcs).toEqual([
-			{ key: 'a', length: 48, offset: 0 },
-			{ key: 'b', length: 48, offset: 50 },
-		])
-	})
-
-	it('draws a single slice as a full ring', () => {
-		expect(donutArcs([{ key: 'a', share: 1 }], 100)[0]?.length).toBe(100)
 	})
 })
 

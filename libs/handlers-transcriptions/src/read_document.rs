@@ -71,7 +71,7 @@ pub async fn handler<R: DocumentReaderFactory + 'static>(
     let _permit = state
         .permits
         .try_acquire()
-        .map_err(|_| crate::busy("Trop de PDF en cours de lecture, réessayez dans un instant."))?;
+        .map_err(|_| crate::busy("Too many PDF files are being read, retry in a moment."))?;
     let declared = headers
         .get(CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok())

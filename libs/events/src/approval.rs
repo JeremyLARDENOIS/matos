@@ -17,7 +17,7 @@ pub struct ApprovalRequested {
 pub struct ApprovalDecided {
     pub approval_id: Uuid,
     pub organization_id: Uuid,
-    /// `approved` or `rejected`.
+    /// `approved`, `rejected`, or `expired` when nobody decided in time.
     pub status: String,
     pub decided_by: String,
     pub card_id: Option<Uuid>,

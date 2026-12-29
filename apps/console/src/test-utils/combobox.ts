@@ -38,3 +38,19 @@ export function textOf(control: HTMLElement): string {
 		? control.value
 		: (control.textContent ?? '')
 }
+
+export async function chooseModel(
+	user: UserEvent,
+	field: string,
+	provider: string,
+	model: string,
+) {
+	await user.click(
+		await screen.findByRole('button', {
+			name: (name) => name.startsWith(`${field} : `),
+		}),
+	)
+	await user.click(await screen.findByRole('button', { name: provider }))
+	await user.click(await screen.findByRole('option', { name: model }))
+	await user.keyboard('{Escape}')
+}

@@ -28,11 +28,35 @@ async function renderRail(path: string, props = rail()) {
 	return props
 }
 
+const DESTINATIONS = [
+	'Tableau de bord',
+	'Boîte de réception',
+	'Conversations',
+	'Transcripts',
+	'Tâches',
+	'Clients',
+	'Projets',
+	'Chantiers',
+	'Routines',
+	'Artifacts',
+	'Agents',
+	'Runners',
+	'Compétences',
+	'Modèles',
+	'Sources',
+	'Connecteurs',
+	'GitHub',
+	'Approbations',
+	'Audit',
+	'Métriques',
+	'Réglages',
+]
+
 describe('AppRail', () => {
 	it('links the dashboard to the home page', async () => {
 		await renderRail('/')
 
-		const home = screen.getByRole('link', { name: /^Tableau de bord/ })
+		const home = screen.getByRole('link', { name: 'Tableau de bord' })
 		expect(home.getAttribute('href')).toBe('/')
 		expect(home.getAttribute('aria-current')).toBe('page')
 	})
@@ -42,11 +66,58 @@ describe('AppRail', () => {
 
 		expect(
 			screen
-				.getByRole('link', { name: /^Tableau de bord/ })
+				.getByRole('link', { name: 'Tableau de bord' })
 				.getAttribute('aria-current'),
 		).toBeNull()
 		expect(
-			screen.getByRole('link', { name: 'Tâches' }).getAttribute('aria-current'),
+			screen
+				.getByRole('link', { name: /^Tâches/ })
+				.getAttribute('aria-current'),
+		).toBe('page')
+	})
+
+	it('groups the destinations by verb', async () => {
+		await renderRail('/agents')
+
+		expect(
+			screen.getByRole('navigation', { name: 'Navigation principale' }),
+		).toBeTruthy()
+		for (const section of [
+			'Général',
+			'Travailler',
+			'Équipe',
+			'Contexte',
+			'Contrôler',
+		]) {
+			expect(screen.getByRole('list', { name: section })).toBeTruthy()
+		}
+		for (const label of DESTINATIONS) {
+			expect(screen.getByRole('link', { name: label })).toBeTruthy()
+		}
+		expect(
+			screen.getByRole('link', { name: 'Modèles' }).getAttribute('href'),
+		).toBe('/settings/providers')
+		expect(
+			screen.getByRole('link', { name: 'Agents' }).getAttribute('aria-current'),
+		).toBe('page')
+	})
+
+	it('opens the transcript drop from the work section', async () => {
+		await renderRail('/transcripts/nouveau')
+
+		const link = screen.getByRole('link', { name: 'Transcripts' })
+		expect(link.getAttribute('href')).toBe('/transcripts/nouveau')
+		expect(link.getAttribute('aria-current')).toBe('page')
+		expect(
+			screen.getByRole('list', { name: 'Travailler' }).contains(link),
+		).toBe(true)
+	})
+
+	it('keeps the agent pages marked under Agents', async () => {
+		await renderRail('/agents/organigramme')
+
+		expect(
+			screen.getByRole('link', { name: 'Agents' }).getAttribute('aria-current'),
 		).toBe('page')
 	})
 
@@ -57,83 +128,34 @@ describe('AppRail', () => {
 		expect(link.contains(screen.getByText('3'))).toBe(true)
 	})
 
+	it('shows the counts a human must act on in amber', async () => {
+		await renderRail(
+			'/',
+			rail({ badges: { '/tasks': 4, '/approvals': 2, '/sources': 3 } }),
+		)
+
+		expect(screen.getByText('4').className).toContain(
+			'text-signal-attention-ink',
+		)
+		expect(screen.getByText('2').className).toContain(
+			'text-signal-attention-ink',
+		)
+		expect(screen.getByText('3').className).not.toContain(
+			'text-signal-attention-ink',
+		)
+	})
+
 	it('caps the count at 100+', async () => {
 		await renderRail('/', rail({ badges: { '/sources': 100 } }))
 
 		expect(screen.getByText('100+')).toBeTruthy()
 	})
 
-	it('keeps a zero count visible, as in the mockup', async () => {
-		await renderRail('/', rail({ badges: { '/approvals': 0 } }))
-
-		expect(screen.getByText('0')).toBeTruthy()
-	})
-
-	it('labels the dashboard with the live count', async () => {
-		await renderRail('/', rail({ liveCount: 2 }))
-
-		expect(screen.getByText('2 en direct')).toBeTruthy()
-	})
-
-	it('hides the live label when nothing runs', async () => {
-		await renderRail('/')
-
-		expect(screen.queryByText(/en direct$/)).toBeNull()
-	})
-
 	it('shows the organization name, without a fake switcher', async () => {
 		await renderRail('/', rail({ organization: 'Acme' }))
 
 		expect(screen.getByText('Acme')).toBeTruthy()
-		expect(screen.queryByRole('button', { name: 'Acme' })).toBeNull()
-	})
-
-	it('groups the destinations by section', async () => {
-		await renderRail('/agents')
-
-		expect(
-			screen.getByRole('navigation', { name: 'Navigation principale' }),
-		).toBeTruthy()
-		for (const section of [
-			'Général',
-			'Travail',
-			'Organisation',
-			'Mon compte',
-		]) {
-			expect(screen.getByRole('list', { name: section })).toBeTruthy()
-		}
-		for (const label of [
-			'Boîte de réception',
-			'Tâches',
-			'Projets',
-			'Chantiers',
-			'Routines',
-			'Artifacts',
-			'Agents',
-			'Runners',
-			'Compétences',
-			'Sources',
-			'Connecteurs',
-			'GitHub',
-			'Approbations',
-			'Audit',
-			'Métriques',
-			'Réglages',
-			'Fournisseurs LLM',
-		]) {
-			expect(screen.getByRole('link', { name: label })).toBeTruthy()
-		}
-		expect(
-			screen.getByRole('link', { name: 'Agents' }).getAttribute('aria-current'),
-		).toBe('page')
-	})
-
-	it('keeps the agent list marked under Agents', async () => {
-		await renderRail('/agents/organigramme')
-
-		expect(
-			screen.getByRole('link', { name: 'Agents' }).getAttribute('aria-current'),
-		).toBe('page')
+		expect(screen.queryByRole('button', { name: /Acme/ })).toBeNull()
 	})
 
 	it('collapses to icons with an accessible name', async () => {
@@ -142,14 +164,17 @@ describe('AppRail', () => {
 		expect(
 			screen.getByRole('link', { name: 'Agents' }).getAttribute('aria-label'),
 		).toBe('Agents')
-		expect(screen.getByRole('button', { name: 'Déplier le menu' })).toBeTruthy()
+		expect(
+			screen.getByRole('button', { name: 'Déplier la navigation' }),
+		).toBeTruthy()
+		expect(screen.queryByText('Travailler')?.className).toContain('sr-only')
 	})
 
 	it('toggles the expanded state', async () => {
 		const props = await renderRail('/')
 
 		await userEvent.click(
-			screen.getByRole('button', { name: 'Réduire le menu' }),
+			screen.getByRole('button', { name: 'Réduire la navigation' }),
 		)
 
 		expect(props.onExpandedChange).toHaveBeenCalledWith(false)
@@ -158,7 +183,7 @@ describe('AppRail', () => {
 	it('hides the toggle when the screen is too narrow', async () => {
 		await renderRail('/', rail({ canExpand: false }))
 
-		expect(screen.queryByRole('button', { name: /menu/ })).toBeNull()
+		expect(screen.queryByRole('button', { name: /navigation/ })).toBeNull()
 	})
 
 	it('renders the footer with the expanded state', async () => {
@@ -178,27 +203,9 @@ describe('AppRail', () => {
 		const nav = screen.getByRole('navigation', {
 			name: 'Navigation principale',
 		})
-		screen.getByRole('link', { name: /^Tableau de bord/ }).focus()
+		screen.getByRole('link', { name: 'Tableau de bord' }).focus()
 
-		for (const label of [
-			'Boîte de réception',
-			'Tâches',
-			'Projets',
-			'Chantiers',
-			'Routines',
-			'Artifacts',
-			'Agents',
-			'Runners',
-			'Compétences',
-			'Sources',
-			'Connecteurs',
-			'GitHub',
-			'Approbations',
-			'Audit',
-			'Métriques',
-			'Réglages',
-			'Fournisseurs LLM',
-		]) {
+		for (const label of DESTINATIONS.slice(1)) {
 			fireEvent.keyDown(nav, { key: 'ArrowDown' })
 			expect(document.activeElement).toBe(
 				screen.getByRole('link', { name: label }),
@@ -207,56 +214,93 @@ describe('AppRail', () => {
 
 		fireEvent.keyDown(nav, { key: 'ArrowDown' })
 		expect(document.activeElement).toBe(
-			screen.getByRole('link', { name: 'Voir tous les agents' }),
-		)
-
-		fireEvent.keyDown(nav, { key: 'ArrowDown' })
-		expect(document.activeElement).toBe(
-			screen.getByRole('link', { name: /^Tableau de bord/ }),
+			screen.getByRole('link', { name: 'Tableau de bord' }),
 		)
 
 		fireEvent.keyDown(nav, { key: 'End' })
 		expect(document.activeElement).toBe(
-			screen.getByRole('link', { name: 'Voir tous les agents' }),
+			screen.getByRole('link', { name: 'Réglages' }),
 		)
 	})
 
-	it('lists the live agents and the quick actions when expanded', async () => {
+	it('offers the new task and search actions', async () => {
 		const onNewTask = vi.fn()
 		const onSearch = vi.fn()
-		await renderRail(
-			'/',
-			rail({
-				onNewTask,
-				onSearch,
-				liveAgents: [{ id: 'dev', name: 'Dev', hue: 120 }],
-			}),
-		)
+		await renderRail('/', rail({ onNewTask, onSearch }))
 
-		expect(
-			screen.getByRole('link', { name: /^Dev/ }).getAttribute('href'),
-		).toBe('/agents/dev')
 		await userEvent.click(
 			screen.getByRole('button', { name: 'Nouvelle tâche' }),
 		)
 		expect(onNewTask).toHaveBeenCalledOnce()
-		await userEvent.click(screen.getByRole('button', { name: 'Rechercher' }))
+		await userEvent.click(
+			screen.getByRole('button', { name: 'Rechercher (⌘K)' }),
+		)
 		expect(onSearch).toHaveBeenCalledOnce()
-		expect(screen.queryByText('⌘K')).toBeNull()
 	})
 
-	it('keeps the live agent avatars when collapsed, with an accessible name', async () => {
+	it('sums up the active agents in a card linking to the team', async () => {
+		await renderRail(
+			'/',
+			rail({
+				liveAgents: [
+					{ id: 'dev', name: 'Exécutant', hue: 120 },
+					{ id: 'doc', name: 'Rédacteur', hue: 280 },
+				],
+			}),
+		)
+
+		const card = screen.getByRole('link', { name: /2 agents actifs/ })
+		expect(card.getAttribute('href')).toBe('/agents')
+		expect(card.textContent).toContain('Exécutant, Rédacteur')
+	})
+
+	it('says when no agent is active', async () => {
+		await renderRail('/')
+
+		expect(screen.getByRole('link', { name: /Aucun agent actif/ })).toBeTruthy()
+	})
+
+	it('hides the agent card when collapsed', async () => {
 		await renderRail(
 			'/',
 			rail({
 				expanded: false,
-				liveAgents: [{ id: 'dev', name: 'Dev', hue: 120 }],
+				liveAgents: [{ id: 'dev', name: 'Exécutant', hue: 120 }],
 			}),
 		)
 
-		expect(screen.getByRole('link', { name: 'Dev' }).getAttribute('href')).toBe(
-			'/agents/dev',
+		expect(screen.queryByText(/agent actif/)).toBeNull()
+	})
+
+	it('renders a top bar with a menu button under 768px and opens the nav in a sheet', async () => {
+		const user = userEvent.setup()
+		await renderRail('/', rail({ mobile: true, expanded: false }))
+
+		expect(document.querySelector('[data-mobile-bar]')).toBeTruthy()
+		expect(document.querySelector('aside')).toBeNull()
+		expect(screen.queryByRole('navigation')).toBeNull()
+
+		await user.click(
+			screen.getByRole('button', { name: 'Ouvrir la navigation' }),
 		)
-		expect(screen.queryByText('Voir tous les agents')).toBeNull()
+
+		expect(
+			screen.getByRole('navigation', { name: 'Navigation principale' }),
+		).toBeTruthy()
+		expect(screen.getByRole('link', { name: 'Tâches' })).toBeTruthy()
+	})
+
+	it('closes the sheet after following a link and adds no horizontal overflow classes', async () => {
+		const user = userEvent.setup()
+		await renderRail('/', rail({ mobile: true }))
+		const bar = document.querySelector('[data-mobile-bar]')
+
+		await user.click(
+			screen.getByRole('button', { name: 'Ouvrir la navigation' }),
+		)
+		await user.click(screen.getByRole('link', { name: 'Agents' }))
+
+		expect(screen.queryByRole('navigation')).toBeNull()
+		expect(bar?.className).not.toMatch(/overflow-x-(auto|scroll|visible)/)
 	})
 })

@@ -7,7 +7,9 @@ use common::{
     providers::{FakeProvider, error_body, message, refusal, text_message, tool_use},
     target, tool_call_response,
 };
-use matos_common::{CardId, CoreError, RunId, TranscriptId};
+use std::time::Duration;
+
+use matos_common::{CardId, CoreError, RunId, TranscriptId, UnavailableReason};
 use matos_core::domain::{
     agent::{ExtractedAction, LocatedAction, SecretToken, WriteRequest, ports::AgentRuntime},
     provider::{ModelTarget, ProviderAccess, ProviderKind, ports::ModelCatalog},
@@ -137,13 +139,13 @@ async fn claude_extracts_through_structured_output_without_sampling_or_forced_to
         false
     );
     assert!(
-        body["messages"][0]["content"]
+        body["messages"][0]["content"][0]["text"]
             .as_str()
             .unwrap()
             .contains("Marie doit relancer Acme")
     );
     assert!(
-        body["system"]
+        body["system"][0]["text"]
             .as_str()
             .unwrap()
             .contains("character for character")
@@ -210,7 +212,7 @@ async fn a_refusal_is_a_step_error_that_names_the_category_and_is_not_retried() 
 }
 
 #[tokio::test]
-async fn a_rejected_key_is_invalid_and_the_error_never_shows_the_key() {
+async fn a_rejected_key_is_unavailable_and_the_error_never_shows_the_key() {
     let provider = FakeProvider::with_statuses(vec![(
         401,
         error_body("authentication_error", "invalid x-api-key"),
@@ -222,18 +224,21 @@ async fn a_rejected_key_is_invalid_and_the_error_never_shows_the_key() {
         .await
         .unwrap_err();
 
-    let CoreError::Invalid(message) = &error else {
-        panic!("{error:?}");
-    };
     assert!(
-        message.contains("401") && message.contains("API key"),
-        "{message}"
+        matches!(
+            error,
+            CoreError::Unavailable {
+                reason: UnavailableReason::Unauthorized,
+                retry_after: None
+            }
+        ),
+        "{error:?}"
     );
-    assert!(!message.contains(KEY));
+    assert!(!error.to_string().contains(KEY));
 }
 
 #[tokio::test]
-async fn an_overloaded_claude_is_a_transient_error() {
+async fn an_overloaded_claude_is_unavailable_with_the_overloaded_reason() {
     let provider =
         FakeProvider::with_statuses(vec![(529, error_body("overloaded_error", "Overloaded"))]);
     let base = provider.serve().await;
@@ -243,7 +248,126 @@ async fn an_overloaded_claude_is_a_transient_error() {
         .await
         .unwrap_err();
 
-    assert!(matches!(error, CoreError::Internal(_)), "{error:?}");
+    assert!(
+        matches!(
+            error,
+            CoreError::Unavailable {
+                reason: UnavailableReason::Overloaded,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_rate_limited_claude_reports_its_retry_after_in_seconds() {
+    let provider =
+        FakeProvider::with_retry_after(429, error_body("rate_limit_error", "slow down"), "30", 1);
+    let base = provider.serve().await;
+
+    let error = runtime()
+        .extract(&claude(&base), "transcript")
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            CoreError::Unavailable {
+                reason: UnavailableReason::RateLimited,
+                retry_after: Some(wait)
+            } if wait == Duration::from_secs(30)
+        ),
+        "{error:?}"
+    );
+    assert_eq!(
+        provider.recorded().len(),
+        1,
+        "a refusal is not retried here"
+    );
+}
+
+#[tokio::test]
+async fn a_bad_request_is_no_reason_to_change_key() {
+    let provider =
+        FakeProvider::with_statuses(vec![(400, error_body("invalid_request_error", "bad"))]);
+    let base = provider.serve().await;
+
+    let error = runtime()
+        .extract(&claude(&base), "transcript")
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, CoreError::Invalid(_)), "{error:?}");
+}
+
+#[tokio::test]
+async fn an_openai_compatible_judge_surfaces_a_429_as_unavailable() {
+    let provider = FakeProvider::with_retry_after(
+        429,
+        json!({"error": {"message": "quota", "type": "rate_limit"}}),
+        "5",
+        8,
+    );
+    let base = provider.serve().await;
+    let target = target(
+        ProviderKind::OpenAiCompatible,
+        "llama3",
+        Some(access(
+            ProviderKind::OpenAiCompatible,
+            "vllm-key",
+            &format!("{base}/v1"),
+        )),
+    );
+    let card = SimilarCard {
+        card_id: CardId::new(),
+        score: 0.7,
+        text: "c".into(),
+    };
+
+    let error = runtime()
+        .judge_duplicate(&target, &located("a", "q", 0, 1), &card)
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            CoreError::Unavailable {
+                reason: UnavailableReason::RateLimited,
+                retry_after: Some(wait)
+            } if wait == Duration::from_secs(5)
+        ),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn embeddings_surface_a_529_and_a_403_as_unavailable() {
+    for (status, expected) in [
+        (529, UnavailableReason::Overloaded),
+        (403, UnavailableReason::Unauthorized),
+        (503, UnavailableReason::Upstream),
+    ] {
+        let provider = FakeProvider::with_statuses(vec![(status, json!({"error": "no"}))]);
+        let base = provider.serve().await;
+        let target = target(
+            ProviderKind::Mistral,
+            "mistral-embed",
+            Some(access(ProviderKind::Mistral, "k", &base)),
+        );
+
+        let error = embedder()
+            .embed(&target, &["un".to_owned()])
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, CoreError::Unavailable { reason, .. } if *reason == expected),
+            "{status}: {error:?}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -351,9 +475,14 @@ async fn claude_writes_with_a_manual_tool_loop_over_the_mcp_server() {
     assert_eq!(first["tools"][0]["name"], "propose_card");
     assert_eq!(first["tools"][0]["strict"], true);
     assert_eq!(first["tool_choice"], json!({"type": "auto"}));
-    assert!(first["system"].as_str().unwrap().contains("propose_card"));
     assert!(
-        first["messages"][0]["content"]
+        first["system"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("propose_card")
+    );
+    assert!(
+        first["messages"][0]["content"][0]["text"]
             .as_str()
             .unwrap()
             .contains("0. title: Relancer Acme")
@@ -658,7 +787,8 @@ async fn the_anthropic_catalog_lists_chat_models_with_known_prices() {
         json!({
             "data": [
                 {"type": "model", "id": "claude-sonnet-5-5", "display_name": "Claude Sonnet 5.5", "max_input_tokens": 1000000},
-                {"type": "model", "id": "claude-haiku-5-5", "display_name": "Claude Haiku 5.5"},
+                {"type": "model", "id": "claude-haiku-5-5", "display_name": "Claude Haiku 5.5",
+                 "capabilities": {"image_input": {"supported": true}, "pdf_input": {"supported": true}}},
             ],
             "has_more": true,
             "last_id": "claude-haiku-5-5",
@@ -685,6 +815,8 @@ async fn the_anthropic_catalog_lists_chat_models_with_known_prices() {
     assert_eq!(haiku.provider, ProviderKind::Anthropic);
     assert_eq!(haiku.display_name, "Claude Haiku 5.5");
     assert!(haiku.chat && !haiku.embeddings);
+    assert!(haiku.image_input && haiku.pdf_input);
+    assert!(!models[1].image_input && !models[1].pdf_input);
     assert_eq!(haiku.input_price_per_mtok_micros, Some(100_000));
     assert_eq!(haiku.output_price_per_mtok_micros, Some(500_000));
     assert_eq!(haiku.context_window, None);
@@ -729,7 +861,7 @@ async fn the_mistral_catalog_tells_chat_from_embedding_models() {
         "object": "list",
         "data": [
             {"id": "mistral-large-latest", "name": "mistral-large-latest", "max_context_length": 131072,
-             "capabilities": {"completion_chat": true, "function_calling": true}},
+             "capabilities": {"completion_chat": true, "function_calling": true, "vision": true}},
             {"id": "mistral-embed", "name": "mistral-embed", "max_context_length": 8192,
              "capabilities": {"completion_chat": false}},
             {"id": "mistral-large-latest", "capabilities": {"completion_chat": true}},
@@ -755,6 +887,8 @@ async fn the_mistral_catalog_tells_chat_from_embedding_models() {
     );
     assert!(models[0].embeddings && !models[0].chat);
     assert!(models[1].chat && !models[1].embeddings);
+    assert!(models[1].image_input && !models[1].pdf_input);
+    assert!(!models[0].image_input);
     assert_eq!(models[1].context_window, Some(131_072));
     assert_eq!(models[1].input_price_per_mtok_micros, None);
     assert!(!models[2].chat && !models[2].embeddings);

@@ -118,34 +118,6 @@ export function assignSlots(
 export const slotColor = (slot: number): string =>
 	`var(--chart-${(slot % SLOT_COUNT) + 1})`
 
-export interface Arc {
-	key: string
-	/** Longueur visible de l'arc, sur la circonférence. */
-	length: number
-	/** Décalage du début de l'arc. */
-	offset: number
-}
-
-/** Arcs d'un anneau : un écart de `gap` entre deux parts, sauf pour une part unique. */
-export function donutArcs(
-	slices: ReadonlyArray<Pick<Slice, 'key' | 'share'>>,
-	circumference: number,
-	gap = 2,
-): Arc[] {
-	let start = 0
-	const spacing = slices.length > 1 ? gap : 0
-	return slices.map((slice) => {
-		const span = slice.share * circumference
-		const arc = {
-			key: slice.key,
-			length: Math.max(span - spacing, 0.5),
-			offset: start,
-		}
-		start += span
-		return arc
-	})
-}
-
 /** Fenêtre de même durée, qui se termine où la fenêtre donnée commence. */
 export function previousWindow(window: Window): Window {
 	const from = Date.parse(window.from)

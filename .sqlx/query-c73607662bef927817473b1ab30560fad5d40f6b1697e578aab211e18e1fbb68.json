@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            DELETE FROM budgets\n            WHERE organization_id = $1\n              AND ((agent_id IS NULL AND member_subject IS NULL AND NOT $2)\n                   OR (agent_id IS NOT NULL AND agent_id <> ALL($3))\n                   OR (member_subject IS NOT NULL AND member_subject <> ALL($4)))\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool",
+        "UuidArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c73607662bef927817473b1ab30560fad5d40f6b1697e578aab211e18e1fbb68"
+}

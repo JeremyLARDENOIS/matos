@@ -1,10 +1,10 @@
 import {
 	type QueryClient,
-	useMutation,
 	useQuery,
 	useQueryClient,
 } from '@tanstack/react-query'
 import { tanstackApi } from '#/api'
+import { useIdempotentMutation } from '#/api/idempotency'
 import { useAccessToken } from '#/domain/identity/hooks/use-access-token'
 import { launchErrorMessage } from '#/domain/worksites/worksite-errors'
 import { hasActiveWorksite } from '#/domain/worksites/worksite-status'
@@ -44,7 +44,7 @@ export function useWorksites(projectId: string) {
 
 export function useLaunchWorksites() {
 	const client = useQueryClient()
-	const mutation = useMutation({
+	const mutation = useIdempotentMutation({
 		...tanstackApi.mutation('post', WORKSITES_PATH).mutationOptions,
 		onSuccess: () => invalidateAfterLaunch(client),
 	})

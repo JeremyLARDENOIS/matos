@@ -1,8 +1,8 @@
 use bytes::Bytes;
-use matos_common::{CardCommentId, CardId, CoreError, OrganizationId};
+use matos_common::{CardId, ConversationMessageId, CoreError, OrganizationId};
 
 use super::{
-    Attachment, AttachmentId, MAX_PER_MESSAGE, checked_limit, effective_limit,
+    Attachment, AttachmentId, Home, MAX_PER_MESSAGE, checked_limit, effective_limit,
     ports::{AttachmentRepository, AttachmentStore},
 };
 use crate::domain::{
@@ -74,7 +74,7 @@ impl<'a, R: AttachmentRepository, S: AttachmentStore, A: Authorizer>
         let attachment = self.visible(&subject, id).await?;
         self.require(subject.clone(), Action::AttachmentDelete, Some(id))
             .await?;
-        if attachment.card_id.is_some() {
+        if !attachment.is_free() {
             return Err(CoreError::Conflict(
                 "the attachment belongs to a message".into(),
             ));
@@ -155,8 +155,7 @@ pub async fn claim<R: AttachmentRepository>(
     attachments: &mut R,
     subject: &Subject,
     ids: &[AttachmentId],
-    card_id: CardId,
-    comment_id: Option<CardCommentId>,
+    home: Home,
 ) -> Result<Vec<Attachment>, CoreError> {
     if ids.is_empty() {
         return Ok(Vec::new());
@@ -173,13 +172,7 @@ pub async fn claim<R: AttachmentRepository>(
         return Err(CoreError::Invalid("an attachment is listed twice".into()));
     }
     let claimed = attachments
-        .claim(
-            subject.organization_id,
-            &subject.id,
-            ids,
-            card_id,
-            comment_id,
-        )
+        .claim(subject.organization_id, &subject.id, ids, home)
         .await?;
     if claimed.len() != ids.len() {
         return Err(CoreError::Invalid(
@@ -187,6 +180,24 @@ pub async fn claim<R: AttachmentRepository>(
         ));
     }
     Ok(claimed)
+}
+
+pub async fn claim_documents<R: AttachmentRepository>(
+    attachments: &mut R,
+    subject: &Subject,
+    ids: &[AttachmentId],
+    message_id: ConversationMessageId,
+) -> Result<(), CoreError> {
+    let claimed = claim(attachments, subject, ids, Home::Message(message_id)).await?;
+    if claimed
+        .iter()
+        .any(|file| file.media_type.readable().is_none())
+    {
+        return Err(CoreError::Invalid(
+            "a conversation takes PDF, audio and video files only".into(),
+        ));
+    }
+    Ok(())
 }
 
 pub struct AttachmentLimitService<'a, O, A> {

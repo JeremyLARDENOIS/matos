@@ -3,17 +3,18 @@ pub mod service;
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use chrono::{DateTime, Utc};
 use matos_common::{CoreError, OrganizationId};
 
 use crate::domain::{
     agent::SecretToken,
     integration::BaseUrl,
-    provider::{ModelRef, ProviderAccess, ProviderKind, model_ref_of, service::validate_provider},
+    provider::{
+        ModelRef, ProviderKind, keys::ProviderGroup, model_ref_of, service::validate_provider,
+    },
 };
 
 pub const NO_PROVIDER_MESSAGE: &str =
-    "Aucun fournisseur LLM connecté : ajoutez votre clé dans Paramètres > Fournisseurs";
+    "no LLM provider is connected: add a key in the provider settings";
 const MODEL_MAX_CHARS: usize = 200;
 const LOCAL_SUFFIXES: [&str; 6] = [
     ".localhost",
@@ -24,51 +25,21 @@ const LOCAL_SUFFIXES: [&str; 6] = [
     ".home.arpa",
 ];
 
-/// A user's own key for one provider. The secret never leaves the backend.
+/// What a member chose for one provider, whatever the number of keys.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UserProviderCredential {
+pub struct UserProviderPreference {
     pub organization_id: OrganizationId,
     pub subject: String,
     pub kind: ProviderKind,
-    pub secret: SecretToken,
-    pub base_url: Option<String>,
     pub default_model: String,
-    pub preview: String,
     pub is_default: bool,
-    pub updated_at: DateTime<Utc>,
 }
 
+/// A member's keys of one provider with their preference, if any.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UserProviderSummary {
-    pub kind: ProviderKind,
-    pub base_url: Option<String>,
-    pub default_model: String,
-    pub preview: String,
-    pub is_default: bool,
-    pub updated_at: DateTime<Utc>,
-}
-
-impl From<&UserProviderCredential> for UserProviderSummary {
-    fn from(credential: &UserProviderCredential) -> Self {
-        Self {
-            kind: credential.kind,
-            base_url: credential.base_url.clone(),
-            default_model: credential.default_model.clone(),
-            preview: credential.preview.clone(),
-            is_default: credential.is_default,
-            updated_at: credential.updated_at,
-        }
-    }
-}
-
-impl From<UserProviderCredential> for ProviderAccess {
-    fn from(credential: UserProviderCredential) -> Self {
-        Self {
-            kind: credential.kind,
-            secret: credential.secret,
-            base_url: credential.base_url,
-        }
-    }
+pub struct UserProviderGroup {
+    pub group: ProviderGroup,
+    pub preference: Option<UserProviderPreference>,
 }
 
 pub fn validate_default_model(model: &str) -> Result<String, CoreError> {
@@ -161,31 +132,23 @@ fn is_refused_v6(address: Ipv6Addr) -> bool {
         || address.to_ipv4().is_some_and(is_refused_v4)
 }
 
-pub fn executor_access(
-    kind: ProviderKind,
-    user: Vec<UserProviderCredential>,
-    organization: Option<ProviderAccess>,
-) -> Option<ProviderAccess> {
-    user.into_iter()
-        .find(|credential| credential.kind == kind)
-        .map(ProviderAccess::from)
-        .or_else(|| organization.filter(|access| access.kind == kind))
-}
-
 /// Which model serves a user's agent run, in order: the agent's own model on
 /// a provider the user connected; the user's default connection; the
 /// organization's model on a provider it holds a key for. `None` when none of
 /// them applies.
 pub fn choose_model(
     agent_model: &str,
-    user: &[UserProviderSummary],
+    connected: &[ProviderKind],
+    preferences: &[UserProviderPreference],
     organization: &[ProviderKind],
     organization_model: &ModelRef,
 ) -> Option<ModelRef> {
-    let default = user.iter().find(|summary| summary.is_default);
-    let user_kind = default.map_or(organization_model.provider, |summary| summary.kind);
+    let default = preferences
+        .iter()
+        .find(|preference| preference.is_default && connected.contains(&preference.kind));
+    let user_kind = default.map_or(organization_model.provider, |preference| preference.kind);
     if let Some(wanted) = model_ref_of(agent_model, user_kind)
-        && user.iter().any(|summary| summary.kind == wanted.provider)
+        && connected.contains(&wanted.provider)
     {
         return Some(wanted);
     }
@@ -193,6 +156,7 @@ pub fn choose_model(
         return Some(ModelRef {
             provider: default.kind,
             model: default.default_model.clone(),
+            key: None,
         });
     }
     if let Some(wanted) = model_ref_of(agent_model, organization_model.provider)
@@ -270,79 +234,6 @@ mod tests {
         assert_eq!(kept, None);
     }
 
-    fn credential(kind: ProviderKind, key: &str) -> UserProviderCredential {
-        UserProviderCredential {
-            organization_id: OrganizationId::new(),
-            subject: "user-1".into(),
-            kind,
-            secret: secret(key),
-            base_url: None,
-            default_model: "claude-haiku-5-5".into(),
-            preview: String::new(),
-            is_default: false,
-            updated_at: Utc::now(),
-        }
-    }
-
-    fn access(kind: ProviderKind, key: &str) -> ProviderAccess {
-        ProviderAccess {
-            kind,
-            secret: secret(key),
-            base_url: None,
-        }
-    }
-
-    #[test]
-    fn an_execution_uses_the_initiators_anthropic_key_before_the_organizations() {
-        let organization = Some(access(ProviderKind::Anthropic, "sk-ant-org"));
-        let mine = vec![
-            credential(ProviderKind::Mistral, "mistral-key"),
-            credential(ProviderKind::Anthropic, "sk-ant-mine"),
-        ];
-        let used = executor_access(ProviderKind::Anthropic, mine, organization.clone()).unwrap();
-        assert_eq!(used.secret.expose(), "sk-ant-mine");
-        assert_eq!(used.kind, ProviderKind::Anthropic);
-
-        let other_kinds = vec![credential(ProviderKind::Mistral, "mistral-key")];
-        let used = executor_access(ProviderKind::Anthropic, other_kinds, organization).unwrap();
-        assert_eq!(used.secret.expose(), "sk-ant-org");
-
-        assert_eq!(
-            executor_access(ProviderKind::Anthropic, Vec::new(), None),
-            None
-        );
-        assert_eq!(
-            executor_access(
-                ProviderKind::Anthropic,
-                Vec::new(),
-                Some(access(ProviderKind::Mistral, "m"))
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn an_execution_selects_the_key_of_the_requested_provider() {
-        let organization = Some(access(ProviderKind::OpenAi, "sk-openai-org"));
-        let mine = vec![
-            credential(ProviderKind::Anthropic, "sk-ant-mine"),
-            credential(ProviderKind::OpenAi, "sk-openai-mine"),
-        ];
-        let used = executor_access(ProviderKind::OpenAi, mine, organization.clone()).unwrap();
-        assert_eq!(used.secret.expose(), "sk-openai-mine");
-        assert_eq!(used.kind, ProviderKind::OpenAi);
-
-        let anthropic_only = vec![credential(ProviderKind::Anthropic, "sk-ant-mine")];
-        let used = executor_access(ProviderKind::OpenAi, anthropic_only, organization).unwrap();
-        assert_eq!(used.secret.expose(), "sk-openai-org");
-
-        let anthropic_org = Some(access(ProviderKind::Anthropic, "sk-ant-org"));
-        assert_eq!(
-            executor_access(ProviderKind::OpenAi, Vec::new(), anthropic_org),
-            None
-        );
-    }
-
     #[test]
     fn a_default_model_must_be_a_model_id() {
         assert_eq!(
@@ -355,14 +246,13 @@ mod tests {
         assert!(validate_default_model(&"a".repeat(201)).is_err());
     }
 
-    fn connection(kind: ProviderKind, model: &str, is_default: bool) -> UserProviderSummary {
-        UserProviderSummary {
+    fn preference(kind: ProviderKind, model: &str, is_default: bool) -> UserProviderPreference {
+        UserProviderPreference {
+            organization_id: OrganizationId::new(),
+            subject: "user-1".into(),
             kind,
-            base_url: None,
             default_model: model.into(),
-            preview: String::new(),
             is_default,
-            updated_at: Utc::now(),
         }
     }
 
@@ -370,22 +260,26 @@ mod tests {
         ModelRef {
             provider: ProviderKind::Mistral,
             model: "mistral-small".into(),
+            key: None,
         }
     }
 
-    fn user() -> Vec<UserProviderSummary> {
-        vec![
-            connection(ProviderKind::Anthropic, "claude-haiku-5-5", false),
-            connection(ProviderKind::OpenAiCompatible, "gemini-3-flash", true),
-        ]
+    fn user() -> (Vec<ProviderKind>, Vec<UserProviderPreference>) {
+        (
+            vec![ProviderKind::Anthropic, ProviderKind::OpenAiCompatible],
+            vec![
+                preference(ProviderKind::Anthropic, "claude-haiku-5-5", false),
+                preference(ProviderKind::OpenAiCompatible, "gemini-3-flash", true),
+            ],
+        )
     }
 
     fn chosen(
         agent_model: &str,
-        user: &[UserProviderSummary],
+        user: &(Vec<ProviderKind>, Vec<UserProviderPreference>),
         org: &[ProviderKind],
     ) -> Option<String> {
-        choose_model(agent_model, user, org, &organization_model())
+        choose_model(agent_model, &user.0, &user.1, org, &organization_model())
             .map(|model| format!("{}/{}", model.provider.as_str(), model.model))
     }
 
@@ -408,11 +302,14 @@ mod tests {
 
     #[test]
     fn a_model_on_an_unconnected_provider_falls_to_the_users_default() {
-        let user = [connection(
-            ProviderKind::OpenAiCompatible,
-            "gemini-3-flash",
-            true,
-        )];
+        let user = (
+            vec![ProviderKind::OpenAiCompatible],
+            vec![preference(
+                ProviderKind::OpenAiCompatible,
+                "gemini-3-flash",
+                true,
+            )],
+        );
         assert_eq!(
             chosen("claude-sonnet-5-5", &user, &[ProviderKind::Anthropic]).as_deref(),
             Some("openai_compatible/gemini-3-flash")
@@ -426,31 +323,60 @@ mod tests {
     #[test]
     fn without_a_user_connection_the_organization_serves() {
         assert_eq!(
-            chosen("claude-sonnet-5-5", &[], &[ProviderKind::Anthropic]).as_deref(),
+            chosen(
+                "claude-sonnet-5-5",
+                &(Vec::new(), Vec::new()),
+                &[ProviderKind::Anthropic]
+            )
+            .as_deref(),
             Some("anthropic/claude-sonnet-5-5")
         );
         assert_eq!(
-            chosen("", &[], &[ProviderKind::Mistral]).as_deref(),
+            chosen("", &(Vec::new(), Vec::new()), &[ProviderKind::Mistral]).as_deref(),
             Some("mistral/mistral-small")
         );
         assert_eq!(
-            chosen("claude-sonnet-5-5", &[], &[ProviderKind::Mistral]).as_deref(),
+            chosen(
+                "claude-sonnet-5-5",
+                &(Vec::new(), Vec::new()),
+                &[ProviderKind::Mistral]
+            )
+            .as_deref(),
             Some("mistral/mistral-small")
         );
     }
 
     #[test]
     fn nothing_connected_anywhere_chooses_nothing() {
-        assert_eq!(chosen("claude-sonnet-5-5", &[], &[]), None);
         assert_eq!(
-            chosen("", &[], &[ProviderKind::Anthropic]),
+            chosen("claude-sonnet-5-5", &(Vec::new(), Vec::new()), &[]),
+            None
+        );
+        assert_eq!(
+            chosen("", &(Vec::new(), Vec::new()), &[ProviderKind::Anthropic]),
             None,
             "the organization's own provider has no key"
         );
     }
 
     #[test]
+    fn a_default_whose_keys_are_gone_or_disabled_is_not_a_default() {
+        let user = (
+            vec![ProviderKind::Anthropic],
+            vec![
+                preference(ProviderKind::Anthropic, "claude-haiku-5-5", false),
+                preference(ProviderKind::OpenAiCompatible, "gemini-3-flash", true),
+            ],
+        );
+        assert_eq!(chosen("", &user, &[]), None);
+        assert_eq!(
+            chosen("claude-sonnet-5-5", &user, &[]).as_deref(),
+            Some("anthropic/claude-sonnet-5-5")
+        );
+    }
+
+    #[test]
     fn the_no_provider_message_points_to_the_settings() {
-        assert!(NO_PROVIDER_MESSAGE.contains("Paramètres > Fournisseurs"));
+        assert!(NO_PROVIDER_MESSAGE.contains("provider settings"));
     }
 }

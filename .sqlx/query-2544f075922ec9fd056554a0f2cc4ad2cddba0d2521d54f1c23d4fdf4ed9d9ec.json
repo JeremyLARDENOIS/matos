@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT rr.id, rr.organization_id, ro.name AS routine_name,\n                   rr.subject AS \"subject!\", rr.card_id AS \"card_id!\", rr.reason,\n                   rr.reply_attempts, r.status AS \"run_status?\", r.failure AS \"failure?\",\n                   (SELECT e.payload ->> 'text' FROM run_events e\n                    WHERE e.run_id = rr.run_id AND e.kind = 'assistant_text'\n                      AND e.payload ->> 'parent' IS NULL\n                    ORDER BY e.seq DESC\n                    LIMIT 1) AS final_text\n            FROM routine_runs rr\n            JOIN routines ro ON ro.id = rr.routine_id\n            LEFT JOIN runs r ON r.id = rr.run_id\n            WHERE rr.id = ANY($1)\n            ORDER BY rr.started_at, rr.id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "organization_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "routine_name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "subject!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "card_id!",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 5,
+        "name": "reason",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "reply_attempts",
+        "type_info": "Int2"
+      },
+      {
+        "ordinal": 7,
+        "name": "run_status?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "failure?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "final_text",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "2544f075922ec9fd056554a0f2cc4ad2cddba0d2521d54f1c23d4fdf4ed9d9ec"
+}

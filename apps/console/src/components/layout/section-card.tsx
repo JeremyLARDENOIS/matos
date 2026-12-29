@@ -49,7 +49,7 @@ export function SectionCard({
 					</span>
 				) : null}
 				{actions ? (
-					<div className="flex items-center gap-2 text-xs text-primary">
+					<div className="flex items-center gap-2 text-xs text-primary-ink">
 						{actions}
 					</div>
 				) : null}

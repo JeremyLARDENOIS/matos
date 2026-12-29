@@ -8,6 +8,7 @@ import {
 } from '@tanstack/react-router'
 import { ConfigGate } from '#/components/config-gate'
 import { useThemeSync } from '#/hooks/use-theme'
+import { LANG } from '#/lib/format'
 import { THEME_BOOT_SCRIPT } from '#/lib/theme'
 import appCss from '#/styles.css?url'
 
@@ -40,7 +41,7 @@ function ThemeSync() {
 
 function RootDocument({ children }: { children: React.ReactNode }) {
 	return (
-		<html lang="fr" translate="no" suppressHydrationWarning>
+		<html lang={LANG} translate="no" suppressHydrationWarning>
 			<head>
 				<HeadContent />
 			</head>

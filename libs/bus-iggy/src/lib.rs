@@ -58,6 +58,36 @@ pub enum BusError {
     Decode(String),
 }
 
+/// The last offset read on each partition, to commit once the events are handled.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[must_use]
+pub struct Offsets(BTreeMap<u32, u64>);
+
+impl Offsets {
+    fn read(&mut self, partition: u32, offset: u64) {
+        let last = self.0.entry(partition).or_insert(offset);
+        *last = (*last).max(offset);
+    }
+
+    pub fn merge(&mut self, other: Offsets) {
+        for (partition, offset) in other.0 {
+            self.read(partition, offset);
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// Events read by a group, not yet committed: they come back on the next
+/// poll until [`IggyEventBus::commit`] stores their offsets.
+#[derive(Debug)]
+pub struct Polled {
+    pub envelopes: Vec<EventEnvelope>,
+    pub offsets: Offsets,
+}
+
 impl From<BusError> for CoreError {
     fn from(error: BusError) -> Self {
         CoreError::Internal(error.to_string())
@@ -279,12 +309,14 @@ impl IggyEventBus {
         })
     }
 
-    pub async fn poll(
-        &self,
-        topic: Topic,
-        group: &str,
-        count: u32,
-    ) -> Result<Vec<EventEnvelope>, BusError> {
+    pub async fn ping(&self) -> Result<(), BusError> {
+        self.client
+            .ping()
+            .await
+            .map_err(|e| BusError::Connect(e.to_string()))
+    }
+
+    pub async fn poll(&self, topic: Topic, group: &str, count: u32) -> Result<Polled, BusError> {
         let topic_id = identifier(topic.as_str()).map_err(BusError::Poll)?;
         let group_id = identifier(group).map_err(BusError::Poll)?;
         let key = Self::joined_key(topic, group);
@@ -300,6 +332,7 @@ impl IggyEventBus {
 
         let consumer = Consumer::group(group_id);
         let mut envelopes = Vec::new();
+        let mut offsets = Offsets::default();
         for _ in 0..self.partitions {
             let remaining = count.saturating_sub(envelopes.len() as u32);
             if remaining == 0 {
@@ -314,7 +347,7 @@ impl IggyEventBus {
                     &consumer,
                     &PollingStrategy::next(),
                     remaining,
-                    true,
+                    false,
                 )
                 .await
             {
@@ -327,8 +360,28 @@ impl IggyEventBus {
             for message in &polled.messages {
                 envelopes.push(decode(message)?);
             }
+            if let Some(last) = polled.messages.last() {
+                offsets.read(polled.partition_id, last.header.offset);
+            }
         }
-        Ok(envelopes)
+        Ok(Polled { envelopes, offsets })
+    }
+
+    pub async fn commit(
+        &self,
+        topic: Topic,
+        group: &str,
+        offsets: &Offsets,
+    ) -> Result<(), BusError> {
+        let topic_id = identifier(topic.as_str()).map_err(BusError::Poll)?;
+        let consumer = Consumer::group(identifier(group).map_err(BusError::Poll)?);
+        for (&partition, &offset) in &offsets.0 {
+            self.client
+                .store_consumer_offset(&consumer, &self.stream, &topic_id, Some(partition), offset)
+                .await
+                .map_err(|e| BusError::Poll(e.to_string()))?;
+        }
+        Ok(())
     }
 }
 
@@ -472,6 +525,20 @@ fn decode(message: &IggyMessage) -> Result<EventEnvelope, BusError> {
 mod tests {
     use super::*;
     use chrono::Utc;
+
+    #[test]
+    fn merged_offsets_keep_the_last_read_of_each_partition() {
+        let mut unflushed = Offsets::default();
+        unflushed.read(0, 7);
+        unflushed.read(1, 3);
+        let mut later = Offsets::default();
+        later.read(0, 9);
+        later.read(2, 1);
+
+        unflushed.merge(later);
+
+        assert_eq!(unflushed.0, BTreeMap::from([(0, 9), (1, 3), (2, 1)]));
+    }
 
     fn envelope() -> EventEnvelope {
         EventEnvelope {

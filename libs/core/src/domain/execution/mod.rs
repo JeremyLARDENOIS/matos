@@ -2,23 +2,27 @@ pub mod companion;
 pub mod contribution;
 pub mod guard;
 pub mod harness;
+pub mod issue_context;
 pub mod issues;
 pub mod ports;
 pub mod report;
 pub mod repository_config;
+pub mod triage;
 
 use std::{fmt, time::Duration};
 
 use chrono::{DateTime, Utc};
-use matos_common::{CoreError, OrganizationId, RunId};
+use matos_common::{CoreError, OrganizationId, ProviderKeyId, RunId};
 use serde::{Deserialize, Serialize};
 
 use self::harness::{ANTIGRAVITY_MODELS, CODEX_MODELS, Harness};
-pub use self::{companion::Companion, guard::PushGuard};
+pub use self::{companion::Companion, guard::PushGuard, repository_config::RepositoryCommands};
 use crate::domain::{
     agent::SecretToken,
+    attachment::{AttachmentId, store_key},
     card::{Card, Column},
     github_user::GitIdentity,
+    provider::{ModelRef, effort::Effort},
 };
 
 /// FerrisKey client of the executor agent.
@@ -212,6 +216,14 @@ impl ExecutorModel {
     pub fn as_str(&self) -> &str {
         &self.model
     }
+
+    pub fn model_ref(&self) -> ModelRef {
+        ModelRef {
+            provider: self.harness.provider(),
+            model: self.model.clone(),
+            key: None,
+        }
+    }
 }
 
 /// The harness that accepts the agent's own model, if one does.
@@ -379,6 +391,7 @@ pub struct TaskSpec {
     pub branch: String,
     pub prompt: String,
     pub model: ExecutorModel,
+    pub effort: Option<Effort>,
     pub max_turns: u32,
     pub deadline: Duration,
     pub mode: ExecutionMode,
@@ -386,9 +399,11 @@ pub struct TaskSpec {
     pub task_token: SecretToken,
     pub commit: CommitSettings,
     pub push_guard: PushGuard,
+    pub commands: RepositoryCommands,
     pub companions: Vec<Companion>,
     pub extra_repositories: Vec<ExtraRepository>,
     pub attachments: Vec<TaskAttachment>,
+    pub issue_context: Option<issue_context::IssueContext>,
 }
 
 /// A card file the pod downloads through the egress proxy. The URL is a
@@ -399,6 +414,14 @@ pub struct TaskAttachment {
     pub name: String,
     pub media_type: String,
     pub url: String,
+}
+
+impl TaskAttachment {
+    pub fn object_path(&self) -> Option<&str> {
+        let (_, rest) = self.url.split_once("://")?;
+        let path = &rest[rest.find('/')? + 1..];
+        Some(path.split_once('?').map_or(path, |(path, _)| path))
+    }
 }
 
 impl std::fmt::Debug for TaskAttachment {
@@ -501,6 +524,10 @@ pub enum TaskMarker {
         sha: String,
         #[serde(default)]
         repository: Option<String>,
+        #[serde(default)]
+        files: Vec<String>,
+        #[serde(default)]
+        more: u64,
     },
     NoChanges,
     /// A piece of the audit report, base64.
@@ -537,6 +564,15 @@ pub enum TaskMarker {
         #[serde(default)]
         truncated: bool,
     },
+    TriageChunk {
+        data: String,
+    },
+    TriageEnd {
+        sha256: String,
+        bytes: u64,
+        #[serde(default)]
+        truncated: bool,
+    },
     /// A piece of the title and body a change run wrote, base64.
     ContributionChunk {
         data: String,
@@ -552,6 +588,27 @@ pub enum TaskMarker {
         #[serde(default)]
         repository: Option<String>,
     },
+    /// A piece of one checkpoint's patch, base64.
+    CheckpointChunk {
+        seq: u32,
+        data: String,
+    },
+    /// One checkpoint is complete: what it changed, and the SHA-256 (hex) and
+    /// size of the patch the chunks decode to.
+    CheckpointEnd {
+        seq: u32,
+        tool: String,
+        #[serde(default)]
+        files: Vec<String>,
+        #[serde(default)]
+        insertions: u64,
+        #[serde(default)]
+        deletions: u64,
+        sha256: String,
+        bytes: u64,
+        #[serde(default)]
+        truncated: bool,
+    },
     AuditDone,
     /// The checks refused the diff: nothing was committed or pushed.
     GuardBlocked {
@@ -564,6 +621,31 @@ pub enum TaskMarker {
         excerpt: Option<String>,
         #[serde(default)]
         repository: Option<String>,
+        #[serde(default)]
+        test: Option<QualityStatus>,
+        #[serde(default)]
+        test_excerpt: Option<String>,
+    },
+    /// The result of the repository's setup command, before the agent starts.
+    Setup {
+        status: QualityStatus,
+        #[serde(default)]
+        excerpt: Option<String>,
+    },
+    Toolchain {
+        channel: String,
+        installed: bool,
+        #[serde(default)]
+        reason: Option<String>,
+    },
+    PathDependencies {
+        #[serde(default)]
+        missing: Vec<String>,
+    },
+    /// Durable facts the agent proposes for its memory, one per line.
+    Memory {
+        #[serde(default)]
+        facts: Vec<String>,
     },
 }
 
@@ -608,9 +690,12 @@ pub struct TaskGrant {
     pub companions: Vec<RepositoryRef>,
     /// The repositories besides `repository` the run may push `branch` to.
     pub writable_repositories: Vec<RepositoryRef>,
+    pub attachment_paths: Vec<String>,
     /// Who started the run, whose own Anthropic key is used before the
     /// organization's; `None` on grants issued before it was recorded.
     pub initiated_by: Option<String>,
+    /// The only keys the run may use, in order. Empty for the usual order.
+    pub provider_keys: Vec<ProviderKeyId>,
     pub git_identity: GitIdentity,
     pub expires_at: DateTime<Utc>,
     pub revoked_at: Option<DateTime<Utc>>,
@@ -619,6 +704,14 @@ pub struct TaskGrant {
 impl TaskGrant {
     pub fn is_usable(&self, now: DateTime<Utc>) -> bool {
         self.revoked_at.is_none() && now < self.expires_at
+    }
+
+    pub fn opens_attachment(&self, id: AttachmentId) -> bool {
+        let key = store_key(self.organization_id, id);
+        self.attachment_paths.iter().any(|path| {
+            path.strip_suffix(key.as_str())
+                .is_some_and(|bucket| bucket.is_empty() || bucket.ends_with('/'))
+        })
     }
 }
 
@@ -698,27 +791,75 @@ mod tests {
         );
     }
 
+    fn attachment(url: &str) -> TaskAttachment {
+        TaskAttachment {
+            name: "a.png".into(),
+            media_type: "image/png".into(),
+            url: url.into(),
+        }
+    }
+
     #[test]
-    fn a_grant_is_usable_until_it_expires_or_is_revoked() {
-        let now = Utc::now();
-        let mut grant = TaskGrant {
+    fn the_object_path_is_what_the_proxy_receives_after_attachments() {
+        let path_style = attachment(
+            "http://rustfs.matos.svc:9000/matos/org-1/file-1?X-Amz-Signature=abc&X-Amz-Expires=900",
+        );
+        assert_eq!(path_style.object_path(), Some("matos/org-1/file-1"));
+        let virtual_host =
+            attachment("https://matos.s3.example.test/org-1/file-1?X-Amz-Signature=abc");
+        assert_eq!(virtual_host.object_path(), Some("org-1/file-1"));
+        let encoded = attachment("https://s3.example.test/matos/org-1/my%20file%2B1.png?X-Amz=1");
+        assert_eq!(encoded.object_path(), Some("matos/org-1/my%20file%2B1.png"));
+        assert_eq!(attachment("https://s3.example.test").object_path(), None);
+        assert_eq!(attachment("not a url").object_path(), None);
+    }
+
+    fn grant_until(organization_id: OrganizationId, expires_at: DateTime<Utc>) -> TaskGrant {
+        TaskGrant {
             run_id: RunId::new(),
-            organization_id: OrganizationId(uuid::Uuid::nil()),
+            organization_id,
             repository: "acme/web".parse().unwrap(),
             branch: "matos/0a1b2c3d4e5f".into(),
             model: "claude-sonnet-5-5".into(),
             mode: ExecutionMode::Change,
             companions: Vec::new(),
             writable_repositories: Vec::new(),
+            attachment_paths: Vec::new(),
             initiated_by: None,
+            provider_keys: Vec::new(),
             git_identity: GitIdentity::App,
-            expires_at: now + chrono::Duration::minutes(5),
+            expires_at,
             revoked_at: None,
-        };
+        }
+    }
+
+    #[test]
+    fn a_grant_is_usable_until_it_expires_or_is_revoked() {
+        let now = Utc::now();
+        let mut grant = grant_until(
+            OrganizationId(uuid::Uuid::nil()),
+            now + chrono::Duration::minutes(5),
+        );
         assert!(grant.is_usable(now));
         assert!(!grant.is_usable(now + chrono::Duration::minutes(6)));
         grant.revoked_at = Some(now);
         assert!(!grant.is_usable(now));
+    }
+
+    #[test]
+    fn a_grant_opens_only_the_files_of_its_organization_it_was_given() {
+        let organization_id = OrganizationId::new();
+        let given = AttachmentId::new();
+        let key = store_key(organization_id, given);
+        let grant = |path: String, organization_id| TaskGrant {
+            attachment_paths: vec![path],
+            ..grant_until(organization_id, Utc::now())
+        };
+        assert!(grant(key.clone(), organization_id).opens_attachment(given));
+        assert!(grant(format!("bucket/{key}"), organization_id).opens_attachment(given));
+        assert!(!grant(format!("bucket-{key}"), organization_id).opens_attachment(given));
+        assert!(!grant(key.clone(), OrganizationId::new()).opens_attachment(given));
+        assert!(!grant(key, organization_id).opens_attachment(AttachmentId::new()));
     }
 
     #[test]
@@ -891,7 +1032,26 @@ mod tests {
             marker,
             TaskMarker::Pushed {
                 sha: "abc123".into(),
-                repository: None
+                repository: None,
+                files: vec![],
+                more: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn a_pushed_marker_carries_its_changed_files() {
+        let marker: TaskMarker = serde_json::from_str(
+            r#"{"event":"pushed","sha":"abc","files":["a.rs","b/c.md"],"more":7}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            marker,
+            TaskMarker::Pushed {
+                sha: "abc".into(),
+                repository: None,
+                files: vec!["a.rs".into(), "b/c.md".into()],
+                more: 7,
             }
         );
     }
@@ -906,7 +1066,9 @@ mod tests {
             pushed,
             TaskMarker::Pushed {
                 sha: "abc".into(),
-                repository: Some("acme/sdk".into())
+                repository: Some("acme/sdk".into()),
+                files: vec![],
+                more: 0,
             }
         );
         let extras: TaskMarker = serde_json::from_str(
@@ -928,7 +1090,54 @@ mod tests {
             TaskMarker::Quality {
                 lint: QualityStatus::Passed,
                 excerpt: None,
-                repository: Some("acme/sdk".into())
+                repository: Some("acme/sdk".into()),
+                test: None,
+                test_excerpt: None
+            }
+        );
+        let tested: TaskMarker = serde_json::from_str(
+            r#"{"event":"quality","lint":"passed","test":"failed","test_excerpt":"boom"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            tested,
+            TaskMarker::Quality {
+                lint: QualityStatus::Passed,
+                excerpt: None,
+                repository: None,
+                test: Some(QualityStatus::Failed),
+                test_excerpt: Some("boom".into())
+            }
+        );
+        let setup: TaskMarker =
+            serde_json::from_str(r#"{"event":"setup","status":"failed","excerpt":"no net"}"#)
+                .unwrap();
+        assert_eq!(
+            setup,
+            TaskMarker::Setup {
+                status: QualityStatus::Failed,
+                excerpt: Some("no net".into())
+            }
+        );
+        let toolchain: TaskMarker = serde_json::from_str(
+            r#"{"event":"toolchain","channel":"1.99.0","installed":false,"reason":"offline"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            toolchain,
+            TaskMarker::Toolchain {
+                channel: "1.99.0".into(),
+                installed: false,
+                reason: Some("offline".into())
+            }
+        );
+        let paths: TaskMarker =
+            serde_json::from_str(r#"{"event":"path_dependencies","missing":["/opt/x","../y"]}"#)
+                .unwrap();
+        assert_eq!(
+            paths,
+            TaskMarker::PathDependencies {
+                missing: vec!["/opt/x".into(), "../y".into()]
             }
         );
     }

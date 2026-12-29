@@ -10,7 +10,7 @@ for tool in kind kubectl docker; do
   command -v "$tool" >/dev/null || { echo "$tool is required" >&2; exit 1; }
 done
 
-if ! kind get clusters | grep -qx "$cluster"; then
+if ! grep -qx "$cluster" < <(kind get clusters); then
   kind create cluster --config "$root/deploy/kind/cluster.yaml"
 fi
 

@@ -1,11 +1,13 @@
 use axum::{Extension, Json, extract::State, http::StatusCode};
 use axum_extra::routing::TypedPath;
 use chrono::NaiveDate;
-use matos_common::{ClientId, ProjectId, RunId, TranscriptId};
+use matos_common::{ClientId, CoreError, ProjectId, RunId, TranscriptId};
 use matos_core::{
     AgentDelegation,
     domain::{
-        client::links::LinkChoice, run::service::SubmitTranscript, transcript::MeetingMetadata,
+        client::links::LinkChoice,
+        run::service::SubmitTranscript,
+        transcript::{MeetingMetadata, Participant},
     },
 };
 use matos_handlers::{ApiError, AppState, Caller};
@@ -21,10 +23,28 @@ pub struct SubmitTranscriptRequest {
     pub title: String,
     pub body: String,
     pub meeting_date: Option<NaiveDate>,
-    pub participants: Option<Vec<String>>,
+    pub participants: Option<Vec<ParticipantRequest>>,
     pub repository: Option<String>,
     pub client_id: Option<ClientId>,
     pub project_id: Option<ProjectId>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(untagged)]
+pub enum ParticipantRequest {
+    Name(String),
+    Person { name: String, role: Option<String> },
+}
+
+impl TryFrom<ParticipantRequest> for Participant {
+    type Error = CoreError;
+
+    fn try_from(request: ParticipantRequest) -> Result<Self, Self::Error> {
+        match request {
+            ParticipantRequest::Name(name) => Self::new(&name, None),
+            ParticipantRequest::Person { name, role } => Self::new(&name, role.as_deref()),
+        }
+    }
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -53,11 +73,13 @@ pub async fn handler(
     Extension(caller): Extension<Caller>,
     Json(request): Json<SubmitTranscriptRequest>,
 ) -> Result<(StatusCode, Json<SubmitTranscriptResponse>), ApiError> {
-    let metadata = MeetingMetadata::new(
-        request.meeting_date,
-        request.participants,
-        request.repository,
-    )?;
+    let participants = request
+        .participants
+        .unwrap_or_default()
+        .into_iter()
+        .map(Participant::try_from)
+        .collect::<Result<_, _>>()?;
+    let metadata = MeetingMetadata::new(request.meeting_date, participants, request.repository)?;
     let command = SubmitTranscript {
         subject: caller.subject(),
         title: request.title,

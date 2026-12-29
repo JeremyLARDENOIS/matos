@@ -28,4 +28,26 @@ describe('TabNav', () => {
 			screen.getByRole('link', { name: 'Tâches' }).getAttribute('aria-current'),
 		).toBeNull()
 	})
+
+	it('marks the default tab when the URL names none', async () => {
+		await renderAtPath(
+			<TabNav
+				label="Sections"
+				variant="segmented"
+				tabs={[
+					{ label: 'Tâches', link: { to: '/tasks' } },
+					{ label: 'Routines', link: { to: '/routines' }, current: true },
+				]}
+			/>,
+			'/',
+		)
+		expect(
+			screen
+				.getByRole('link', { name: 'Routines' })
+				.getAttribute('aria-current'),
+		).toBe('page')
+		expect(
+			screen.getByRole('link', { name: 'Tâches' }).getAttribute('aria-current'),
+		).toBeNull()
+	})
 })

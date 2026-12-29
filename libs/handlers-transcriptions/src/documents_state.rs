@@ -3,8 +3,6 @@ use std::sync::Arc;
 use matos_core::MatosUseCase;
 use tokio::sync::Semaphore;
 
-use crate::MAX_CONCURRENT_UPLOADS;
-
 pub struct DocumentsState<R> {
     pub usecase: MatosUseCase,
     pub readers: Arc<R>,
@@ -12,11 +10,11 @@ pub struct DocumentsState<R> {
 }
 
 impl<R> DocumentsState<R> {
-    pub fn new(usecase: MatosUseCase, readers: R) -> Self {
+    pub fn new(usecase: MatosUseCase, readers: R, concurrent: usize) -> Self {
         Self {
             usecase,
             readers: Arc::new(readers),
-            permits: Arc::new(Semaphore::new(MAX_CONCURRENT_UPLOADS)),
+            permits: Arc::new(Semaphore::new(concurrent)),
         }
     }
 }

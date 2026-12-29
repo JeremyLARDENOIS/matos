@@ -8,11 +8,17 @@ use matos_core::{
         agent::SecretToken,
         execution::{
             DraftPullRequest, GithubAppCredentials, PullRequestUrl, RepositoryIssue,
-            RepositoryListing, RepositoryRef, ports::CodeHost,
+            RepositoryListing, RepositoryRef,
+            issue_context::{ISSUES_PERMISSION_MISSING, IssueThreads},
+            ports::CodeHost,
         },
         github_user::{
             GithubUser, PersonalTokenCheck, UserTokens,
             ports::{GithubUserOAuth, PersonalTokenValidator},
+        },
+        review_relaunch::{
+            FailingCheck, ReviewComment, SubmittedReview, ports::PullRequestFeedbackSource,
+            trigger::PullHead,
         },
     },
 };
@@ -330,6 +336,25 @@ impl CodeHost for GithubApps {
             })
     }
 
+    async fn issue_threads(
+        &self,
+        organization_id: OrganizationId,
+        installation_id: i64,
+        repository: &RepositoryRef,
+        limit: usize,
+    ) -> Result<IssueThreads, CoreError> {
+        self.required(organization_id)
+            .await?
+            .list_issue_threads(installation_id, repository, limit)
+            .await
+            .map_err(|error| match error {
+                GithubError::MissingPermission("issues") => {
+                    CoreError::Invalid(ISSUES_PERMISSION_MISSING.into())
+                }
+                other => other.into(),
+            })
+    }
+
     async fn create_issue(
         &self,
         organization_id: OrganizationId,
@@ -342,6 +367,26 @@ impl CodeHost for GithubApps {
         self.required(organization_id)
             .await?
             .create_issue(installation_id, repository, title, body, author.as_ref())
+            .await
+            .map_err(|error| match error {
+                GithubError::MissingPermission("issues") => {
+                    CoreError::Invalid("github_app_issues_permission_missing".into())
+                }
+                other => other.into(),
+            })
+    }
+
+    async fn comment_issue(
+        &self,
+        organization_id: OrganizationId,
+        installation_id: i64,
+        repository: &RepositoryRef,
+        number: u64,
+        body: &str,
+    ) -> Result<(), CoreError> {
+        self.required(organization_id)
+            .await?
+            .comment_issue(installation_id, repository, number, body)
             .await
             .map_err(|error| match error {
                 GithubError::MissingPermission("issues") => {
@@ -445,6 +490,80 @@ impl CodeHost for GithubApps {
             .refresh_user_token(refresh_token.expose())
             .await?
             .into_tokens())
+    }
+}
+
+impl PullRequestFeedbackSource for GithubApps {
+    async fn review(
+        &self,
+        organization_id: OrganizationId,
+        installation_id: i64,
+        repository: &RepositoryRef,
+        number: i64,
+        review_id: i64,
+    ) -> Result<Option<SubmittedReview>, CoreError> {
+        Ok(self
+            .required(organization_id)
+            .await?
+            .pull_request_review(installation_id, repository, number, review_id)
+            .await?)
+    }
+
+    async fn review_comments(
+        &self,
+        organization_id: OrganizationId,
+        installation_id: i64,
+        repository: &RepositoryRef,
+        number: i64,
+        review_id: i64,
+    ) -> Result<Vec<ReviewComment>, CoreError> {
+        Ok(self
+            .required(organization_id)
+            .await?
+            .pull_request_review_comments(installation_id, repository, number, review_id)
+            .await?)
+    }
+
+    async fn pull_request_head(
+        &self,
+        organization_id: OrganizationId,
+        installation_id: i64,
+        repository: &RepositoryRef,
+        number: i64,
+    ) -> Result<Option<PullHead>, CoreError> {
+        Ok(self
+            .required(organization_id)
+            .await?
+            .pull_request_head(installation_id, repository, number)
+            .await?)
+    }
+
+    async fn failing_checks(
+        &self,
+        organization_id: OrganizationId,
+        installation_id: i64,
+        repository: &RepositoryRef,
+        sha: &str,
+    ) -> Result<Vec<FailingCheck>, CoreError> {
+        Ok(self
+            .required(organization_id)
+            .await?
+            .failing_check_runs(installation_id, repository, sha)
+            .await?)
+    }
+
+    async fn job_log(
+        &self,
+        organization_id: OrganizationId,
+        installation_id: i64,
+        repository: &RepositoryRef,
+        job_id: i64,
+    ) -> Result<Option<String>, CoreError> {
+        Ok(self
+            .required(organization_id)
+            .await?
+            .job_log(installation_id, repository, job_id)
+            .await?)
     }
 }
 

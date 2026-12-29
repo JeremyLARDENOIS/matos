@@ -1,6 +1,6 @@
 # Spec : la pull request et le push au nom du membre
 
-Statut : en cours. Taille L, une PR. Remplace la décision D2 de #2 (« la pull request est ouverte par la GitHub App »).
+Statut : réalisée. Taille L, une PR. Remplace la décision D2 de #2 (« la pull request est ouverte par la GitHub App »).
 
 ## Objectif
 

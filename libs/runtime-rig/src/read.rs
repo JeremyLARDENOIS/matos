@@ -23,9 +23,9 @@ const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const BODY_PREFIX: &str =
     ",\"document\":{\"type\":\"document_url\",\"document_url\":\"data:application/pdf;base64,";
 const BODY_SUFFIX: &str = "\"}}";
-const UNREACHABLE: &str = "Le service de lecture des PDF est injoignable.";
-const UNREADABLE: &str = "La réponse du service de lecture des PDF est illisible.";
-const TOO_LARGE: &str = "La réponse du service de lecture des PDF est trop volumineuse.";
+const UNREACHABLE: &str = "The PDF reading service is unreachable.";
+const UNREADABLE: &str = "The PDF reading service response is unreadable.";
+const TOO_LARGE: &str = "The PDF reading service response is too large.";
 
 #[derive(Clone)]
 pub struct RigDocumentReaders {

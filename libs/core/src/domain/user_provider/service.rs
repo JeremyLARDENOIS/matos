@@ -1,16 +1,20 @@
-use chrono::Utc;
-use matos_common::CoreError;
+use matos_common::{CoreError, ProviderKeyId};
 
 use super::{
-    UserProviderCredential, UserProviderSummary, ports::UserProviderRepository,
-    validate_default_model, validate_user_provider,
+    UserProviderGroup, UserProviderPreference, ports::UserPreferenceRepository,
+    validate_default_model,
 };
 use crate::domain::{
     agent::SecretToken,
     authorization::{AccessRequest, Action, ResourceKind, Subject, ports::Authorizer, require},
-    provider::{ProviderAccess, ProviderKind, preview},
+    provider::{
+        KeySummary, ProviderKind,
+        keys::{KeyOwner, KeyService},
+        ports::ProviderKeyRepository,
+    },
 };
 
+/// Connects a provider with its first key and the member's preference for it.
 #[derive(Debug, Clone)]
 pub struct PutUserProvider {
     pub subject: Subject,
@@ -21,115 +25,166 @@ pub struct PutUserProvider {
     pub is_default: Option<bool>,
 }
 
+#[derive(Debug, Clone)]
+pub struct PutPreferences {
+    pub subject: Subject,
+    pub kind: ProviderKind,
+    pub default_model: String,
+    pub is_default: Option<bool>,
+}
+
 /// Every operation is scoped to the caller's own subject: there is no way to
 /// name another user.
-pub struct UserProviderService<'a, R, A> {
-    repository: R,
+pub struct UserProviderService<'a, K, U, A> {
+    keys: KeyService<'a, K, A>,
+    preferences: U,
     authorizer: &'a A,
 }
 
-impl<'a, R, A> UserProviderService<'a, R, A>
+impl<'a, K, U, A> UserProviderService<'a, K, U, A>
 where
-    R: UserProviderRepository,
+    K: ProviderKeyRepository,
+    U: UserPreferenceRepository,
     A: Authorizer,
 {
-    pub fn new(repository: R, authorizer: &'a A) -> Self {
+    pub fn new(keys: K, preferences: U, authorizer: &'a A) -> Self {
         Self {
-            repository,
+            keys: KeyService::new(keys, authorizer),
+            preferences,
             authorizer,
         }
     }
 
-    pub async fn list(mut self, subject: Subject) -> Result<Vec<UserProviderSummary>, CoreError> {
-        self.require(subject.clone()).await?;
-        self.repository
-            .list(subject.organization_id, &subject.id)
-            .await
-    }
-
-    pub async fn put(mut self, command: PutUserProvider) -> Result<UserProviderSummary, CoreError> {
-        let subject = command.subject;
-        self.require(subject.clone()).await?;
-        let stored = self
-            .repository
-            .find(subject.organization_id, &subject.id, command.kind)
-            .await?;
-        let (secret, preview) = match (command.secret, stored) {
-            (Some(secret), _) => {
-                let preview = match secret.expose() {
-                    "" => String::new(),
-                    key => preview(key),
-                };
-                (secret, preview)
-            }
-            (None, Some(stored)) => (stored.secret, stored.preview),
-            (None, None) => (SecretToken::new(""), String::new()),
-        };
-        let base_url = validate_user_provider(command.kind, &secret, command.base_url)?;
-        let default_model = validate_default_model(&command.default_model)?;
-        let existing = self
-            .repository
+    pub async fn list(mut self, subject: Subject) -> Result<Vec<UserProviderGroup>, CoreError> {
+        let groups = self.keys.list(&subject, KeyOwner::Member).await?;
+        let preferences = self
+            .preferences
             .list(subject.organization_id, &subject.id)
             .await?;
-        let other_default = existing
-            .iter()
-            .any(|summary| summary.kind != command.kind && summary.is_default);
-        let credential = UserProviderCredential {
-            organization_id: subject.organization_id,
-            subject: subject.id,
-            kind: command.kind,
-            secret,
-            base_url,
-            default_model,
-            preview,
-            is_default: command.is_default == Some(true) || !other_default,
-            updated_at: Utc::now(),
-        };
-        self.repository.upsert(&credential).await?;
-        Ok(UserProviderSummary::from(&credential))
+        Ok(groups
+            .into_iter()
+            .map(|group| UserProviderGroup {
+                preference: preferences
+                    .iter()
+                    .find(|preference| preference.kind == group.kind)
+                    .cloned(),
+                group,
+            })
+            .collect())
     }
 
-    pub async fn delete(mut self, subject: Subject, kind: ProviderKind) -> Result<(), CoreError> {
-        self.require(subject.clone()).await?;
-        if !self
-            .repository
-            .delete(subject.organization_id, &subject.id, kind)
-            .await?
-        {
+    pub async fn put_preferences(
+        mut self,
+        command: PutPreferences,
+    ) -> Result<UserProviderPreference, CoreError> {
+        self.require(&command.subject).await?;
+        let connected = self.keys.list(&command.subject, KeyOwner::Member).await?;
+        if !connected.iter().any(|group| group.kind == command.kind) {
             return Err(CoreError::NotFound);
         }
-        let remaining = self
-            .repository
+        self.store(
+            &command.subject,
+            command.kind,
+            &command.default_model,
+            command.is_default,
+        )
+        .await
+    }
+
+    pub async fn put(mut self, command: PutUserProvider) -> Result<KeySummary, CoreError> {
+        let subject = command.subject;
+        self.require(&subject).await?;
+        validate_default_model(&command.default_model)?;
+        let key = self
+            .keys
+            .put_primary(
+                &subject,
+                KeyOwner::Member,
+                command.kind,
+                command.secret,
+                command.base_url,
+            )
+            .await?;
+        self.store(
+            &subject,
+            command.kind,
+            &command.default_model,
+            command.is_default,
+        )
+        .await?;
+        Ok(key)
+    }
+
+    /// Deleting a provider's last key drops the member's preference for it; the
+    /// default moves to another connected provider when it was this one.
+    pub async fn delete_key(
+        mut self,
+        subject: Subject,
+        id: ProviderKeyId,
+    ) -> Result<(), CoreError> {
+        self.keys.delete(&subject, KeyOwner::Member, id).await?;
+        let connected: Vec<ProviderKind> = self
+            .keys
+            .list(&subject, KeyOwner::Member)
+            .await?
+            .into_iter()
+            .map(|group| group.kind)
+            .collect();
+        let preferences = self
+            .preferences
             .list(subject.organization_id, &subject.id)
             .await?;
-        if !remaining.iter().any(|summary| summary.is_default)
+        let mut remaining = Vec::new();
+        for preference in preferences {
+            if connected.contains(&preference.kind) {
+                remaining.push(preference);
+            } else {
+                self.preferences
+                    .delete(subject.organization_id, &subject.id, preference.kind)
+                    .await?;
+            }
+        }
+        if !remaining.iter().any(|preference| preference.is_default)
             && let Some(next) = remaining.first()
         {
-            self.repository
+            self.preferences
                 .set_default(subject.organization_id, &subject.id, next.kind)
                 .await?;
         }
         Ok(())
     }
 
-    pub async fn access(
-        mut self,
-        subject: Subject,
+    async fn store(
+        &mut self,
+        subject: &Subject,
         kind: ProviderKind,
-    ) -> Result<ProviderAccess, CoreError> {
-        self.require(subject.clone()).await?;
-        self.repository
-            .find(subject.organization_id, &subject.id, kind)
-            .await?
-            .map(ProviderAccess::from)
-            .ok_or(CoreError::NotFound)
+        default_model: &str,
+        is_default: Option<bool>,
+    ) -> Result<UserProviderPreference, CoreError> {
+        let default_model = validate_default_model(default_model)?;
+        let existing = self
+            .preferences
+            .list(subject.organization_id, &subject.id)
+            .await?;
+        let other_default = existing
+            .iter()
+            .any(|preference| preference.kind != kind && preference.is_default);
+        let preference = UserProviderPreference {
+            organization_id: subject.organization_id,
+            subject: subject.id.clone(),
+            kind,
+            default_model,
+            is_default: is_default == Some(true) || !other_default,
+        };
+        self.preferences.upsert(&preference).await?;
+        Ok(preference)
     }
 
-    async fn require(&self, subject: Subject) -> Result<(), CoreError> {
+    async fn require(&self, subject: &Subject) -> Result<(), CoreError> {
         require(
             self.authorizer,
             AccessRequest::new(
-                subject,
+                subject.clone(),
                 Action::UserProviderManage,
                 ResourceKind::UserProvider,
                 None,
@@ -146,7 +201,14 @@ mod tests {
     use matos_common::OrganizationId;
 
     use super::*;
-    use crate::domain::authorization::Decision;
+    use crate::domain::{
+        authorization::Decision,
+        provider::{
+            KeyPriority,
+            keys::{AddKey, ChangeKey},
+            memory::MemoryKeys,
+        },
+    };
 
     struct Allow;
 
@@ -158,21 +220,22 @@ mod tests {
 
     #[derive(Clone, Default)]
     struct Memory {
-        rows: Arc<Mutex<Vec<UserProviderCredential>>>,
+        keys: MemoryKeys,
+        rows: Arc<Mutex<Vec<UserProviderPreference>>>,
     }
 
     fn poisoned<T>(_: std::sync::PoisonError<T>) -> CoreError {
         CoreError::Internal("poisoned".into())
     }
 
-    impl UserProviderRepository for Memory {
-        async fn upsert(&mut self, credential: &UserProviderCredential) -> Result<(), CoreError> {
+    impl UserPreferenceRepository for Memory {
+        async fn upsert(&mut self, preference: &UserProviderPreference) -> Result<(), CoreError> {
             let mut rows = self.rows.lock().map_err(poisoned)?;
-            if credential.is_default {
+            if preference.is_default {
                 rows.iter_mut().for_each(|row| row.is_default = false);
             }
-            rows.retain(|row| row.kind != credential.kind);
-            rows.push(credential.clone());
+            rows.retain(|row| row.kind != preference.kind);
+            rows.push(preference.clone());
             Ok(())
         }
 
@@ -180,27 +243,10 @@ mod tests {
             &mut self,
             _: OrganizationId,
             _: &str,
-        ) -> Result<Vec<UserProviderSummary>, CoreError> {
-            let rows = self.rows.lock().map_err(poisoned)?;
-            Ok(rows.iter().map(UserProviderSummary::from).collect())
-        }
-
-        async fn find(
-            &mut self,
-            _: OrganizationId,
-            _: &str,
-            kind: ProviderKind,
-        ) -> Result<Option<UserProviderCredential>, CoreError> {
-            let rows = self.rows.lock().map_err(poisoned)?;
-            Ok(rows.iter().find(|row| row.kind == kind).cloned())
-        }
-
-        async fn all(
-            &mut self,
-            _: OrganizationId,
-            _: &str,
-        ) -> Result<Vec<UserProviderCredential>, CoreError> {
-            Ok(self.rows.lock().map_err(poisoned)?.clone())
+        ) -> Result<Vec<UserProviderPreference>, CoreError> {
+            let mut rows = self.rows.lock().map_err(poisoned)?.clone();
+            rows.sort_by_key(|row| ProviderKind::ALL.iter().position(|kind| *kind == row.kind));
+            Ok(rows)
         }
 
         async fn delete(
@@ -208,11 +254,12 @@ mod tests {
             _: OrganizationId,
             _: &str,
             kind: ProviderKind,
-        ) -> Result<bool, CoreError> {
-            let mut rows = self.rows.lock().map_err(poisoned)?;
-            let before = rows.len();
-            rows.retain(|row| row.kind != kind);
-            Ok(rows.len() < before)
+        ) -> Result<(), CoreError> {
+            self.rows
+                .lock()
+                .map_err(poisoned)?
+                .retain(|row| row.kind != kind);
+            Ok(())
         }
 
         async fn set_default(
@@ -226,6 +273,10 @@ mod tests {
                 .for_each(|row| row.is_default = row.kind == kind);
             Ok(())
         }
+    }
+
+    fn service(memory: &Memory) -> UserProviderService<'static, MemoryKeys, Memory, Allow> {
+        UserProviderService::new(memory.keys.clone(), memory.clone(), &Allow)
     }
 
     fn subject() -> Subject {
@@ -249,107 +300,153 @@ mod tests {
         }
     }
 
-    async fn store(memory: &Memory, command: PutUserProvider) -> UserProviderSummary {
-        UserProviderService::new(memory.clone(), &Allow)
-            .put(command)
-            .await
-            .unwrap()
+    async fn connect(memory: &Memory, command: PutUserProvider) -> KeySummary {
+        service(memory).put(command).await.unwrap()
+    }
+
+    async fn listed(memory: &Memory, subject: &Subject) -> Vec<UserProviderGroup> {
+        service(memory).list(subject.clone()).await.unwrap()
+    }
+
+    fn defaults(groups: &[UserProviderGroup]) -> usize {
+        groups
+            .iter()
+            .filter(|group| group.preference.as_ref().is_some_and(|p| p.is_default))
+            .count()
     }
 
     #[tokio::test]
     async fn the_first_connection_becomes_the_default_and_shows_only_a_preview() {
         let memory = Memory::default();
         let subject = subject();
-        let summary = store(&memory, put(&subject, ProviderKind::Anthropic, None)).await;
-        assert!(summary.is_default);
-        assert_eq!(summary.preview, "…1234");
-        assert!(!format!("{summary:?}").contains("abcdefgh"));
+        let key = connect(&memory, put(&subject, ProviderKind::Anthropic, None)).await;
+        assert_eq!(key.preview, "…1234");
+        assert!(!format!("{key:?}").contains("abcdefgh"));
+        let groups = listed(&memory, &subject).await;
+        assert_eq!(defaults(&groups), 1);
     }
 
     #[tokio::test]
     async fn a_later_connection_is_not_the_default_unless_asked() {
         let memory = Memory::default();
         let subject = subject();
-        store(&memory, put(&subject, ProviderKind::Anthropic, None)).await;
-        let second = store(&memory, put(&subject, ProviderKind::Mistral, None)).await;
-        assert!(!second.is_default);
-        let third = store(
+        connect(&memory, put(&subject, ProviderKind::Anthropic, None)).await;
+        connect(&memory, put(&subject, ProviderKind::Mistral, None)).await;
+        let groups = listed(&memory, &subject).await;
+        let mistral = groups
+            .iter()
+            .find(|group| group.group.kind == ProviderKind::Mistral)
+            .and_then(|group| group.preference.as_ref())
+            .unwrap();
+        assert!(!mistral.is_default);
+        connect(
             &memory,
             put(&subject, ProviderKind::OpenAiCompatible, Some(true)),
         )
         .await;
-        assert!(third.is_default);
-        let listed = UserProviderService::new(memory, &Allow)
-            .list(subject)
-            .await
+        let groups = listed(&memory, &subject).await;
+        assert_eq!(defaults(&groups), 1);
+        let default = groups
+            .iter()
+            .find(|group| group.preference.as_ref().is_some_and(|p| p.is_default))
             .unwrap();
-        assert_eq!(listed.iter().filter(|s| s.is_default).count(), 1);
+        assert_eq!(default.group.kind, ProviderKind::OpenAiCompatible);
     }
 
     #[tokio::test]
     async fn the_only_default_cannot_be_unset_by_a_put() {
         let memory = Memory::default();
         let subject = subject();
-        store(&memory, put(&subject, ProviderKind::Anthropic, None)).await;
-        let again = store(&memory, put(&subject, ProviderKind::Anthropic, Some(false))).await;
-        assert!(again.is_default);
+        connect(&memory, put(&subject, ProviderKind::Anthropic, None)).await;
+        connect(&memory, put(&subject, ProviderKind::Anthropic, Some(false))).await;
+        assert_eq!(defaults(&listed(&memory, &subject).await), 1);
     }
 
     #[tokio::test]
-    async fn deleting_the_default_promotes_another_connection() {
+    async fn deleting_the_last_key_of_the_default_promotes_another_connection() {
         let memory = Memory::default();
         let subject = subject();
-        store(&memory, put(&subject, ProviderKind::Anthropic, None)).await;
-        store(&memory, put(&subject, ProviderKind::Mistral, None)).await;
-        UserProviderService::new(memory.clone(), &Allow)
-            .delete(subject.clone(), ProviderKind::Anthropic)
+        let first = connect(&memory, put(&subject, ProviderKind::Anthropic, None)).await;
+        connect(&memory, put(&subject, ProviderKind::Mistral, None)).await;
+        service(&memory)
+            .delete_key(subject.clone(), first.id)
             .await
             .unwrap();
-        let listed = UserProviderService::new(memory, &Allow)
-            .list(subject)
-            .await
-            .unwrap();
-        assert_eq!(listed.len(), 1);
-        assert!(listed[0].is_default);
+        let groups = listed(&memory, &subject).await;
+        assert_eq!(groups.len(), 1);
+        assert!(groups[0].preference.as_ref().unwrap().is_default);
+        assert_eq!(memory.rows.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
-    async fn deleting_or_opening_a_missing_connection_is_not_found() {
+    async fn deleting_one_of_two_keys_keeps_the_preference() {
         let memory = Memory::default();
         let subject = subject();
-        let deleted = UserProviderService::new(memory.clone(), &Allow)
-            .delete(subject.clone(), ProviderKind::Mistral)
+        let first = connect(&memory, put(&subject, ProviderKind::Anthropic, None)).await;
+        KeyService::new(memory.keys.clone(), &Allow)
+            .add(AddKey {
+                subject: subject.clone(),
+                owner: KeyOwner::Member,
+                kind: ProviderKind::Anthropic,
+                label: "spare".into(),
+                secret: SecretToken::new("sk-ant-api03-zzzzzzzz9999"),
+                base_url: None,
+                priority: KeyPriority::try_from(3).unwrap(),
+            })
+            .await
+            .unwrap();
+        service(&memory)
+            .delete_key(subject.clone(), first.id)
+            .await
+            .unwrap();
+        let groups = listed(&memory, &subject).await;
+        assert_eq!(groups[0].group.keys.len(), 1);
+        assert!(groups[0].preference.as_ref().unwrap().is_default);
+    }
+
+    #[tokio::test]
+    async fn deleting_or_changing_a_missing_key_is_not_found() {
+        let memory = Memory::default();
+        let subject = subject();
+        let deleted = service(&memory)
+            .delete_key(subject.clone(), ProviderKeyId::new())
             .await;
         assert!(matches!(deleted, Err(CoreError::NotFound)));
-        let opened = UserProviderService::new(memory, &Allow)
-            .access(subject, ProviderKind::Mistral)
+        let changed = KeyService::new(memory.keys.clone(), &Allow)
+            .change(ChangeKey {
+                subject,
+                owner: KeyOwner::Member,
+                id: ProviderKeyId::new(),
+                label: None,
+                priority: None,
+                enabled: Some(false),
+            })
             .await;
-        assert!(matches!(opened, Err(CoreError::NotFound)));
+        assert!(matches!(changed, Err(CoreError::NotFound)));
     }
 
     #[tokio::test]
     async fn omitting_the_key_keeps_the_stored_one_and_its_preview() {
         let memory = Memory::default();
         let subject = subject();
-        store(&memory, put(&subject, ProviderKind::Anthropic, None)).await;
-        store(&memory, put(&subject, ProviderKind::Mistral, None)).await;
+        connect(&memory, put(&subject, ProviderKind::Anthropic, None)).await;
+        connect(&memory, put(&subject, ProviderKind::Mistral, None)).await;
         let mut command = put(&subject, ProviderKind::Mistral, Some(true));
         command.secret = None;
         command.default_model = "other-model".into();
-        let kept = store(&memory, command).await;
+        let kept = connect(&memory, command).await;
         assert_eq!(kept.preview, "…1234");
-        assert_eq!(kept.default_model, "other-model");
-        assert!(kept.is_default);
-        let stored = UserProviderService::new(memory.clone(), &Allow)
-            .access(subject.clone(), ProviderKind::Mistral)
-            .await
+        let groups = listed(&memory, &subject).await;
+        assert_eq!(defaults(&groups), 1);
+        let mistral = groups
+            .iter()
+            .find(|group| group.group.kind == ProviderKind::Mistral)
             .unwrap();
-        assert_eq!(stored.secret.expose(), "sk-ant-api03-abcdefgh1234");
-        let listed = UserProviderService::new(memory, &Allow)
-            .list(subject)
-            .await
-            .unwrap();
-        assert_eq!(listed.iter().filter(|s| s.is_default).count(), 1);
+        assert_eq!(
+            mistral.preference.as_ref().unwrap().default_model,
+            "other-model"
+        );
+        assert_eq!(mistral.group.keys.len(), 1);
     }
 
     #[tokio::test]
@@ -358,13 +455,11 @@ mod tests {
         let subject = subject();
         let mut command = put(&subject, ProviderKind::Anthropic, None);
         command.secret = None;
-        let refused = UserProviderService::new(memory.clone(), &Allow)
-            .put(command)
-            .await;
+        let refused = service(&memory).put(command).await;
         assert!(matches!(refused, Err(CoreError::Invalid(_))));
         let mut command = put(&subject, ProviderKind::OpenAiCompatible, None);
         command.secret = None;
-        assert!(store(&memory, command).await.preview.is_empty());
+        assert!(connect(&memory, command).await.preview.is_empty());
     }
 
     #[tokio::test]
@@ -373,13 +468,38 @@ mod tests {
         let subject = subject();
         let mut command = put(&subject, ProviderKind::Anthropic, None);
         command.default_model = "Claude Sonnet 5.5".into();
-        let refused = UserProviderService::new(memory.clone(), &Allow)
-            .put(command)
-            .await;
+        let refused = service(&memory).put(command).await;
         assert!(matches!(refused, Err(CoreError::Invalid(_))));
         let mut command = put(&subject, ProviderKind::OpenAiCompatible, None);
         command.base_url = Some("http://127.0.0.1:11434/v1".into());
-        let refused = UserProviderService::new(memory, &Allow).put(command).await;
+        let refused = service(&memory).put(command).await;
         assert!(matches!(refused, Err(CoreError::Invalid(_))));
+    }
+
+    #[tokio::test]
+    async fn preferences_need_a_key_of_that_provider() {
+        let memory = Memory::default();
+        let subject = subject();
+        let refused = service(&memory)
+            .put_preferences(PutPreferences {
+                subject: subject.clone(),
+                kind: ProviderKind::Anthropic,
+                default_model: "claude-sonnet-5-5".into(),
+                is_default: None,
+            })
+            .await;
+        assert!(matches!(refused, Err(CoreError::NotFound)));
+        connect(&memory, put(&subject, ProviderKind::Anthropic, None)).await;
+        let stored = service(&memory)
+            .put_preferences(PutPreferences {
+                subject,
+                kind: ProviderKind::Anthropic,
+                default_model: "claude-sonnet-5-5".into(),
+                is_default: Some(true),
+            })
+            .await
+            .unwrap();
+        assert_eq!(stored.default_model, "claude-sonnet-5-5");
+        assert!(stored.is_default);
     }
 }

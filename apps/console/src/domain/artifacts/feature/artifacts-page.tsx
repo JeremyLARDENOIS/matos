@@ -4,6 +4,7 @@ import { EmptyState } from '#/components/layout/empty-state'
 import { InlineAlert } from '#/components/layout/inline-alert'
 import { Page } from '#/components/layout/page'
 import { PageHeader } from '#/components/layout/page-header'
+import { SectionTitle } from '#/components/layout/section-title'
 import { Button } from '#/components/ui/button'
 import { FormSelect } from '#/components/ui/form-select'
 import { useTeamAgents } from '#/domain/agent-team/hooks/use-team-agents'
@@ -82,6 +83,10 @@ export function ArtifactsPage() {
 				/>
 			) : (
 				<>
+					<SectionTitle
+						title={filtered ? 'Résultats' : 'Récents'}
+						description="Documents, données et liens des agents."
+					/>
 					<div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-2.5">
 						{artifacts.map((artifact) => (
 							<ArtifactCard

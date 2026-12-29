@@ -12,6 +12,7 @@ export const REALTIME_PATH = '/api/v1/realtime'
 export const BACKOFF_MIN_MS = 1000
 export const BACKOFF_MAX_MS = 30000
 export const SAFETY_REFETCH_MS = 60000
+export const FALLBACK_REFETCH_MS = 5000
 
 const SOCKET_OPEN = 1
 const RUNS_ID = '/api/v1/runs'
@@ -255,6 +256,7 @@ export function startRealtime(options: RealtimeOptions): () => void {
 	let backoff = BACKOFF_MIN_MS
 	let timer: ReturnType<typeof setTimeout> | null = null
 	let stopped = false
+	let interrupted = false
 
 	function identify(target: SocketLike, token: string) {
 		identifiedToken = token
@@ -296,6 +298,10 @@ export function startRealtime(options: RealtimeOptions): () => void {
 						current.send(runFrame('subscribe', runId))
 					}
 					setRealtimeState('connected')
+					if (interrupted) {
+						interrupted = false
+						void queryClient.invalidateQueries()
+					}
 					break
 				case 'degraded':
 					setRealtimeState('degraded')
@@ -318,6 +324,7 @@ export function startRealtime(options: RealtimeOptions): () => void {
 			if (socket !== current) return
 			socket = null
 			identifiedToken = null
+			if (sendFrame) interrupted = true
 			sendFrame = null
 			setRealtimeState('offline')
 			schedule()

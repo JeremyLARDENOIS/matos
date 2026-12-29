@@ -1,4 +1,4 @@
-use matos_common::CoreError;
+use matos_common::{CoreError, OrganizationId};
 use matos_macros::transactional;
 
 use super::MatosUseCase;
@@ -7,11 +7,11 @@ use crate::{
         authorization::Subject,
         provider::{ModelRef, ModelTarget, ProviderAccess, ProviderKind, service::ProviderService},
         transcription::{
-            AudioClip, TranscribeError, Transcription,
+            AudioClip, TranscribeError, Transcription, TranscriptionText,
             ports::{Transcriber, TranscriberFactory},
         },
     },
-    infrastructure::provider::postgres::PgProviderRepository,
+    infrastructure::provider::postgres::PgProviderKeyRepository,
 };
 
 #[derive(Debug, Clone)]
@@ -33,6 +33,7 @@ impl MatosUseCase {
             ModelTarget {
                 model,
                 access: Some(access),
+                ..
             } if usable(&access) => Ok(PreparedTranscription { model, access }),
             _ => Err(TranscribeError::NotConfigured),
         }
@@ -51,7 +52,7 @@ impl MatosUseCase {
             model = model.model.as_str(),
             "transcribing audio"
         );
-        let text = factory
+        let TranscriptionText { text, turns } = factory
             .bind(&access)
             .transcribe(&model, audio)
             .await
@@ -61,15 +62,32 @@ impl MatosUseCase {
                 }
                 other => TranscribeError::Core(other),
             })?;
-        Ok(Transcription {
-            text: text.0,
-            model,
-        })
+        Ok(Transcription { text, turns, model })
+    }
+
+    pub(super) async fn transcriber_for_run(
+        &self,
+        organization_id: OrganizationId,
+        initiated_by: Option<&str>,
+    ) -> Result<Option<PreparedTranscription>, CoreError> {
+        let Some(model) = self
+            .model_assignments_for(organization_id)
+            .await?
+            .and_then(|assignments| assignments.transcriber)
+        else {
+            return Ok(None);
+        };
+        let ModelTarget { model, access, .. } = self
+            .model_target(organization_id, initiated_by, model)
+            .await?;
+        Ok(access
+            .filter(usable)
+            .map(|access| PreparedTranscription { model, access }))
     }
 
     #[transactional(model_assignment, authz)]
     async fn transcriber_target(&self, subject: Subject) -> Result<Option<ModelTarget>, CoreError> {
-        let provider_repository = PgProviderRepository::new(&tx, self.secrets.as_deref());
+        let provider_repository = PgProviderKeyRepository::new(&tx, self.secrets.as_deref());
         ProviderService::new(provider_repository, model_assignment_repository, authz)
             .transcriber_target(subject)
             .await
@@ -94,6 +112,7 @@ mod tests {
 
     fn access(kind: ProviderKind, base_url: Option<&str>) -> ProviderAccess {
         ProviderAccess {
+            key: None,
             kind,
             secret: SecretToken::new("k"),
             base_url: base_url.map(str::to_owned),

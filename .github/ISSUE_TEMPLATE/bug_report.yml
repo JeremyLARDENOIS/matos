@@ -1,0 +1,32 @@
+name: Bug report
+description: Something does not work as expected
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: Actual behavior and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1.
+        2.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Commit SHA or release.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and environment
+      description: Relevant logs, OS, Docker version, model used. Remove secrets.
+      render: shell

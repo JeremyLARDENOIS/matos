@@ -34,7 +34,7 @@ export function ArtifactCard({ artifact, hue, onOpen }: Props) {
 				<div className="grid h-[92px] place-items-center rounded-t-lg border-b bg-[repeating-linear-gradient(135deg,var(--secondary)_0_8px,var(--background)_8px_16px)] text-faint">
 					<Icon aria-hidden="true" className="size-4" />
 				</div>
-				<div className="flex flex-col gap-[5px] px-3 py-[11px]">
+				<div className="flex flex-col gap-[5px] px-3 py-2">
 					<h3 className="m-0 truncate text-[13px] font-semibold">
 						{artifact.title}
 					</h3>

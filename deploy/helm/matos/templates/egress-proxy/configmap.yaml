@@ -15,6 +15,9 @@ data:
   EGRESS_NPM_BASE: {{ .Values.egressProxy.registries.npm | quote }}
   EGRESS_PUBLIC_BASE: {{ include "matos.egressProxyUrl" . | quote }}
   S3_ENDPOINT: {{ include "matos.s3Endpoint" . | quote }}
+  {{- if .Values.api.enabled }}
+  EGRESS_API_BASE: {{ printf "http://%s.%s.svc:%d" (include "matos.componentName" (dict "root" . "component" "api")) .Release.Namespace (int .Values.api.service.port) | quote }}
+  {{- end }}
   LOG_FILTER: {{ .Values.config.logFilter | quote }}
   LOG_JSON: {{ .Values.config.logJson | quote }}
   {{- with .Values.config.otlpEndpoint }}

@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO transcripts (\n                id, organization_id, submitted_by, title, body, created_at,\n                meeting_date, participants, repository, client_id, project_id,\n                participant_roles\n            )\n            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Date",
+        "TextArray",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8ad6ab12c88344e6b640d2b62be0acf0681f72db0dec19b2c72aad0ae0cf2015"
+}

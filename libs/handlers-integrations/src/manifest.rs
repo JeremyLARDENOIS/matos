@@ -30,9 +30,23 @@ pub(crate) fn random_suffix() -> Result<String, CoreError> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-pub(crate) fn manifest(console_url: &str, name: &str) -> String {
+/// The events the webhook handles: reviews and checks relaunch an agent,
+/// issues, comments and pull requests start routines.
+pub(crate) const HOOK_EVENTS: [&str; 6] = [
+    "check_suite",
+    "issue_comment",
+    "issues",
+    "pull_request",
+    "pull_request_review",
+    "pull_request_review_comment",
+];
+
+/// Subscribes to the webhook at `webhook_url` when there is one: GitHub
+/// refuses a hook URL it cannot reach, even inactive, so a local console
+/// creates its App without.
+pub(crate) fn manifest(console_url: &str, name: &str, webhook_url: Option<&str>) -> String {
     let callback = format!("{console_url}/settings/integrations/github/callback");
-    json!({
+    let mut manifest = json!({
         "name": name,
         "url": console_url,
         "redirect_url": format!("{console_url}/settings/integrations/github/app-callback"),
@@ -47,10 +61,17 @@ pub(crate) fn manifest(console_url: &str, name: &str) -> String {
             "issues": "read",
             "metadata": "read",
             "members": "read",
+            "checks": "read",
+            "actions": "read",
         },
         "default_events": [],
-    })
-    .to_string()
+    });
+    if let Some(url) = webhook_url {
+        manifest["hook_attributes"] = json!({"url": url, "active": true});
+        manifest["default_events"] = json!(HOOK_EVENTS);
+        manifest["default_permissions"]["issues"] = json!("write");
+    }
+    manifest.to_string()
 }
 
 pub(crate) fn action_url(
@@ -103,8 +124,12 @@ mod tests {
 
     #[test]
     fn the_manifest_points_back_to_the_console_and_asks_for_least_privilege() {
-        let manifest: Value =
-            serde_json::from_str(&manifest("http://localhost:4080", "Matos Acme 1a2b3c")).unwrap();
+        let manifest: Value = serde_json::from_str(&manifest(
+            "http://localhost:4080",
+            "Matos Acme 1a2b3c",
+            None,
+        ))
+        .unwrap();
         assert_eq!(manifest["name"], "Matos Acme 1a2b3c");
         assert_eq!(manifest["url"], "http://localhost:4080");
         assert_eq!(
@@ -119,12 +144,38 @@ mod tests {
         assert_eq!(manifest["public"], false);
         assert_eq!(
             manifest["default_permissions"],
-            json!({"contents": "write", "pull_requests": "write", "issues": "read", "metadata": "read", "members": "read"})
+            json!({"contents": "write", "pull_requests": "write", "issues": "read", "metadata": "read", "members": "read", "checks": "read", "actions": "read"})
         );
         assert_eq!(manifest["default_events"], json!([]));
-        // GitHub refuses a hook URL it cannot reach, even inactive: a local
-        // console must still be able to create its App.
         assert!(manifest.get("hook_attributes").is_none());
+    }
+
+    #[test]
+    fn a_reachable_api_subscribes_the_app_to_the_webhook() {
+        let hook = "https://api.matos.example/api/v1/github/webhook";
+        let manifest: Value = serde_json::from_str(&manifest(
+            "https://matos.example",
+            "Matos Acme 1a2b3c",
+            Some(hook),
+        ))
+        .unwrap();
+        assert_eq!(
+            manifest["hook_attributes"],
+            json!({"url": hook, "active": true})
+        );
+        assert_eq!(
+            manifest["default_events"],
+            json!([
+                "check_suite",
+                "issue_comment",
+                "issues",
+                "pull_request",
+                "pull_request_review",
+                "pull_request_review_comment"
+            ])
+        );
+        assert_eq!(manifest["default_permissions"]["issues"], "write");
+        assert_eq!(manifest["default_permissions"]["pull_requests"], "write");
     }
 
     #[test]

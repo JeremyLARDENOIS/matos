@@ -133,12 +133,17 @@ impl RigEmbedder {
             .map_err(|error| CoreError::Internal(format!("the embedding call failed: {error}")))?;
         let status = response.status();
         if !status.is_success() {
+            let retry_after = crate::refusal::retry_after(response.headers());
             let body = response.text().await.unwrap_or_default();
+            if let Some(refused) = crate::refusal::unavailable(status.as_u16(), &body, retry_after)
+            {
+                return Err(refused);
+            }
             let message = format!(
                 "the embedding call returned {status}: {}",
                 crate::usage::truncate_chars(&body, 300)
             );
-            return Err(if status.is_client_error() && status.as_u16() != 429 {
+            return Err(if status.is_client_error() {
                 CoreError::Invalid(message)
             } else {
                 CoreError::Internal(message)
@@ -175,6 +180,7 @@ impl RigEmbedder {
                 model: model.to_owned(),
                 input_tokens: tokens,
                 output_tokens: 0,
+                ..Default::default()
             },
         ))
     }

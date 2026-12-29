@@ -11,6 +11,7 @@ use crate::domain::{
         Author, Card, CardComment, CardTitle, Column, Provenance,
         attributes::{
             AcceptanceCriteria, Attributes, Criterion, Estimate, Labels, Priority, Repositories,
+            TaskModel,
         },
     },
     client::{ClientRef, links::Links},
@@ -46,6 +47,7 @@ pub(super) struct CardRow {
     pub repositories: Vec<String>,
     pub estimate: Option<String>,
     pub assignee_agent_id: Option<Uuid>,
+    pub model: Option<String>,
     pub parent_id: Option<Uuid>,
 }
 
@@ -95,6 +97,12 @@ fn stored_attributes(row: &CardRow) -> Result<Attributes, CoreError> {
             .transpose()
             .map_err(|error| stored("estimate", error))?,
         assignee_agent_id: row.assignee_agent_id.map(AgentId),
+        model: row
+            .model
+            .clone()
+            .map(TaskModel::try_from)
+            .transpose()
+            .map_err(|error| stored("model", error))?,
         parent_id: row.parent_id.map(CardId),
     })
 }

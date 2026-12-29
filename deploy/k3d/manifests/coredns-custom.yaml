@@ -1,0 +1,22 @@
+# Pods resolve the public hostnames to Traefik, as the browser does: tokens carry
+# iss=http://auth.localhost/realms/<realm>, and the services fetch that issuer.
+# k3s imports every *.override key into its CoreDNS server block.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coredns-custom
+  namespace: kube-system
+data:
+  matos.override: |
+    rewrite stop {
+      name regex ^matos\.localhost\.$ traefik.kube-system.svc.cluster.local.
+      answer name ^traefik\.kube-system\.svc\.cluster\.local\.$ matos.localhost.
+    }
+    rewrite stop {
+      name regex ^auth\.localhost\.$ traefik.kube-system.svc.cluster.local.
+      answer name ^traefik\.kube-system\.svc\.cluster\.local\.$ auth.localhost.
+    }
+    rewrite stop {
+      name regex ^admin\.auth\.localhost\.$ traefik.kube-system.svc.cluster.local.
+      answer name ^traefik\.kube-system\.svc\.cluster\.local\.$ admin.auth.localhost.
+    }

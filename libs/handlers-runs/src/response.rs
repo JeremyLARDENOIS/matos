@@ -12,6 +12,7 @@ use utoipa::ToSchema;
 pub enum RunStatusResponse {
     Queued,
     Running,
+    Paused,
     Succeeded,
     Failed,
     Cancelled,
@@ -66,6 +67,8 @@ pub struct RunResponse {
     pub initiated_by: String,
     pub pipeline: Vec<String>,
     pub failure: Option<String>,
+    /// Why a paused run waits: `budget` when the monthly budget is spent.
+    pub paused_reason: Option<String>,
     pub created_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
@@ -78,6 +81,7 @@ impl From<RunStatusResponse> for matos_core::domain::run::RunStatus {
         match status {
             RunStatusResponse::Queued => Self::Queued,
             RunStatusResponse::Running => Self::Running,
+            RunStatusResponse::Paused => Self::Paused,
             RunStatusResponse::Succeeded => Self::Succeeded,
             RunStatusResponse::Failed => Self::Failed,
             RunStatusResponse::Cancelled => Self::Cancelled,
@@ -114,6 +118,7 @@ impl From<RunOverview> for RunResponse {
             status: match run.status {
                 RunStatus::Queued => RunStatusResponse::Queued,
                 RunStatus::Running => RunStatusResponse::Running,
+                RunStatus::Paused => RunStatusResponse::Paused,
                 RunStatus::Succeeded => RunStatusResponse::Succeeded,
                 RunStatus::Failed => RunStatusResponse::Failed,
                 RunStatus::Cancelled => RunStatusResponse::Cancelled,
@@ -137,6 +142,7 @@ impl From<RunOverview> for RunResponse {
                 .map(|step| step.as_str().to_owned())
                 .collect(),
             failure: run.failure,
+            paused_reason: run.paused_reason,
             created_at: run.created_at,
             started_at: run.started_at,
             finished_at: run.finished_at,

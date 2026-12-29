@@ -21,7 +21,7 @@ use crate::{
     captain::{
         anthropic_stream::AnthropicStream,
         driver::{self, Provider},
-        openai_stream::{OpenAiStream, ReplayDialect},
+        openai_stream::OpenAiStream,
     },
     client::{Clients, Endpoint},
     error::RuntimeError,
@@ -99,20 +99,11 @@ impl RigIntegrator {
         async {
             match endpoint {
                 Endpoint::Anthropic(api) => {
-                    let provider = AnthropicStream {
-                        api,
-                        model: model.to_owned(),
-                    };
+                    let provider = AnthropicStream::new(api, &request.target);
                     conduct(&provider, system, request, tools, HARD_TIMEOUT_GRACE).await
                 }
                 Endpoint::OpenAi { http, url, key } => {
-                    let provider = OpenAiStream {
-                        dialect: ReplayDialect::of(&url),
-                        http,
-                        url,
-                        key,
-                        model: model.to_owned(),
-                    };
+                    let provider = OpenAiStream::new(http, url, key, &request.target);
                     conduct(&provider, system, request, tools, HARD_TIMEOUT_GRACE).await
                 }
             }
@@ -173,10 +164,12 @@ async fn conduct<P: Provider, T: IntegratorTools>(
     } else {
         None
     };
+    let (cost_micros, price_estimated) = cost_micros(kind, model, &state.usage);
     Ok(IntegratorReport {
         text: state.text,
         tool_calls: state.tool_calls,
-        cost_micros: cost_micros(kind, model, &state.usage),
+        cost_micros,
+        price_estimated,
         usage: state.usage,
         stopped,
     })
@@ -187,13 +180,12 @@ fn budget_spent(state: &TurnState, limits: TurnLimits) -> bool {
         || state.usage.output_tokens >= u64::from(limits.max_output_tokens)
 }
 
-fn cost_micros(kind: ProviderKind, model: &str, usage: &Usage) -> i64 {
-    price_of(kind, model).map_or(0, |price| {
-        let micros = (u128::from(usage.input_tokens) * u128::from(price.input_per_mtok_micros)
-            + u128::from(usage.output_tokens) * u128::from(price.output_per_mtok_micros))
-            / 1_000_000;
-        i64::try_from(micros).unwrap_or(i64::MAX)
-    })
+fn cost_micros(kind: ProviderKind, model: &str, usage: &Usage) -> (i64, bool) {
+    let (price, estimated) = price_of(kind, model);
+    (
+        usage.cost_micros(price.input_per_mtok_micros, price.output_per_mtok_micros),
+        estimated,
+    )
 }
 
 #[cfg(test)]
@@ -275,8 +267,11 @@ mod tests {
                 model: ModelRef {
                     provider: ProviderKind::Anthropic,
                     model: "claude-sonnet-5-5".into(),
+                    key: None,
                 },
                 access: None,
+                fallbacks: Vec::new(),
+                effort: None,
             },
             prompt: "Carte : corriger le devis".into(),
             attachments: Vec::new(),
@@ -352,10 +347,7 @@ mod tests {
             vec![Step::Text("Vu.")],
         ]);
         let backend = Backend::new(Duration::ZERO);
-        let file = ModelAttachment {
-            media_type: MediaType::Png,
-            bytes: Bytes::from_static(b"\x89PNG"),
-        };
+        let file = ModelAttachment::new(MediaType::Png, Bytes::from_static(b"\x89PNG")).unwrap();
         let mut with_file = roomy();
         with_file.attachments = vec![file.clone()];
 

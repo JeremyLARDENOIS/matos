@@ -7,9 +7,10 @@ use uuid::Uuid;
 
 use crate::{
     domain::audit::{
-        AuditEvent, AuditFilter,
+        AuditEvent, AuditFilter, AuditSummary,
         ports::{AuditRepository, NamedAgent},
     },
+    domain::cost::Period,
     infrastructure::postgres::{SharedTx, map_sqlx_error},
 };
 
@@ -85,6 +86,49 @@ impl AuditRepository for PgAuditRepository<'_> {
                 })
             })
             .collect()
+    }
+
+    async fn summary(
+        &mut self,
+        organization_id: OrganizationId,
+        period: &Period,
+    ) -> Result<AuditSummary, CoreError> {
+        let mut tx = self.tx.lock().await;
+        let row = sqlx::query!(
+            r#"
+            SELECT count(*) FILTER (WHERE o.kind = 'approval.decided'
+                                      AND o.envelope->'payload'->>'status' IN ('approved', 'rejected'))
+                       AS "decided!",
+                   count(*) FILTER (WHERE o.kind = 'approval.decided'
+                                      AND o.envelope->'payload'->>'status' = 'rejected')
+                       AS "rejected!",
+                   count(*) FILTER (WHERE o.kind = 'approval.requested') AS "requested!",
+                   (SELECT count(*) FROM runs r
+                    JOIN agent_tasks t ON t.run_id = r.id AND t.organization_id = r.organization_id
+                    WHERE r.organization_id = $1 AND r.created_at >= $2 AND r.created_at < $3)
+                       AS "runs_total!",
+                   (SELECT count(*) FROM runs r
+                    JOIN agent_tasks t ON t.run_id = r.id AND t.organization_id = r.organization_id
+                    WHERE r.organization_id = $1 AND r.created_at >= $2 AND r.created_at < $3
+                      AND NOT t.allow_writes) AS "runs_read_only!"
+            FROM outbox_events o
+            WHERE o.organization_id = $1 AND o.topic = 'approvals'
+              AND o.created_at >= $2 AND o.created_at < $3
+            "#,
+            organization_id.0,
+            period.from(),
+            period.to(),
+        )
+        .fetch_one(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(AuditSummary {
+            approvals_decided: row.decided,
+            approvals_rejected: row.rejected,
+            approvals_pending_created: row.requested,
+            runs_total: row.runs_total,
+            runs_read_only: row.runs_read_only,
+        })
     }
 
     async fn member_names(

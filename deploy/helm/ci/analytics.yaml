@@ -1,0 +1,3 @@
+analytics:
+  persistence:
+    enabled: true

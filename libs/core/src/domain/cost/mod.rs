@@ -19,8 +19,17 @@ impl Period {
         to: Option<DateTime<Utc>>,
         now: DateTime<Utc>,
     ) -> Result<Self, CoreError> {
+        Self::defaulting_to_days(from, to, now, DEFAULT_WINDOW_DAYS)
+    }
+
+    pub fn defaulting_to_days(
+        from: Option<DateTime<Utc>>,
+        to: Option<DateTime<Utc>>,
+        now: DateTime<Utc>,
+        days: i64,
+    ) -> Result<Self, CoreError> {
         let to = to.unwrap_or(now);
-        let from = from.unwrap_or(to - Duration::days(DEFAULT_WINDOW_DAYS));
+        let from = from.unwrap_or(to - Duration::days(days));
         if from >= to {
             return Err(CoreError::Invalid("`from` must be before `to`".into()));
         }
@@ -143,6 +152,16 @@ pub struct DaySpend {
     pub spent: Spent,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct CardFlow {
+    pub finished: i64,
+    pub finished_first_time: i64,
+    pub proposed: i64,
+    pub proposed_validated: i64,
+    pub proposed_rejected: i64,
+    pub decision_delay_median_seconds: Option<i64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CostReport<T> {
     pub from: DateTime<Utc>,
@@ -180,6 +199,14 @@ mod tests {
         let period = Period::new(None, None, now).unwrap();
         assert_eq!(period.to(), now);
         assert_eq!(period.from(), now - Duration::days(30));
+    }
+
+    #[test]
+    fn defaults_to_the_given_number_of_days() {
+        let now = Utc::now();
+        let period = Period::defaulting_to_days(None, None, now, 14).unwrap();
+        assert_eq!(period.to(), now);
+        assert_eq!(period.from(), now - Duration::days(14));
     }
 
     #[test]

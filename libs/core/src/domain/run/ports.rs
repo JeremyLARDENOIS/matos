@@ -3,7 +3,9 @@ use matos_common::{CardId, CoreError, OrganizationId, RunId};
 
 use super::{
     Run, RunFilter, RunOverview,
+    checkpoint::{Checkpoint, CheckpointSummary, NewCheckpoint},
     event::{RunEvent, SequencedRunEvent},
+    failover::StepKeys,
     step::Step,
     stream::RunStreamNotice,
 };
@@ -85,6 +87,19 @@ pub trait StepRepository: Send {
 
     /// Inserts the step, or replaces the one at the same `(run_id, seq)`.
     fn save(&mut self, step: &Step) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    fn save_keys(
+        &mut self,
+        run_id: RunId,
+        seq: i32,
+        keys: &StepKeys,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    fn reopen(
+        &mut self,
+        run_id: RunId,
+        seq: i32,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
 }
 
 #[cfg_attr(any(test, feature = "mock"), mockall::automock)]
@@ -106,6 +121,31 @@ pub trait RunEventRepository: Send {
         after_seq: i64,
         limit: u32,
     ) -> impl Future<Output = Result<Vec<RunEvent>, CoreError>> + Send;
+}
+
+#[cfg_attr(any(test, feature = "mock"), mockall::automock)]
+pub trait CheckpointRepository: Send {
+    /// Keeps the checkpoints of a run; one already stored under its number
+    /// stays as it is, so a replayed log changes nothing.
+    fn store(
+        &mut self,
+        organization_id: OrganizationId,
+        run_id: RunId,
+        checkpoints: &[NewCheckpoint],
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    fn list(
+        &mut self,
+        organization_id: OrganizationId,
+        run_id: RunId,
+    ) -> impl Future<Output = Result<Vec<CheckpointSummary>, CoreError>> + Send;
+
+    fn find(
+        &mut self,
+        organization_id: OrganizationId,
+        run_id: RunId,
+        seq: i32,
+    ) -> impl Future<Output = Result<Option<Checkpoint>, CoreError>> + Send;
 }
 
 #[cfg_attr(any(test, feature = "mock"), mockall::automock)]

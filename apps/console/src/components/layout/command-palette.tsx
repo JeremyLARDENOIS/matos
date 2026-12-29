@@ -38,7 +38,7 @@ export function CommandPalette({ open, onOpenChange, commands, onRun }: Props) {
 	return (
 		<DialogPrimitive.Root open={open} onOpenChange={close}>
 			<DialogPrimitive.Portal>
-				<DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/45" />
+				<DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/50" />
 				<DialogPrimitive.Content
 					aria-describedby={undefined}
 					className="fixed top-[14vh] left-1/2 z-50 w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-float"
@@ -88,7 +88,7 @@ export function CommandPalette({ open, onOpenChange, commands, onRun }: Props) {
 						className="max-h-80 overflow-y-auto p-1.5"
 					>
 						{shown.length === 0 ? (
-							<p className="px-2.5 py-6 text-center text-muted-foreground">
+							<p className="px-2.5 py-5 text-center text-muted-foreground">
 								Aucun résultat
 							</p>
 						) : (

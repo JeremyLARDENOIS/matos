@@ -9,7 +9,7 @@ use std::{
 };
 
 use chrono::Utc;
-use matos_common::{CardId, CoreError, OrganizationId};
+use matos_common::{CardId, CoreError, OrganizationId, ProviderKeyId, UnavailableReason};
 use matos_core::{
     AgentDelegation, MatosUseCase, MeetingPipeline, PipelineConfig,
     domain::{
@@ -28,7 +28,9 @@ use matos_core::{
         delegation::{DelegatedToken, ports::TokenExchanger},
         project::{Project, service::CreateProject},
         provider::{
-            ModelAssignments, ModelRef, ModelTarget, ProviderAccess, ProviderKind,
+            AgentRole, KeyPriority, ModelAssignments, ModelRef, ModelTarget, ProviderAccess,
+            ProviderKind,
+            keys::{AddKey, KeyOwner},
             service::PutProvider,
         },
         run::{service::SubmitTranscript, step::Pricing},
@@ -36,7 +38,7 @@ use matos_core::{
             CardVector, Embedding, SimilarCard,
             ports::{Embedder, VectorStore},
         },
-        transcript::MeetingMetadata,
+        transcript::{MeetingMetadata, Participant},
     },
     infrastructure::{crypto::SecretCipher, postgres},
 };
@@ -69,9 +71,99 @@ struct FakeRuntime {
     refs: Option<(Option<String>, Option<String>)>,
     cards_for: Option<(MatosUseCase, OrganizationId)>,
     late_client: bool,
+    refusals: Arc<std::sync::Mutex<Vec<Refusal>>>,
+    attempts: Arc<std::sync::Mutex<Vec<String>>>,
+    ballast: Option<Ballast>,
+}
+
+/// Spends `micros` on another run of the organization once an extraction ends.
+#[derive(Clone)]
+struct Ballast {
+    pool: PgPool,
+    organization_id: OrganizationId,
+    run_id: Uuid,
+    micros: i64,
+}
+
+impl Ballast {
+    async fn spend(&self) {
+        sqlx::query(
+            "INSERT INTO run_steps (id, run_id, organization_id, seq, kind, status, attempt, cost_micros, started_at) VALUES ($1, $2, $3, 0, 'extract', 'succeeded', 1, $4, now()) ON CONFLICT (run_id, seq) DO UPDATE SET cost_micros = EXCLUDED.cost_micros",
+        )
+        .bind(Uuid::now_v7())
+        .bind(self.run_id)
+        .bind(self.organization_id.0)
+        .bind(self.micros)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
+}
+
+#[derive(Clone)]
+struct Refusal {
+    secret: &'static str,
+    reason: Option<UnavailableReason>,
+    retry_after: Option<Duration>,
+    times: usize,
 }
 
 impl FakeRuntime {
+    fn refusing(self, secret: &'static str, reason: UnavailableReason, times: usize) -> Self {
+        self.refusing_after(secret, reason, None, times)
+    }
+
+    fn rejecting(self, secret: &'static str) -> Self {
+        self.refusals.lock().unwrap().push(Refusal {
+            secret,
+            reason: None,
+            retry_after: None,
+            times: usize::MAX,
+        });
+        self
+    }
+
+    fn refusing_after(
+        self,
+        secret: &'static str,
+        reason: UnavailableReason,
+        retry_after: Option<Duration>,
+        times: usize,
+    ) -> Self {
+        self.refusals.lock().unwrap().push(Refusal {
+            secret,
+            reason: Some(reason),
+            retry_after,
+            times,
+        });
+        self
+    }
+
+    fn reached(&self, target: &ModelTarget) -> Result<(), CoreError> {
+        let Some(access) = &target.access else {
+            return Ok(());
+        };
+        let secret = access.secret.expose().to_owned();
+        self.attempts.lock().unwrap().push(secret.clone());
+        let mut refusals = self.refusals.lock().unwrap();
+        match refusals
+            .iter_mut()
+            .find(|refusal| refusal.secret == secret && refusal.times > 0)
+        {
+            Some(refusal) => {
+                refusal.times -= 1;
+                Err(match refusal.reason {
+                    Some(reason) => CoreError::Unavailable {
+                        reason,
+                        retry_after: refusal.retry_after,
+                    },
+                    None => CoreError::Invalid("the request is malformed".into()),
+                })
+            }
+            None => Ok(()),
+        }
+    }
+
     fn judging(same_task: bool) -> Self {
         Self {
             judge: Some(same_task),
@@ -132,8 +224,12 @@ impl AgentRuntime for FakeRuntime {
         target: &ModelTarget,
         transcript: &str,
     ) -> Result<Extraction, CoreError> {
+        self.reached(target)?;
         self.prompts.lock().unwrap().push(transcript.to_owned());
         self.extractions.fetch_add(1, Ordering::SeqCst);
+        if let Some(ballast) = &self.ballast {
+            ballast.spend().await;
+        }
         let mut refs = self.refs.clone();
         if self.late_client
             && let Some((usecase, organization_id)) = &self.cards_for
@@ -171,6 +267,7 @@ impl AgentRuntime for FakeRuntime {
                     model,
                     input_tokens: 1_000,
                     output_tokens: 200,
+                    ..Default::default()
                 },
             });
         }
@@ -199,6 +296,7 @@ impl AgentRuntime for FakeRuntime {
                 model,
                 input_tokens: 1_000,
                 output_tokens: 200,
+                ..Default::default()
             },
         })
     }
@@ -209,6 +307,7 @@ impl AgentRuntime for FakeRuntime {
         _action: &LocatedAction,
         _candidate: &SimilarCard,
     ) -> Result<Judgement, CoreError> {
+        self.reached(target)?;
         self.judged.fetch_add(1, Ordering::SeqCst);
         self.targets.lock().unwrap().push(("judge", target.clone()));
         match self.judge {
@@ -219,6 +318,7 @@ impl AgentRuntime for FakeRuntime {
                     model: "fake-chat".into(),
                     input_tokens: 30,
                     output_tokens: 5,
+                    ..Default::default()
                 },
             }),
             None => Err(CoreError::Internal("the judge is down".into())),
@@ -230,6 +330,7 @@ impl AgentRuntime for FakeRuntime {
         target: &ModelTarget,
         request: WriteRequest,
     ) -> Result<WriteReport, CoreError> {
+        self.reached(target)?;
         self.targets
             .lock()
             .unwrap()
@@ -283,6 +384,7 @@ impl AgentRuntime for FakeRuntime {
                 model: "fake".into(),
                 input_tokens: 500,
                 output_tokens: 100,
+                ..Default::default()
             }
         } else {
             Usage {
@@ -322,6 +424,7 @@ impl Embedder for FakeEmbedder {
                 model: "fake-embedding".into(),
                 input_tokens: 10 * texts.len() as u64,
                 output_tokens: 0,
+                ..Default::default()
             },
         ))
     }
@@ -634,7 +737,10 @@ async fn the_extractor_gets_a_header_only_when_the_meeting_has_metadata() {
     };
     let metadata = MeetingMetadata::new(
         chrono::NaiveDate::from_ymd_opt(2026, 10, 19),
-        Some(vec!["Claire".into(), "Malik".into()]),
+        vec![
+            Participant::new("Claire", None).unwrap(),
+            Participant::new("Malik", None).unwrap(),
+        ],
         Some("acme/web".into()),
     )
     .unwrap();
@@ -994,6 +1100,7 @@ fn model(provider: ProviderKind, name: &str) -> ModelRef {
     ModelRef {
         provider,
         model: name.into(),
+        key: None,
     }
 }
 
@@ -1007,7 +1114,9 @@ fn claude_for_the_agents() -> ModelAssignments {
         reader: None,
         captain: None,
         integrator: None,
+        router: None,
         executor: Default::default(),
+        fallbacks: Default::default(),
     }
 }
 
@@ -1077,7 +1186,7 @@ async fn a_run_with_claude_models_gets_the_key_of_its_organization() {
         return;
     };
     let usecase = usecase.with_secrets_cipher(SecretCipher::new(&[7u8; 32]).unwrap());
-    usecase
+    let stored = usecase
         .put_provider(PutProvider {
             subject: Subject {
                 id: "admin".into(),
@@ -1107,6 +1216,7 @@ async fn a_run_with_claude_models_gets_the_key_of_its_organization() {
 
     assert_eq!(status(&pool, submitted.run_id.0).await, "succeeded");
     let access = ProviderAccess {
+        key: Some(stored.id),
         kind: ProviderKind::Anthropic,
         secret: SecretToken::new("sk-ant-test-1234"),
         base_url: None,
@@ -1143,6 +1253,37 @@ async fn a_run_with_claude_models_gets_the_key_of_its_organization() {
             .await
             .unwrap();
     assert_eq!(extract_model.as_deref(), Some("claude-haiku-5-5"));
+}
+
+#[tokio::test]
+async fn a_claude_code_token_does_not_serve_a_step_and_the_run_says_so() {
+    let Some((pool, usecase, organization_id)) = setup().await else {
+        return;
+    };
+    let usecase = usecase.with_secrets_cipher(SecretCipher::new(&[7u8; 32]).unwrap());
+    add_key(&usecase, organization_id, "sk-ant-oat01-token-0000", 0).await;
+    let submitted = submit(&usecase, organization_id).await;
+    freeze_models(&pool, submitted.run_id.0, &claude_for_the_agents()).await;
+    let runtime = FakeRuntime::default();
+
+    run_with(
+        &usecase,
+        &runtime,
+        &FakeEmbedder::default(),
+        &FakeVectors::knowing(CardId::new(), 0.5),
+    )
+    .execute(submitted.run_id, None)
+    .await
+    .unwrap();
+
+    assert_eq!(status(&pool, submitted.run_id.0).await, "failed");
+    assert_eq!(runtime.extractions.load(Ordering::SeqCst), 0);
+    let failure: String = sqlx::query_scalar("SELECT failure FROM runs WHERE id = $1")
+        .bind(submitted.run_id.0)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(failure.contains("jeton Claude Code"), "{failure}");
 }
 
 #[tokio::test]
@@ -1544,4 +1685,493 @@ async fn linking_is_recorded_and_a_resumed_run_finishes_it_without_touching_link
     assert!(done().await);
     assert_eq!(linked(&pool, run).await, [(Some(acme.id.0), None)]);
     assert_eq!(runtime.extractions.load(Ordering::SeqCst), 1);
+}
+
+const FIRST_KEY: &str = "sk-ant-first-0001";
+const SECOND_KEY: &str = "sk-ant-second-0002";
+
+async fn add_key(
+    usecase: &MatosUseCase,
+    organization_id: OrganizationId,
+    secret: &str,
+    priority: i64,
+) -> ProviderKeyId {
+    usecase
+        .add_provider_key(AddKey {
+            subject: Subject {
+                id: "admin".into(),
+                organization_id,
+                actor: None,
+                is_admin: true,
+            },
+            owner: KeyOwner::Organization,
+            kind: ProviderKind::Anthropic,
+            label: secret.into(),
+            secret: SecretToken::new(secret),
+            base_url: None,
+            priority: KeyPriority::try_from(priority).unwrap(),
+        })
+        .await
+        .unwrap()
+        .id
+}
+
+async fn two_keys_run(
+    max_attempts: u32,
+    runtime: impl FnOnce() -> FakeRuntime,
+) -> Option<(
+    PgPool,
+    MatosUseCase,
+    OrganizationId,
+    (ProviderKeyId, ProviderKeyId),
+    FakeRuntime,
+    Uuid,
+)> {
+    let (pool, usecase, organization_id) = setup().await?;
+    let usecase = usecase.with_secrets_cipher(SecretCipher::new(&[7u8; 32]).unwrap());
+    let first = add_key(&usecase, organization_id, FIRST_KEY, 0).await;
+    let second = add_key(&usecase, organization_id, SECOND_KEY, 1).await;
+    let submitted = submit(&usecase, organization_id).await;
+    freeze_models(&pool, submitted.run_id.0, &claude_for_the_agents()).await;
+    let runtime = runtime();
+    MeetingPipeline::new(
+        usecase.clone(),
+        runtime.clone(),
+        FakeExchanger,
+        FakeEmbedder::default(),
+        FakeVectors::knowing(CardId::new(), 0.5),
+        PipelineConfig {
+            max_attempts,
+            ..config()
+        },
+    )
+    .with_retry_delay(Duration::from_millis(1))
+    .execute(submitted.run_id, None)
+    .await
+    .unwrap();
+    Some((
+        pool,
+        usecase,
+        organization_id,
+        (first, second),
+        runtime,
+        submitted.run_id.0,
+    ))
+}
+
+async fn step_keys(
+    pool: &PgPool,
+    run_id: Uuid,
+    kind: &str,
+) -> (Option<Uuid>, Option<serde_json::Value>) {
+    sqlx::query_as(
+        "SELECT provider_key_id, skipped_keys FROM run_steps WHERE run_id = $1 AND kind = $2",
+    )
+    .bind(run_id)
+    .bind(kind)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn spec_keys_6_a_rate_limited_key_hands_the_step_to_the_next_key() {
+    let Some((pool, _, _, (first, second), runtime, run_id)) = two_keys_run(1, || {
+        FakeRuntime::judging(false).refusing_after(
+            FIRST_KEY,
+            UnavailableReason::RateLimited,
+            Some(Duration::from_secs(30)),
+            1,
+        )
+    })
+    .await
+    else {
+        return;
+    };
+
+    assert_eq!(status(&pool, run_id).await, "succeeded");
+    assert_eq!(
+        *runtime.attempts.lock().unwrap(),
+        [FIRST_KEY, SECOND_KEY, SECOND_KEY]
+    );
+    let (used, skipped) = step_keys(&pool, run_id, "extract").await;
+    assert_eq!(used, Some(second.0));
+    assert_eq!(
+        skipped,
+        Some(serde_json::json!([{ "key_id": first.0, "reason": "rate_limited" }]))
+    );
+    let (used, skipped) = step_keys(&pool, run_id, "write").await;
+    assert_eq!(
+        used,
+        Some(second.0),
+        "the paused key is no candidate any more"
+    );
+    assert_eq!(skipped, None);
+    let pause: Option<chrono::DateTime<Utc>> =
+        sqlx::query_scalar("SELECT cooldown_until FROM provider_credentials WHERE id = $1")
+            .bind(first.0)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let rest = pause.unwrap() - Utc::now();
+    assert!(
+        rest > chrono::Duration::seconds(20) && rest <= chrono::Duration::seconds(30),
+        "{rest}"
+    );
+    let used_at: Option<chrono::DateTime<Utc>> =
+        sqlx::query_scalar("SELECT last_used_at FROM provider_credentials WHERE id = $1")
+            .bind(second.0)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(used_at.is_some());
+}
+
+#[tokio::test]
+async fn spec_keys_7_every_key_overloaded_fails_the_attempt_and_the_retry_starts_the_list_over() {
+    let Some((pool, _, _, (first, second), runtime, run_id)) = two_keys_run(2, || {
+        FakeRuntime::judging(false)
+            .refusing(FIRST_KEY, UnavailableReason::Overloaded, 1)
+            .refusing(SECOND_KEY, UnavailableReason::Overloaded, 1)
+    })
+    .await
+    else {
+        return;
+    };
+
+    assert_eq!(status(&pool, run_id).await, "succeeded");
+    assert_eq!(
+        runtime.attempts.lock().unwrap()[..3],
+        [FIRST_KEY, SECOND_KEY, FIRST_KEY],
+        "each key once per attempt, then the list restarts"
+    );
+    let (used, skipped) = step_keys(&pool, run_id, "extract").await;
+    assert_eq!(used, Some(first.0));
+    assert_eq!(
+        skipped,
+        Some(serde_json::json!([
+            { "key_id": first.0, "reason": "overloaded" },
+            { "key_id": second.0, "reason": "overloaded" },
+        ]))
+    );
+}
+
+#[tokio::test]
+async fn spec_keys_7_when_no_key_ever_answers_the_step_fails_as_unavailable() {
+    let Some((pool, _, _, (first, second), runtime, run_id)) = two_keys_run(2, || {
+        FakeRuntime::judging(false)
+            .refusing(FIRST_KEY, UnavailableReason::Overloaded, usize::MAX)
+            .refusing(SECOND_KEY, UnavailableReason::Unauthorized, usize::MAX)
+    })
+    .await
+    else {
+        return;
+    };
+
+    assert_eq!(status(&pool, run_id).await, "failed");
+    assert_eq!(
+        *runtime.attempts.lock().unwrap(),
+        [FIRST_KEY, SECOND_KEY, FIRST_KEY, SECOND_KEY]
+    );
+    let error: Option<String> =
+        sqlx::query_scalar("SELECT error FROM run_steps WHERE run_id = $1 AND kind = 'extract'")
+            .bind(run_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(error.as_deref(), Some("unavailable: unauthorized"));
+    let (used, skipped) = step_keys(&pool, run_id, "extract").await;
+    assert_eq!(used, None);
+    assert_eq!(
+        skipped,
+        Some(serde_json::json!([
+            { "key_id": first.0, "reason": "overloaded" },
+            { "key_id": second.0, "reason": "unauthorized" },
+        ]))
+    );
+}
+
+#[tokio::test]
+async fn a_bad_request_does_not_move_to_the_next_key() {
+    let Some((pool, _, _, _, runtime, run_id)) =
+        two_keys_run(2, || FakeRuntime::judging(false).rejecting(FIRST_KEY)).await
+    else {
+        return;
+    };
+
+    assert_eq!(status(&pool, run_id).await, "failed");
+    assert_eq!(*runtime.attempts.lock().unwrap(), [FIRST_KEY]);
+    assert_eq!(step_keys(&pool, run_id, "extract").await, (None, None));
+}
+
+const OPENAI_KEY: &str = "sk-openai-fallback-0003";
+const FALLBACK_MODEL: &str = "gpt-5-mini";
+
+async fn fallback_run(
+    pause_first: bool,
+) -> Option<(
+    PgPool,
+    FakeRuntime,
+    Uuid,
+    (ProviderKeyId, ProviderKeyId),
+    Vec<String>,
+)> {
+    let (pool, usecase, organization_id) = setup().await?;
+    let usecase = usecase.with_secrets_cipher(SecretCipher::new(&[7u8; 32]).unwrap());
+    let first = add_key(&usecase, organization_id, FIRST_KEY, 0).await;
+    let fallback = usecase
+        .add_provider_key(AddKey {
+            subject: Subject {
+                id: "admin".into(),
+                organization_id,
+                actor: None,
+                is_admin: true,
+            },
+            owner: KeyOwner::Organization,
+            kind: ProviderKind::OpenAi,
+            label: "openai".into(),
+            secret: SecretToken::new(OPENAI_KEY),
+            base_url: None,
+            priority: KeyPriority::try_from(0).unwrap(),
+        })
+        .await
+        .unwrap()
+        .id;
+    if pause_first {
+        usecase
+            .cool_down_key(
+                organization_id,
+                first,
+                Utc::now() + chrono::Duration::minutes(10),
+            )
+            .await
+            .unwrap();
+    }
+    let submitted = submit(&usecase, organization_id).await;
+    let chain = vec![model(ProviderKind::OpenAi, FALLBACK_MODEL)];
+    let mut assignments = claude_for_the_agents();
+    for role in [AgentRole::Extractor, AgentRole::Judge, AgentRole::Writer] {
+        assignments.fallbacks.insert(role, chain.clone());
+    }
+    freeze_models(&pool, submitted.run_id.0, &assignments).await;
+    let runtime = FakeRuntime {
+        echo_model: true,
+        ..FakeRuntime::judging(false)
+    }
+    .refusing(FIRST_KEY, UnavailableReason::Overloaded, usize::MAX);
+    MeetingPipeline::new(
+        usecase.clone(),
+        runtime.clone(),
+        FakeExchanger,
+        FakeEmbedder::default(),
+        FakeVectors::knowing(CardId::new(), 0.5),
+        PipelineConfig {
+            max_attempts: 1,
+            ..config()
+        },
+    )
+    .with_retry_delay(Duration::from_millis(1))
+    .execute(submitted.run_id, None)
+    .await
+    .unwrap();
+    let models =
+        sqlx::query_scalar("SELECT model FROM run_steps WHERE run_id = $1 AND kind = 'extract'")
+            .bind(submitted.run_id.0)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    Some((pool, runtime, submitted.run_id.0, (first, fallback), models))
+}
+
+#[tokio::test]
+async fn spec_116_4_when_every_key_of_a_provider_fails_the_next_model_of_the_role_serves() {
+    let Some((pool, runtime, run_id, (first, fallback), models)) = fallback_run(false).await else {
+        return;
+    };
+
+    assert_eq!(status(&pool, run_id).await, "succeeded");
+    assert_eq!(
+        runtime.attempts.lock().unwrap()[..2],
+        [FIRST_KEY, OPENAI_KEY]
+    );
+    assert_eq!(models, [FALLBACK_MODEL]);
+    let (used, skipped) = step_keys(&pool, run_id, "extract").await;
+    assert_eq!(used, Some(fallback.0));
+    assert_eq!(
+        skipped,
+        Some(serde_json::json!([{ "key_id": first.0, "reason": "overloaded" }]))
+    );
+}
+
+#[tokio::test]
+async fn spec_116_4_a_model_whose_keys_are_all_paused_is_not_called_while_a_fallback_can_serve() {
+    let Some((pool, runtime, run_id, (_, fallback), models)) = fallback_run(true).await else {
+        return;
+    };
+
+    assert_eq!(status(&pool, run_id).await, "succeeded");
+    assert!(
+        runtime
+            .attempts
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|secret| secret == OPENAI_KEY)
+    );
+    assert_eq!(models, [FALLBACK_MODEL]);
+    assert_eq!(step_keys(&pool, run_id, "write").await.0, Some(fallback.0));
+}
+
+async fn paused_status(pool: &PgPool, run_id: Uuid) -> (String, Option<String>) {
+    sqlx::query_as("SELECT status, paused_reason FROM runs WHERE id = $1")
+        .bind(run_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn limit_budget(
+    pool: &PgPool,
+    usecase: &MatosUseCase,
+    organization_id: OrganizationId,
+    cents: i64,
+) -> Uuid {
+    usecase
+        .save_budgets(
+            Subject {
+                id: "admin-1".into(),
+                organization_id,
+                actor: None,
+                is_admin: true,
+            },
+            matos_core::domain::budget::BudgetSettings::new(
+                Some(matos_core::domain::budget::Limit::new(cents, None).unwrap()),
+                vec![],
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    sqlx::query_scalar("SELECT id FROM budgets WHERE organization_id = $1")
+        .bind(organization_id.0)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn spec_budget_1_a_call_over_the_budget_never_leaves_and_the_run_pauses() {
+    let Some((pool, usecase, organization_id)) = setup().await else {
+        return;
+    };
+    let ballast = submit(&usecase, organization_id).await;
+    let submitted = submit(&usecase, organization_id).await;
+    limit_budget(&pool, &usecase, organization_id, 100).await;
+    Ballast {
+        pool: pool.clone(),
+        organization_id,
+        run_id: ballast.run_id.0,
+        micros: 990_000,
+    }
+    .spend()
+    .await;
+
+    let runtime = FakeRuntime::default();
+    let pipeline = pipeline_for(
+        &usecase,
+        &runtime,
+        &FakeVectors::knowing(CardId::new(), 0.5),
+    );
+    pipeline.execute(submitted.run_id, None).await.unwrap();
+
+    assert_eq!(runtime.extractions.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        paused_status(&pool, submitted.run_id.0).await,
+        ("paused".into(), Some("budget".into()))
+    );
+    let held: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM budget_reservations WHERE run_id = $1 AND status <> 'released'",
+    )
+    .bind(submitted.run_id.0)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(held, 0, "a paused run holds nothing back");
+    assert_eq!(
+        delegations(&pool, submitted.run_id.0).await,
+        1,
+        "the delegation outlives the pause, the resume needs it"
+    );
+}
+
+#[tokio::test]
+async fn spec_budget_5_an_override_resumes_the_paused_run_at_the_step_it_stopped() {
+    let Some((pool, usecase, organization_id)) = setup().await else {
+        return;
+    };
+    let ballast = submit(&usecase, organization_id).await;
+    let submitted = submit(&usecase, organization_id).await;
+    let budget_id = limit_budget(&pool, &usecase, organization_id, 100).await;
+
+    let first = FakeRuntime {
+        ballast: Some(Ballast {
+            pool: pool.clone(),
+            organization_id,
+            run_id: ballast.run_id.0,
+            micros: 999_000,
+        }),
+        ..FakeRuntime::default()
+    };
+    let vectors = FakeVectors::knowing(CardId::new(), 0.5);
+    pipeline_for(&usecase, &first, &vectors)
+        .execute(submitted.run_id, None)
+        .await
+        .unwrap();
+
+    assert_eq!(first.extractions.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        paused_status(&pool, submitted.run_id.0).await,
+        ("paused".into(), Some("budget".into()))
+    );
+    assert_eq!(
+        steps(&pool, submitted.run_id.0).await[0],
+        ("extract".to_owned(), "succeeded".to_owned(), 1_400)
+    );
+
+    let granted = usecase
+        .grant_budget_override(
+            Subject {
+                id: "admin-1".into(),
+                organization_id,
+                actor: None,
+                is_admin: true,
+            },
+            budget_id,
+            100,
+            "the meeting backlog".into(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(granted.resumed, [submitted.run_id]);
+    assert_eq!(status(&pool, submitted.run_id.0).await, "queued");
+
+    let second = FakeRuntime::default();
+    pipeline_for(&usecase, &second, &vectors)
+        .execute(submitted.run_id, None)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        second.extractions.load(Ordering::SeqCst),
+        0,
+        "the finished extraction is restored, not redone"
+    );
+    assert_eq!(second.writes.lock().unwrap().len(), 1);
+    assert_eq!(status(&pool, submitted.run_id.0).await, "succeeded");
+    assert_eq!(delegations(&pool, submitted.run_id.0).await, 0);
+    let steps = steps(&pool, submitted.run_id.0).await;
+    assert_eq!(
+        steps.iter().map(|step| step.1.as_str()).collect::<Vec<_>>(),
+        ["succeeded", "succeeded", "succeeded"]
+    );
 }

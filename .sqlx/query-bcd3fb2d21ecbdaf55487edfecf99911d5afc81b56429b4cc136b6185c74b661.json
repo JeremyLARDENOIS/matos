@@ -1,0 +1,148 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT id, organization_id, slug, name, role, description, model, status, hue,\n                   reports_to, archived, instructions, connector_grants, config, skills, paused, revision,\n                   created_by, created_at, updated_at, repository_grants, generalist\n            FROM agents\n            WHERE organization_id = $1 AND generalist\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "organization_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "slug",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "role",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "description",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "model",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "hue",
+        "type_info": "Int2"
+      },
+      {
+        "ordinal": 9,
+        "name": "reports_to",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 10,
+        "name": "archived",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 11,
+        "name": "instructions",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 12,
+        "name": "connector_grants",
+        "type_info": "TextArray"
+      },
+      {
+        "ordinal": 13,
+        "name": "config",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 14,
+        "name": "skills",
+        "type_info": "TextArray"
+      },
+      {
+        "ordinal": 15,
+        "name": "paused",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 16,
+        "name": "revision",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 17,
+        "name": "created_by",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 18,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 19,
+        "name": "updated_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 20,
+        "name": "repository_grants",
+        "type_info": "TextArray"
+      },
+      {
+        "ordinal": 21,
+        "name": "generalist",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "bcd3fb2d21ecbdaf55487edfecf99911d5afc81b56429b4cc136b6185c74b661"
+}

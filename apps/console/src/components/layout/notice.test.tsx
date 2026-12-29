@@ -1,6 +1,7 @@
 import { act, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Notice, useNotice } from '#/components/layout/notice'
+import { Dialog, DialogContent, DialogTitle } from '#/components/ui/dialog'
 
 describe('Notice', () => {
 	it('is silent without a message', () => {
@@ -11,6 +12,33 @@ describe('Notice', () => {
 	it('shows the message', () => {
 		render(<Notice message="Routine lancée" />)
 		expect(screen.getByRole('status').textContent).toBe('Routine lancée')
+	})
+
+	it('floats over the page, outside of the element that renders it', () => {
+		const { container } = render(<Notice message="Routine lancée" />)
+		const notice = screen.getByRole('status')
+		expect(container.contains(notice)).toBe(false)
+		expect(notice.className).toContain('fixed')
+	})
+
+	it('leaves the page when its owner does', () => {
+		const { unmount } = render(<Notice message="Routine lancée" />)
+		unmount()
+		expect(screen.queryByRole('status')).toBeNull()
+	})
+
+	it('stays readable to assistive technologies over an open dialog', () => {
+		render(
+			<>
+				<Notice message="Enregistré" />
+				<Dialog open>
+					<DialogContent aria-describedby={undefined}>
+						<DialogTitle>Agent</DialogTitle>
+					</DialogContent>
+				</Dialog>
+			</>,
+		)
+		expect(screen.getByRole('status').textContent).toBe('Enregistré')
 	})
 })
 

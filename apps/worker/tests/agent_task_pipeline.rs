@@ -6,15 +6,18 @@ use std::sync::{
 };
 
 use chrono::{Duration, Utc};
-use matos_common::{CoreError, OrganizationId, RunId};
+use matos_common::{CoreError, OrganizationId, RunId, UnavailableReason};
 use matos_core::{
-    AgentTaskConfig, AgentTaskPipeline, MatosUseCase,
+    AgentReaders, AgentTaskConfig, AgentTaskPipeline, MatosUseCase,
     domain::{
         agent::{SecretToken, Usage},
-        agent_task::{AgentRunError, AgentRunRefusal, ports::TaskRuntime},
-        approval::Verdict,
-        attachment::{MediaType, Upload},
+        agent_task::{
+            AgentRunError, AgentRunRefusal, model_choice::ChoiceRefusal, ports::TaskRuntime,
+        },
+        approval::{Approval, Verdict, envelope::ToolPattern, service::NewEnvelope},
+        attachment::Upload,
         authorization::Subject,
+        budget::{BudgetSettings, Limit, prices::PriceBook},
         card::{
             Card, Column,
             edit::EditCard,
@@ -23,9 +26,14 @@ use matos_core::{
         client::links::Change,
         conversation::ToolRecord,
         crew::service::{CreateAgent, UpdateAgent},
+        document::{
+            DocumentText, PdfDocument,
+            ports::{DocumentReader, DocumentReaderFactory},
+        },
         execution::{
             DraftPullRequest, ExecutorStatus, GithubAppCredentials, PullRequestUrl,
-            RepositoryIssue, RepositoryListing, RepositoryRef, ports::CodeHost,
+            RepositoryIssue, RepositoryListing, RepositoryRef,
+            ports::{CodeHost, MockCodeHost},
         },
         integration::intervention::{
             IntegratorReport, IntegratorRequest, IntegratorTools, ModelAttachment, ToolAnswer,
@@ -35,9 +43,23 @@ use matos_core::{
             ports::{McpGateway, McpOAuth},
             service::CreateConnector,
         },
-        provider::{ModelAssignments, ProviderKind, service::PutProvider},
+        provider::{
+            KeyPriority, ModelAssignments, ModelRef, ProviderAccess, ProviderKind,
+            effort::Effort,
+            keys::{AddKey, KeyOwner},
+            service::PutProvider,
+        },
+        run::{
+            event::{RunEventDraft, SequencedRunEvent},
+            step::Pricing,
+        },
         skill::service::CreateSkill,
+        transcription::{
+            AudioClip, SpeakerTurn, TranscriptionText,
+            ports::{Transcriber, TranscriberFactory},
+        },
         user_provider::service::PutUserProvider,
+        web::{Page, PageError, PageUrl, ports::PageReader},
     },
     infrastructure::{
         attachment::{AttachmentStorage, MemoryAttachmentStore},
@@ -196,6 +218,7 @@ type SeenAccess = (ProviderKind, String, Option<String>);
 struct Seen {
     system: Arc<Mutex<String>>,
     model: Arc<Mutex<String>>,
+    effort: Arc<Mutex<Option<Effort>>>,
     access: Arc<Mutex<Option<SeenAccess>>>,
     prompt: Arc<Mutex<String>>,
     attachments: Arc<Mutex<Vec<ModelAttachment>>>,
@@ -209,6 +232,7 @@ struct Script {
     calls: Vec<(&'static str, Value)>,
     text: &'static str,
     seen: Seen,
+    price_estimated: bool,
 }
 
 impl TaskRuntime for Script {
@@ -223,6 +247,7 @@ impl TaskRuntime for Script {
         *self.seen.prompt.lock().unwrap() = request.prompt.clone();
         *self.seen.attachments.lock().unwrap() = request.attachments.clone();
         *self.seen.model.lock().unwrap() = request.target.model.model.clone();
+        *self.seen.effort.lock().unwrap() = request.target.effort;
         *self.seen.access.lock().unwrap() = request.target.access.as_ref().map(|access| {
             (
                 access.kind,
@@ -251,11 +276,134 @@ impl TaskRuntime for Script {
                 model: "chat".into(),
                 input_tokens: 10,
                 output_tokens: 5,
+                ..Default::default()
             },
             cost_micros: 0,
+            price_estimated: self.price_estimated,
             stopped: None,
         })
     }
+}
+
+const DEVIS: &str = "Délai de paiement : 45 jours.";
+
+#[derive(Clone, Default)]
+struct Readers {
+    failing: bool,
+    reads: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+#[derive(Clone, Default)]
+struct Web;
+
+impl PageReader for Web {
+    async fn read(&self, url: &PageUrl) -> Result<Page, PageError> {
+        Ok(Page {
+            url: url.as_url().clone(),
+            status: 200,
+            text: r#"{"issuer":"https://iam.exemple.fr/realms/clients"}"#.into(),
+            links: vec![],
+        })
+    }
+}
+
+struct Reader {
+    secret: String,
+    readers: Readers,
+}
+
+impl DocumentReaderFactory for Readers {
+    type Bound = Reader;
+
+    fn bind(&self, access: &ProviderAccess) -> Reader {
+        Reader {
+            secret: access.secret.expose().to_owned(),
+            readers: self.clone(),
+        }
+    }
+}
+
+impl DocumentReader for Reader {
+    async fn read(&self, _: &ModelRef, document: PdfDocument) -> Result<DocumentText, CoreError> {
+        self.readers
+            .reads
+            .lock()
+            .unwrap()
+            .push((document.file_name, self.secret.clone()));
+        if self.readers.failing {
+            return Err(CoreError::Internal("402 Payment Required".into()));
+        }
+        Ok(DocumentText {
+            text: DEVIS.into(),
+            pages: 2,
+        })
+    }
+}
+
+impl TranscriberFactory for Readers {
+    type Bound = Reader;
+
+    fn bind(&self, access: &ProviderAccess) -> Reader {
+        DocumentReaderFactory::bind(self, access)
+    }
+}
+
+impl Transcriber for Reader {
+    async fn transcribe(
+        &self,
+        _: &ModelRef,
+        audio: AudioClip,
+    ) -> Result<TranscriptionText, CoreError> {
+        self.readers
+            .reads
+            .lock()
+            .unwrap()
+            .push((audio.file_name, self.secret.clone()));
+        Ok(TranscriptionText {
+            text: "Bonjour. Salut.".into(),
+            turns: [("a", "Bonjour."), ("b", "Salut.")]
+                .map(|(speaker, text)| SpeakerTurn {
+                    speaker: speaker.into(),
+                    text: text.into(),
+                })
+                .into(),
+        })
+    }
+}
+
+async fn assign_reader(world: &World) {
+    world
+        .usecase
+        .put_provider(PutProvider {
+            subject: Subject {
+                is_admin: true,
+                ..human(world.organization_id)
+            },
+            kind: ProviderKind::Mistral,
+            secret: SecretToken::new("mistral-org-key-0000"),
+            base_url: None,
+        })
+        .await
+        .unwrap();
+    let mut assignments = ModelAssignments::defaults("chat", "embed");
+    assignments.reader = Some(ModelRef {
+        provider: ProviderKind::Mistral,
+        model: "mistral-ocr-latest".into(),
+        key: None,
+    });
+    assignments.transcriber = Some(ModelRef {
+        provider: ProviderKind::Mistral,
+        model: "voxtral-mini-latest".into(),
+        key: None,
+    });
+    sqlx::query(
+        "INSERT INTO model_assignments (organization_id, assignments, updated_by, updated_at) VALUES ($1, $2, 'u', now())",
+    )
+    .bind(world.organization_id.0)
+    .bind(serde_json::to_value(assignments).unwrap())
+    .execute(&world.pool)
+    .await
+    .unwrap();
 }
 
 struct World {
@@ -341,7 +489,10 @@ async fn world(options: Options, oauth: &OAuth) -> Option<World> {
         .unwrap();
     let agent = usecase
         .create_crew_agent(
-            human(organization_id),
+            Subject {
+                is_admin: true,
+                ..human(organization_id)
+            },
             matos_core::domain::crew::service::CreateAgent {
                 slug: "darnold".into(),
                 name: "Darnold".into(),
@@ -433,11 +584,15 @@ async fn world(options: Options, oauth: &OAuth) -> Option<World> {
         )
         .await
         .unwrap();
+    let mut own_key = None;
     if !options.without_own_provider {
-        usecase
-            .put_user_provider(own_provider(organization_id))
-            .await
-            .unwrap();
+        own_key = Some(
+            usecase
+                .put_user_provider(own_provider(organization_id))
+                .await
+                .unwrap()
+                .id,
+        );
     }
     if options.other_users_provider {
         let mut other = own_provider(organization_id);
@@ -465,6 +620,7 @@ async fn world(options: Options, oauth: &OAuth) -> Option<World> {
             matos_core::domain::agent_task::StartAgentRun {
                 expected_version: card.version,
                 allow_writes: options.allow_writes,
+                model: None,
             },
         )
         .await;
@@ -475,7 +631,11 @@ async fn world(options: Options, oauth: &OAuth) -> Option<World> {
     };
     if options.revoke_own_provider {
         usecase
-            .delete_user_provider(human(organization_id), ProviderKind::OpenAiCompatible)
+            .delete_provider_key(
+                human(organization_id),
+                matos_core::domain::provider::keys::KeyOwner::Member,
+                own_key.unwrap(),
+            )
             .await
             .unwrap();
     }
@@ -500,15 +660,45 @@ fn pipeline(
     script: &Script,
     oauth: &OAuth,
     gateway: &Gateway,
-) -> AgentTaskPipeline<Script, OAuth, Gateway, GithubApps> {
+) -> AgentTaskPipeline<Script, OAuth, Gateway, GithubApps, (Readers, Readers), Web> {
     AgentTaskPipeline::new(
         world.usecase.clone(),
         script.clone(),
         oauth.clone(),
         gateway.clone(),
         None,
-        AgentTaskConfig::new(ModelAssignments::defaults("chat", "embed"), None),
+        AgentReaders {
+            files: (Readers::default(), Readers::default()),
+            pages: Web,
+        },
+        AgentTaskConfig::new(
+            ModelAssignments::defaults("chat", "embed"),
+            None,
+            PriceBook::default(),
+        ),
     )
+}
+
+async fn run_with_readers(world: &World, script: &Script, oauth: &OAuth, readers: &Readers) {
+    AgentTaskPipeline::new(
+        world.usecase.clone(),
+        script.clone(),
+        oauth.clone(),
+        Gateway::default(),
+        None::<GithubApps>,
+        AgentReaders {
+            files: (readers.clone(), readers.clone()),
+            pages: Web,
+        },
+        AgentTaskConfig::new(
+            ModelAssignments::defaults("chat", "embed"),
+            None,
+            PriceBook::default(),
+        ),
+    )
+    .execute(world.run_id, None)
+    .await
+    .unwrap();
 }
 
 fn script(calls: Vec<(&'static str, Value)>, text: &'static str) -> Script {
@@ -516,6 +706,7 @@ fn script(calls: Vec<(&'static str, Value)>, text: &'static str) -> Script {
         calls,
         text,
         seen: Seen::default(),
+        price_estimated: false,
     }
 }
 
@@ -563,6 +754,165 @@ async fn decisions(world: &World) -> Vec<(String, Option<String>, bool)> {
     .fetch_all(&world.pool)
     .await
     .unwrap()
+}
+
+async fn trail(world: &World) -> Vec<(i64, String, Value)> {
+    world
+        .usecase
+        .list_run_events(human(world.organization_id), world.run_id, 0, 100)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|event| (event.seq, event.kind.as_str().to_owned(), event.payload))
+        .collect()
+}
+
+async fn forget_events(world: &World) {
+    sqlx::query("DELETE FROM run_events WHERE run_id = $1")
+        .bind(world.run_id.0)
+        .execute(&world.pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_detail_of_a_run_shows_the_page_read_and_the_start_of_its_content() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world_with_config(&oauth, json!({"webAccess": true})).await else {
+        return;
+    };
+    let script = script(vec![("read_page", json!({"url": OPENID}))], "Keycloak.");
+
+    pipeline(&world, &script, &oauth, &Gateway::default())
+        .execute(world.run_id, None)
+        .await
+        .unwrap();
+
+    let events = trail(&world).await;
+    assert_eq!(events.len(), 2);
+    let (_, kind, call) = &events[0];
+    assert_eq!(
+        (kind.as_str(), &call["tool"]),
+        ("tool_use", &json!("read_page"))
+    );
+    assert!(call["input"].as_str().unwrap().contains(OPENID));
+    let (_, kind, result) = &events[1];
+    assert_eq!(kind, "tool_result");
+    assert_eq!(
+        (&result["id"], &result["succeeded"]),
+        (&call["id"], &json!(true))
+    );
+    let output = result["output"].as_str().unwrap();
+    assert!(output.starts_with(&format!("{OPENID} → 200 (")), "{output}");
+    assert!(output.contains("realms/clients"), "{output}");
+}
+
+#[tokio::test]
+async fn the_detail_of_a_run_keeps_a_connectors_answer_and_a_secret_out() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world(Options::default(), &oauth).await else {
+        return;
+    };
+    let script = script(
+        vec![(
+            "mestier__list_orders",
+            json!({"q": "avril", "password": "hunter2"}),
+        )],
+        "Fait.",
+    );
+
+    pipeline(&world, &script, &oauth, &Gateway::default())
+        .execute(world.run_id, None)
+        .await
+        .unwrap();
+
+    let events = trail(&world).await;
+    assert_eq!(events[1].2["output"], "ok (21 caractères)");
+    let told = format!("{events:?}");
+    assert!(
+        told.contains("avril") && !told.contains("hunter2"),
+        "{told}"
+    );
+    assert!(!told.contains("result of"), "{told}");
+}
+
+#[tokio::test]
+async fn a_finished_run_without_events_shows_the_calls_its_step_kept() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world_with_config(&oauth, json!({"webAccess": true})).await else {
+        return;
+    };
+    let script = script(
+        vec![
+            ("read_page", json!({"url": OPENID})),
+            ("read_page", json!({"url": "http://exemple.fr/"})),
+        ],
+        "Keycloak.",
+    );
+    pipeline(&world, &script, &oauth, &Gateway::default())
+        .execute(world.run_id, None)
+        .await
+        .unwrap();
+
+    forget_events(&world).await;
+
+    let events = trail(&world).await;
+    assert_eq!(
+        events.iter().map(|event| event.0).collect::<Vec<_>>(),
+        [1, 2, 3, 4]
+    );
+    assert!(events[0].2["input"].as_str().unwrap().contains(OPENID));
+    assert!(
+        events[1].2["output"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("{OPENID} → 200 ("))
+    );
+    assert_eq!(events[2].2["id"], events[3].2["id"]);
+    assert_eq!(events[3].2["succeeded"], false);
+    let rest = world
+        .usecase
+        .list_run_events(human(world.organization_id), world.run_id, 2, 1)
+        .await
+        .unwrap();
+    assert_eq!(rest.iter().map(|event| event.seq).collect::<Vec<_>>(), [3]);
+}
+
+#[tokio::test]
+async fn a_resumed_run_adds_its_calls_after_those_already_shown() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world(Options::default(), &oauth).await else {
+        return;
+    };
+    let before = SequencedRunEvent {
+        seq: 1,
+        draft: RunEventDraft::ToolUse {
+            id: "call-1".into(),
+            tool: "mestier__fetch_invoice".into(),
+            input: "{}".into(),
+            parent: None,
+        },
+    };
+    world
+        .usecase
+        .append_run_events(world.organization_id, world.run_id, vec![before])
+        .await
+        .unwrap();
+    let script = script(vec![("mestier__list_orders", json!({}))], "Fait.");
+
+    pipeline(&world, &script, &oauth, &Gateway::default())
+        .execute(world.run_id, None)
+        .await
+        .unwrap();
+
+    let events = trail(&world).await;
+    assert_eq!(
+        events.iter().map(|event| event.0).collect::<Vec<_>>(),
+        [1, 2, 3]
+    );
+    assert_eq!(events[1].2["tool"], "mestier__list_orders");
+    assert_eq!(events[2].2["id"], events[1].2["id"]);
+    assert_ne!(events[1].2["id"], events[0].2["id"]);
 }
 
 #[tokio::test]
@@ -748,7 +1098,10 @@ async fn the_agents_active_skills_join_its_system_prompt_in_its_order() {
     world
         .usecase
         .update_crew_agent(
-            subject,
+            Subject {
+                is_admin: true,
+                ..subject
+            },
             world.card.attributes.assignee_agent_id.unwrap(),
             UpdateAgent {
                 skills: Some(vec![
@@ -842,6 +1195,7 @@ async fn an_unknown_tool_is_an_error_for_the_model_and_calls_nothing() {
 }
 
 const PDF: &[u8] = b"%PDF-1.4 un devis de vingt octets";
+const MP3: &[u8] = b"ID3 un point de cinq minutes";
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n une maquette";
 
 #[tokio::test]
@@ -868,13 +1222,21 @@ async fn the_files_of_the_card_and_its_replies_reach_the_model_and_the_prompt() 
     assert_eq!(run_row(&world).await, ("succeeded".into(), None));
     let sent = script.seen.attachments.lock().unwrap().clone();
     assert_eq!(sent.len(), 2);
-    assert_eq!(sent[0].media_type, MediaType::Pdf);
+    assert_eq!(sent[0].media_type, "application/pdf");
     assert_eq!(sent[0].bytes.as_ref(), PDF);
-    assert_eq!(sent[1].media_type, MediaType::Png);
+    assert_eq!(sent[1].media_type, "image/png");
     assert_eq!(sent[1].bytes.as_ref(), PNG);
     let prompt = script.seen.prompt.lock().unwrap().clone();
     assert!(prompt.contains("<attachments>\n- devis.pdf (application/pdf"));
     assert!(prompt.contains("- maquette.png (image/png"));
+    assert!(
+        !script
+            .seen
+            .specs
+            .lock()
+            .unwrap()
+            .contains(&"read_document".to_owned())
+    );
     assert!(
         script
             .seen
@@ -883,6 +1245,192 @@ async fn the_files_of_the_card_and_its_replies_reach_the_model_and_the_prompt() 
             .unwrap()
             .contains("fichiers joints")
     );
+}
+
+#[tokio::test]
+async fn with_a_reader_the_agent_only_learns_that_a_pdf_exists() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world(
+        Options {
+            files: &[("maquette.png", PNG), ("devis.pdf", PDF)],
+            ..Options::default()
+        },
+        &oauth,
+    )
+    .await
+    else {
+        return;
+    };
+    assign_reader(&world).await;
+    let script = script(vec![], "Rien à lire.");
+    let readers = Readers::default();
+
+    run_with_readers(&world, &script, &oauth, &readers).await;
+
+    assert_eq!(run_row(&world).await, ("succeeded".into(), None));
+    let sent = script.seen.attachments.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].media_type, "image/png");
+    let prompt = script.seen.prompt.lock().unwrap().clone();
+    assert!(
+        prompt.contains("<documents>\n1. devis.pdf (application/pdf"),
+        "{prompt}"
+    );
+    assert!(!prompt.contains(DEVIS));
+    assert!(
+        script
+            .seen
+            .specs
+            .lock()
+            .unwrap()
+            .contains(&"read_document".to_owned())
+    );
+    assert!(readers.reads.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_document_is_read_when_the_agent_asks_and_paid_once() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world(
+        Options {
+            files: &[("devis.pdf", PDF)],
+            ..Options::default()
+        },
+        &oauth,
+    )
+    .await
+    else {
+        return;
+    };
+    assign_reader(&world).await;
+    let script = script(
+        vec![
+            ("read_document", json!({"document": 1})),
+            ("read_document", json!({"document": 1, "part": 1})),
+            ("read_document", json!({"document": 2})),
+            ("read_document", json!({"document": "devis"})),
+        ],
+        "45 jours.",
+    );
+    let readers = Readers::default();
+
+    run_with_readers(&world, &script, &oauth, &readers).await;
+
+    let answers = script.seen.answers.lock().unwrap().clone();
+    assert!(
+        answers[0].succeeded && answers[0].text.contains(DEVIS),
+        "{answers:?}"
+    );
+    assert_eq!(answers[0], answers[1]);
+    assert!(answers[0].summary.contains("mistral-ocr-latest"));
+    assert!(!answers[2].succeeded && !answers[3].succeeded);
+    assert_eq!(
+        *readers.reads.lock().unwrap(),
+        [("devis.pdf".to_owned(), "mistral-org-key-0000".to_owned())]
+    );
+}
+
+#[tokio::test]
+async fn a_recording_is_never_shown_to_the_model_but_transcribed_on_demand() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world(
+        Options {
+            files: &[("point.mp3", MP3), ("devis.pdf", PDF)],
+            ..Options::default()
+        },
+        &oauth,
+    )
+    .await
+    else {
+        return;
+    };
+    let script = script(vec![("read_document", json!({"document": 1}))], "Vu.");
+    let readers = Readers::default();
+
+    run_with_readers(&world, &script, &oauth, &readers).await;
+
+    assert_eq!(run_row(&world).await, ("succeeded".into(), None));
+    let sent = script.seen.attachments.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].media_type, "application/pdf");
+    let prompt = script.seen.prompt.lock().unwrap().clone();
+    assert!(
+        prompt.contains("<documents>\n1. point.mp3 (audio/mpeg"),
+        "{prompt}"
+    );
+    let answers = script.seen.answers.lock().unwrap().clone();
+    assert!(!answers[0].succeeded && answers[0].text.contains("« Transcripteur »"));
+    assert!(readers.reads.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_transcriber_gives_the_agent_who_said_what() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world(
+        Options {
+            files: &[("point.mp3", MP3)],
+            ..Options::default()
+        },
+        &oauth,
+    )
+    .await
+    else {
+        return;
+    };
+    assign_reader(&world).await;
+    let call = ("read_document", json!({"document": 1}));
+    let script = script(vec![call.clone(), call], "Vu.");
+    let readers = Readers::default();
+
+    run_with_readers(&world, &script, &oauth, &readers).await;
+
+    let answers = script.seen.answers.lock().unwrap().clone();
+    assert!(
+        answers[0]
+            .text
+            .contains("Voix 1 : Bonjour.\nVoix 2 : Salut."),
+        "{answers:?}"
+    );
+    assert_eq!(answers[0], answers[1]);
+    assert_eq!(
+        *readers.reads.lock().unwrap(),
+        [("point.mp3".to_owned(), "mistral-org-key-0000".to_owned())]
+    );
+}
+
+#[tokio::test]
+async fn a_reader_that_fails_tells_the_agent_why_without_failing_the_run() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world(
+        Options {
+            files: &[("devis.pdf", PDF)],
+            ..Options::default()
+        },
+        &oauth,
+    )
+    .await
+    else {
+        return;
+    };
+    assign_reader(&world).await;
+    let script = script(
+        vec![
+            ("read_document", json!({"document": 1})),
+            ("read_document", json!({"document": 1})),
+        ],
+        "Je n'ai pas pu lire le devis.",
+    );
+    let readers = Readers {
+        failing: true,
+        ..Readers::default()
+    };
+
+    run_with_readers(&world, &script, &oauth, &readers).await;
+
+    assert_eq!(run_row(&world).await, ("succeeded".into(), None));
+    let answers = script.seen.answers.lock().unwrap().clone();
+    assert!(!answers[0].succeeded && answers[0].text.contains("402 Payment Required"));
+    assert_eq!(readers.reads.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -971,7 +1519,15 @@ async fn a_provider_refusal_about_a_file_is_shown_on_the_card() {
         oauth.clone(),
         Gateway::default(),
         None::<GithubApps>,
-        AgentTaskConfig::new(ModelAssignments::defaults("chat", "embed"), None),
+        AgentReaders {
+            files: (Readers::default(), Readers::default()),
+            pages: Web,
+        },
+        AgentTaskConfig::new(
+            ModelAssignments::defaults("chat", "embed"),
+            None,
+            PriceBook::default(),
+        ),
     )
     .execute(world.run_id, None)
     .await
@@ -1203,7 +1759,7 @@ async fn a_credential_removed_after_queueing_fails_the_run_with_the_french_messa
     assert_eq!(status, "failed");
     assert_eq!(
         failure.as_deref(),
-        Some("Aucun fournisseur LLM connecté : ajoutez votre clé dans Paramètres > Fournisseurs")
+        Some("no LLM provider is connected: add a key in the provider settings")
     );
     assert_eq!(script.seen.runs.load(Ordering::SeqCst), 0);
     assert!(script.seen.access.lock().unwrap().is_none());
@@ -1224,6 +1780,275 @@ async fn without_any_credential_the_run_is_refused_early_and_never_falls_back_to
         return;
     };
     assert_eq!(world.refusal, Some(AgentRunRefusal::NoProvider));
+}
+
+async fn add_org_provider(world: &World, kind: ProviderKind, secret: &str) -> Uuid {
+    world
+        .usecase
+        .add_provider_key(AddKey {
+            subject: decider(world.organization_id),
+            owner: KeyOwner::Organization,
+            kind,
+            label: secret.into(),
+            secret: SecretToken::new(secret),
+            base_url: None,
+            priority: KeyPriority::try_from(0).unwrap(),
+        })
+        .await
+        .unwrap()
+        .id
+        .0
+}
+
+async fn choose(world: &World, model: &str, config: Value) {
+    world
+        .usecase
+        .update_crew_agent(
+            decider(world.organization_id),
+            world.card.attributes.assignee_agent_id.unwrap(),
+            UpdateAgent {
+                model: Some(model.into()),
+                config: Some(config),
+                ..UpdateAgent::default()
+            },
+        )
+        .await
+        .unwrap();
+}
+
+type Attempt = (String, Option<Effort>);
+
+async fn run_refusing_first_key(
+    world: &World,
+    oauth: &OAuth,
+    refused: &'static str,
+) -> Vec<Attempt> {
+    let runtime = RateLimitedFirstKey {
+        refused,
+        attempts: Arc::default(),
+    };
+    AgentTaskPipeline::new(
+        world.usecase.clone(),
+        runtime.clone(),
+        oauth.clone(),
+        Gateway::default(),
+        None::<GithubApps>,
+        AgentReaders {
+            files: (Readers::default(), Readers::default()),
+            pages: Web,
+        },
+        AgentTaskConfig::new(
+            ModelAssignments::defaults("chat", "embed"),
+            None,
+            PriceBook::default(),
+        ),
+    )
+    .execute(world.run_id, None)
+    .await
+    .unwrap();
+    let attempts = runtime.attempts.lock().unwrap();
+    attempts.clone()
+}
+
+#[tokio::test]
+async fn the_provider_chosen_for_the_agent_wins_over_the_initiators_default() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world(Options::default(), &oauth).await else {
+        return;
+    };
+    let google = add_org_provider(&world, ProviderKind::Google, "google-0000").await;
+    choose(
+        &world,
+        "gemini-3.1-pro",
+        json!({ "providerKey": google, "effort": "Élevé" }),
+    )
+    .await;
+    let script = script(vec![], "Fait.");
+
+    pipeline(&world, &script, &oauth, &Gateway::default())
+        .execute(world.run_id, None)
+        .await
+        .unwrap();
+
+    assert_eq!(run_row(&world).await.0, "succeeded");
+    let access = script.seen.access.lock().unwrap().clone().unwrap();
+    assert_eq!(access.0, ProviderKind::Google);
+    assert_eq!(access.1, "google-0000");
+    assert_eq!(*script.seen.model.lock().unwrap(), "gemini-3.1-pro-preview");
+    assert_eq!(*script.seen.effort.lock().unwrap(), Some(Effort::High));
+}
+
+#[tokio::test]
+async fn an_agent_without_a_chosen_provider_still_runs_with_its_effort() {
+    let oauth = OAuth::new(3600, true);
+    let options = Options {
+        without_own_provider: true,
+        organization_provider: true,
+        ..Options::default()
+    };
+    let Some(world) = world(options, &oauth).await else {
+        return;
+    };
+    choose(&world, "claude-sonnet-5-5", json!({ "effort": "Moyen" })).await;
+    let script = script(vec![], "Fait.");
+
+    pipeline(&world, &script, &oauth, &Gateway::default())
+        .execute(world.run_id, None)
+        .await
+        .unwrap();
+
+    assert_eq!(*script.seen.model.lock().unwrap(), "claude-sonnet-5-5");
+    assert_eq!(*script.seen.effort.lock().unwrap(), Some(Effort::Medium));
+}
+
+#[tokio::test]
+async fn a_failing_provider_hands_over_to_the_agents_fallback_model() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world(Options::default(), &oauth).await else {
+        return;
+    };
+    let main = add_org_provider(&world, ProviderKind::Anthropic, "sk-ant-main").await;
+    add_org_provider(&world, ProviderKind::Anthropic, "sk-ant-other").await;
+    let google = add_org_provider(&world, ProviderKind::Google, "google-0000").await;
+    choose(
+        &world,
+        "claude-sonnet-5-5",
+        json!({
+            "providerKey": main,
+            "effort": "Faible",
+            "fallbackProviderKey": google,
+            "fallbackModel": "gemini-3.1-pro",
+            "fallbackEffort": "Élevé",
+        }),
+    )
+    .await;
+
+    let attempts = run_refusing_first_key(&world, &oauth, "sk-ant-main").await;
+
+    assert_eq!(
+        attempts,
+        [
+            ("sk-ant-main".to_owned(), Some(Effort::Low)),
+            ("google-0000".to_owned(), Some(Effort::High)),
+        ]
+    );
+    assert_eq!(run_row(&world).await.0, "succeeded");
+}
+
+#[tokio::test]
+async fn without_a_fallback_a_failing_provider_fails_the_run_and_no_other_key_is_tried() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world(Options::default(), &oauth).await else {
+        return;
+    };
+    let main = add_org_provider(&world, ProviderKind::Anthropic, "sk-ant-main").await;
+    add_org_provider(&world, ProviderKind::Anthropic, "sk-ant-other").await;
+    choose(&world, "claude-sonnet-5-5", json!({ "providerKey": main })).await;
+
+    let attempts = run_refusing_first_key(&world, &oauth, "sk-ant-main").await;
+
+    assert_eq!(attempts, [("sk-ant-main".to_owned(), None)]);
+    let (status, error) = run_row(&world).await;
+    assert_eq!(status, "failed");
+    let error = error.unwrap();
+    assert!(error.contains("« sk-ant-main »"), "{error}");
+    assert!(error.contains("quota atteint"), "{error}");
+    assert!(error.contains("pas de modèle de repli"), "{error}");
+}
+
+#[tokio::test]
+async fn a_claude_code_token_refuses_a_run_without_a_repository_at_launch() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world(Options::default(), &oauth).await else {
+        return;
+    };
+    let token = add_org_provider(&world, ProviderKind::Anthropic, "sk-ant-oat01-token").await;
+    let start = async |model: Option<&str>| {
+        let version = world
+            .usecase
+            .card_for_index(world.organization_id, world.card.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .version;
+        world
+            .usecase
+            .start_agent_run(
+                human(world.organization_id),
+                world.card.id,
+                matos_core::domain::agent_task::StartAgentRun {
+                    expected_version: version,
+                    allow_writes: false,
+                    model: model.map(str::to_owned),
+                },
+            )
+            .await
+    };
+
+    let asked = start(Some("claude-sonnet-5-5")).await;
+    choose(&world, "claude-sonnet-5-5", json!({ "providerKey": token })).await;
+    let declared = start(None).await;
+
+    for refused in [asked, declared] {
+        assert!(
+            matches!(
+                refused,
+                Err(AgentRunError::Refused(AgentRunRefusal::ProviderNotUsable(
+                    ChoiceRefusal::RepositoryOnly(_)
+                )))
+            ),
+            "{refused:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_agent_on_someone_elses_personal_provider_is_refused_at_launch() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world(Options::default(), &oauth).await else {
+        return;
+    };
+    let mut other = own_provider(world.organization_id);
+    other.subject.id = "user-2".into();
+    other.kind = ProviderKind::Anthropic;
+    other.base_url = None;
+    let personal = world.usecase.put_user_provider(other).await.unwrap().id;
+    choose(
+        &world,
+        "claude-sonnet-5-5",
+        json!({ "providerKey": personal }),
+    )
+    .await;
+    let version = world
+        .usecase
+        .card_for_index(world.organization_id, world.card.id)
+        .await
+        .unwrap()
+        .unwrap()
+        .version;
+
+    let started = world
+        .usecase
+        .start_agent_run(
+            human(world.organization_id),
+            world.card.id,
+            matos_core::domain::agent_task::StartAgentRun {
+                expected_version: version,
+                allow_writes: false,
+                model: None,
+            },
+        )
+        .await;
+
+    assert!(
+        matches!(
+            started,
+            Err(AgentRunError::Refused(AgentRunRefusal::ProviderNotUsable(
+                ChoiceRefusal::Private
+            )))
+        ),
+        "{started:?}"
+    );
 }
 
 #[tokio::test]
@@ -1461,6 +2286,7 @@ async fn an_agent_comment_on_a_card_someone_else_created_reaches_its_creator() {
 fn decider(organization_id: OrganizationId) -> Subject {
     Subject {
         id: "user-2".into(),
+        is_admin: true,
         ..human(organization_id)
     }
 }
@@ -1545,6 +2371,7 @@ async fn an_approved_write_resumes_the_agent_which_makes_exactly_that_call_once(
     let decided = world
         .usecase
         .decide_approval(
+            &MockCodeHost::new(),
             decider(world.organization_id),
             matos_common::ApprovalId(approval_id),
             Verdict::Approve,
@@ -1655,6 +2482,7 @@ async fn a_rejected_write_is_noted_on_the_card_and_resumes_nothing() {
     let decided = world
         .usecase
         .decide_approval(
+            &MockCodeHost::new(),
             decider(world.organization_id),
             matos_common::ApprovalId(approval_id),
             Verdict::Reject,
@@ -1697,7 +2525,10 @@ async fn an_approval_that_cannot_resume_still_stands_and_says_why() {
     world
         .usecase
         .update_crew_agent(
-            human(world.organization_id),
+            Subject {
+                is_admin: true,
+                ..human(world.organization_id)
+            },
             world.card.attributes.assignee_agent_id.unwrap(),
             UpdateAgent {
                 paused: Some(true),
@@ -1710,6 +2541,7 @@ async fn an_approval_that_cannot_resume_still_stands_and_says_why() {
     let decided = world
         .usecase
         .decide_approval(
+            &MockCodeHost::new(),
             decider(world.organization_id),
             matos_common::ApprovalId(approval_id),
             Verdict::Approve,
@@ -1746,7 +2578,10 @@ async fn a_paused_agent_is_not_started() {
     world
         .usecase
         .update_crew_agent(
-            human(world.organization_id),
+            Subject {
+                is_admin: true,
+                ..human(world.organization_id)
+            },
             agent_id,
             UpdateAgent {
                 paused: Some(true),
@@ -1768,6 +2603,7 @@ async fn a_paused_agent_is_not_started() {
             matos_core::domain::agent_task::StartAgentRun {
                 expected_version: version,
                 allow_writes: false,
+                model: None,
             },
         )
         .await;
@@ -1928,7 +2764,15 @@ async fn cancelled_while_parked<R: TaskRuntime, G: McpGateway>(
         oauth.clone(),
         gateway,
         None::<GithubApps>,
-        AgentTaskConfig::new(ModelAssignments::defaults("chat", "embed"), None),
+        AgentReaders {
+            files: (Readers::default(), Readers::default()),
+            pages: Web,
+        },
+        AgentTaskConfig::new(
+            ModelAssignments::defaults("chat", "embed"),
+            None,
+            PriceBook::default(),
+        ),
     );
     let stopper = async {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
@@ -2068,6 +2912,79 @@ impl CodeHost for FakeHost {
     }
 }
 
+async fn world_with_config(oauth: &OAuth, config: Value) -> Option<World> {
+    let world = world(Options::default(), oauth).await?;
+    world
+        .usecase
+        .update_crew_agent(
+            Subject {
+                is_admin: true,
+                ..human(world.organization_id)
+            },
+            world.card.attributes.assignee_agent_id.unwrap(),
+            UpdateAgent {
+                config: Some(config),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    Some(world)
+}
+
+const OPENID: &str = "https://iam.exemple.fr/.well-known/openid-configuration";
+
+#[tokio::test]
+async fn spec_leads_10_an_agent_with_web_access_reads_a_public_page() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world_with_config(&oauth, json!({"webAccess": true})).await else {
+        return;
+    };
+    let script = script(vec![("read_page", json!({"url": OPENID}))], "Keycloak.");
+
+    pipeline(&world, &script, &oauth, &Gateway::default())
+        .execute(world.run_id, None)
+        .await
+        .unwrap();
+
+    let specs = script.seen.specs.lock().unwrap().clone();
+    assert!(specs.contains(&"read_page".to_owned()));
+    assert!(script.seen.system.lock().unwrap().contains("read_page"));
+    let answers = script.seen.answers.lock().unwrap().clone();
+    assert!(answers[0].succeeded && answers[0].text.contains("realms/clients"));
+    let (_, status, _, output) = step(&world).await;
+    assert_eq!(status, "succeeded");
+    assert!(output.to_string().contains(OPENID), "{output}");
+}
+
+#[tokio::test]
+async fn spec_leads_15_an_agent_without_web_access_never_reads_the_web() {
+    let oauth = OAuth::new(3600, true);
+    for config in [
+        json!({}),
+        json!({"webAccess": false}),
+        json!({"webAccess": "true"}),
+    ] {
+        let Some(world) = world_with_config(&oauth, config.clone()).await else {
+            return;
+        };
+        let script = script(vec![("read_page", json!({"url": OPENID}))], "Rien.");
+
+        pipeline(&world, &script, &oauth, &Gateway::default())
+            .execute(world.run_id, None)
+            .await
+            .unwrap();
+
+        let specs = script.seen.specs.lock().unwrap().clone();
+        assert!(!specs.contains(&"read_page".to_owned()), "{config}");
+        assert!(!script.seen.system.lock().unwrap().contains("read_page"));
+        assert!(
+            !script.seen.answers.lock().unwrap()[0].succeeded,
+            "{config}"
+        );
+    }
+}
+
 async fn delegating_world(oauth: &OAuth, grants: &[&str], repositories: &[&str]) -> Option<World> {
     let world = world(Options::default(), oauth).await?;
     let organization_id = world.organization_id;
@@ -2075,7 +2992,10 @@ async fn delegating_world(oauth: &OAuth, grants: &[&str], repositories: &[&str])
     world
         .usecase
         .update_crew_agent(
-            human(organization_id),
+            Subject {
+                is_admin: true,
+                ..human(organization_id)
+            },
             darnold,
             UpdateAgent {
                 config: Some(json!({"canDeleg": true})),
@@ -2088,7 +3008,10 @@ async fn delegating_world(oauth: &OAuth, grants: &[&str], repositories: &[&str])
     let helper = world
         .usecase
         .create_crew_agent(
-            human(organization_id),
+            Subject {
+                is_admin: true,
+                ..human(organization_id)
+            },
             CreateAgent {
                 slug: "helper".into(),
                 name: "Helper".into(),
@@ -2281,7 +3204,15 @@ async fn delegating_with_a_repository_the_agent_holds_runs_the_subtask_on_it_alo
         oauth.clone(),
         Gateway::default(),
         Some(FakeHost),
-        AgentTaskConfig::new(ModelAssignments::defaults("chat", "embed"), None),
+        AgentReaders {
+            files: (Readers::default(), Readers::default()),
+            pages: Web,
+        },
+        AgentTaskConfig::new(
+            ModelAssignments::defaults("chat", "embed"),
+            None,
+            PriceBook::default(),
+        ),
     );
 
     pipeline.execute(world.run_id, None).await.unwrap();
@@ -2299,10 +3230,96 @@ async fn delegating_with_a_repository_the_agent_holds_runs_the_subtask_on_it_alo
     assert_eq!((repository.as_str(), base.as_str()), ("acme/web", "trunk"));
 }
 
-#[tokio::test]
-async fn delegating_what_the_agent_does_not_hold_or_to_a_stranger_creates_nothing() {
+async fn run_helper_subtask(
+    darnold_connectors: &[&str],
+    helper_connectors: &[&str],
+) -> Option<(Vec<String>, usize, ToolAnswer)> {
     let oauth = OAuth::new(3600, true);
-    let Some(world) = delegating_world(&oauth, &["acme/web"], &["acme/web", "acme/api"]).await
+    let world = delegating_world(&oauth, &[], &[]).await?;
+    let organization_id = world.organization_id;
+    let admin = Subject {
+        is_admin: true,
+        ..human(organization_id)
+    };
+    let darnold = world.card.attributes.assignee_agent_id.unwrap();
+    let helper: Uuid =
+        sqlx::query_scalar("SELECT id FROM agents WHERE slug = 'helper' AND organization_id = $1")
+            .bind(organization_id.0)
+            .fetch_one(&world.pool)
+            .await
+            .unwrap();
+    for (agent, connectors) in [
+        (darnold, darnold_connectors),
+        (matos_common::AgentId(helper), helper_connectors),
+    ] {
+        world
+            .usecase
+            .update_crew_agent(
+                admin.clone(),
+                agent,
+                UpdateAgent {
+                    connector_grants: Some(connectors.iter().map(|c| (*c).to_owned()).collect()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let delegate = script(
+        vec![(
+            "delegate_task",
+            json!({"agent": "helper", "title": "Relancer", "description": "Les factures d'avril"}),
+        )],
+        "Délégué.",
+    );
+    let gateway = Gateway::default();
+    pipeline(&world, &delegate, &oauth, &gateway)
+        .execute(world.run_id, None)
+        .await
+        .unwrap();
+    let subtask = subtasks(&world).await;
+    let subtask_run: Uuid = sqlx::query_scalar("SELECT id FROM runs WHERE card_id = $1")
+        .bind(subtask[0].0)
+        .fetch_one(&world.pool)
+        .await
+        .unwrap();
+    let worker = script(
+        vec![("mestier__list_orders", json!({"q": "avril"}))],
+        "Fait.",
+    );
+    pipeline(&world, &worker, &oauth, &gateway)
+        .execute(RunId(subtask_run), None)
+        .await
+        .unwrap();
+    let specs = worker.seen.specs.lock().unwrap().clone();
+    let answer = worker.seen.answers.lock().unwrap()[0].clone();
+    Some((specs, gateway.calls().len(), answer))
+}
+
+#[tokio::test]
+async fn a_subtask_is_offered_no_connector_its_delegator_lacks() {
+    let Some((specs, calls, answer)) = run_helper_subtask(&[], &["mestier"]).await else {
+        return;
+    };
+    assert!(specs.iter().all(|spec| !spec.starts_with("mestier__")));
+    assert_eq!(calls, 0);
+    assert!(!answer.succeeded);
+}
+
+#[tokio::test]
+async fn a_subtask_keeps_a_connector_its_delegator_holds() {
+    let Some((specs, calls, answer)) = run_helper_subtask(&["mestier"], &["mestier"]).await else {
+        return;
+    };
+    assert!(specs.iter().any(|spec| spec == "mestier__list_orders"));
+    assert_eq!(calls, 1);
+    assert!(answer.succeeded);
+}
+
+#[tokio::test]
+async fn delegating_what_the_task_does_not_list_or_to_a_stranger_creates_nothing() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = delegating_world(&oauth, &["acme/web", "acme/api"], &["acme/web"]).await
     else {
         return;
     };
@@ -2329,4 +3346,447 @@ async fn delegating_what_the_agent_does_not_hold_or_to_a_stranger_creates_nothin
     assert!(answers.iter().all(|answer| !answer.succeeded));
     assert!(answers[0].text.contains("acme/api"), "{}", answers[0].text);
     assert!(subtasks(&world).await.is_empty());
+}
+
+#[derive(Clone)]
+struct RateLimitedFirstKey {
+    refused: &'static str,
+    attempts: Arc<Mutex<Vec<Attempt>>>,
+}
+
+impl TaskRuntime for RateLimitedFirstKey {
+    async fn run_task<T: IntegratorTools>(
+        &self,
+        _: &str,
+        request: &IntegratorRequest,
+        _: &T,
+    ) -> Result<IntegratorReport, CoreError> {
+        let secret = request.target.access.as_ref().unwrap().secret.expose();
+        self.attempts
+            .lock()
+            .unwrap()
+            .push((secret.to_owned(), request.target.effort));
+        if secret == self.refused {
+            return Err(CoreError::Unavailable {
+                reason: UnavailableReason::RateLimited,
+                retry_after: Some(std::time::Duration::from_secs(30)),
+            });
+        }
+        Ok(IntegratorReport {
+            text: "Fait.".into(),
+            ..IntegratorReport::default()
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_rate_limited_key_hands_the_agent_task_to_the_next_key_and_the_step_says_which() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world(
+        Options {
+            without_own_provider: true,
+            organization_provider: true,
+            model: "claude-sonnet-5-5",
+            ..Options::default()
+        },
+        &oauth,
+    )
+    .await
+    else {
+        return;
+    };
+    let second = world
+        .usecase
+        .add_provider_key(AddKey {
+            subject: Subject {
+                is_admin: true,
+                ..human(world.organization_id)
+            },
+            owner: KeyOwner::Organization,
+            kind: ProviderKind::Anthropic,
+            label: "second".into(),
+            secret: SecretToken::new("sk-ant-org-key-0001"),
+            base_url: None,
+            priority: KeyPriority::try_from(1).unwrap(),
+        })
+        .await
+        .unwrap();
+    let first: Uuid = sqlx::query_scalar(
+        "SELECT id FROM provider_credentials WHERE organization_id = $1 AND priority = 0",
+    )
+    .bind(world.organization_id.0)
+    .fetch_one(&world.pool)
+    .await
+    .unwrap();
+    let runtime = RateLimitedFirstKey {
+        refused: "sk-ant-org-key-0000",
+        attempts: Arc::default(),
+    };
+
+    AgentTaskPipeline::new(
+        world.usecase.clone(),
+        runtime.clone(),
+        oauth.clone(),
+        Gateway::default(),
+        None::<GithubApps>,
+        AgentReaders {
+            files: (Readers::default(), Readers::default()),
+            pages: Web,
+        },
+        AgentTaskConfig::new(
+            ModelAssignments::defaults("chat", "embed"),
+            None,
+            PriceBook::default(),
+        ),
+    )
+    .execute(world.run_id, None)
+    .await
+    .unwrap();
+
+    assert_eq!(run_row(&world).await.0, "succeeded");
+    assert_eq!(
+        *runtime.attempts.lock().unwrap(),
+        ["sk-ant-org-key-0000", "sk-ant-org-key-0001"].map(|key| (key.to_owned(), None))
+    );
+    let (used, skipped): (Option<Uuid>, Option<Value>) = sqlx::query_as(
+        "SELECT provider_key_id, skipped_keys FROM run_steps WHERE run_id = $1 AND seq = 0",
+    )
+    .bind(world.run_id.0)
+    .fetch_one(&world.pool)
+    .await
+    .unwrap();
+    assert_eq!(used, Some(second.id.0));
+    assert_eq!(
+        skipped,
+        Some(json!([{ "key_id": first, "reason": "rate_limited" }]))
+    );
+    let paused: Option<chrono::DateTime<Utc>> =
+        sqlx::query_scalar("SELECT cooldown_until FROM provider_credentials WHERE id = $1")
+            .bind(first)
+            .fetch_one(&world.pool)
+            .await
+            .unwrap();
+    assert!(paused.is_some_and(|until| until > Utc::now()));
+}
+
+async fn price_estimated_of_step(world: &World) -> bool {
+    sqlx::query_scalar("SELECT price_estimated FROM run_steps WHERE run_id = $1 AND seq = 0")
+        .bind(world.run_id.0)
+        .fetch_one(&world.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn spec_budget_8_a_model_without_a_price_marks_its_step_as_estimated() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world(Options::default(), &oauth).await else {
+        return;
+    };
+    let gateway = Gateway::default();
+    let mut unpriced = script(vec![], "Fait.");
+    unpriced.price_estimated = true;
+
+    pipeline(&world, &unpriced, &oauth, &gateway)
+        .execute(world.run_id, None)
+        .await
+        .unwrap();
+
+    assert!(price_estimated_of_step(&world).await);
+    assert_eq!(run_row(&world).await, ("succeeded".into(), None));
+}
+
+#[tokio::test]
+async fn a_run_over_the_budget_pauses_without_calling_the_model_and_resumes_after_an_override() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world(Options::default(), &oauth).await else {
+        return;
+    };
+    let gateway = Gateway::default();
+    let admin = Subject {
+        is_admin: true,
+        ..human(world.organization_id)
+    };
+    world
+        .usecase
+        .save_budgets(
+            admin.clone(),
+            BudgetSettings::new(Some(Limit::new(100, None).unwrap()), vec![]).unwrap(),
+        )
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO run_steps (id, run_id, organization_id, seq, kind, status, attempt, cost_micros, started_at) VALUES ($1, $2, $3, 5, 'write', 'succeeded', 1, 999000, now())",
+    )
+    .bind(Uuid::now_v7())
+    .bind(world.run_id.0)
+    .bind(world.organization_id.0)
+    .execute(&world.pool)
+    .await
+    .unwrap();
+    let prices = PriceBook::new(vec![(
+        ProviderKind::OpenAiCompatible,
+        "chat".into(),
+        Pricing {
+            input_per_million_micros: 1_000_000,
+            output_per_million_micros: 10_000_000,
+        },
+    )]);
+    let script = script(vec![], "Fait.");
+    let pipeline = AgentTaskPipeline::new(
+        world.usecase.clone(),
+        script.clone(),
+        oauth.clone(),
+        gateway.clone(),
+        None::<GithubApps>,
+        AgentReaders {
+            files: (Readers::default(), Readers::default()),
+            pages: Web,
+        },
+        AgentTaskConfig::new(ModelAssignments::defaults("chat", "embed"), None, prices),
+    );
+
+    pipeline.execute(world.run_id, None).await.unwrap();
+
+    assert_eq!(script.seen.runs.load(Ordering::SeqCst), 0);
+    let paused: (String, Option<String>) =
+        sqlx::query_as("SELECT status, paused_reason FROM runs WHERE id = $1")
+            .bind(world.run_id.0)
+            .fetch_one(&world.pool)
+            .await
+            .unwrap();
+    assert_eq!(paused, ("paused".into(), Some("budget".into())));
+
+    let budget_id: Uuid = sqlx::query_scalar("SELECT id FROM budgets WHERE organization_id = $1")
+        .bind(world.organization_id.0)
+        .fetch_one(&world.pool)
+        .await
+        .unwrap();
+    let granted = world
+        .usecase
+        .grant_budget_override(admin, budget_id, 100, "month end".into())
+        .await
+        .unwrap();
+    assert_eq!(granted.resumed, [world.run_id]);
+
+    pipeline.execute(world.run_id, None).await.unwrap();
+
+    assert_eq!(script.seen.runs.load(Ordering::SeqCst), 1);
+    assert_eq!(run_row(&world).await, ("succeeded".into(), None));
+    assert!(!price_estimated_of_step(&world).await);
+    let held: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM budget_reservations WHERE run_id = $1 AND status <> 'released'",
+    )
+    .bind(world.run_id.0)
+    .fetch_one(&world.pool)
+    .await
+    .unwrap();
+    assert_eq!(held, 0, "the recorded step released its hold");
+}
+
+fn envelope_for(world: &World, max_calls: i32, tools: &[&str]) -> NewEnvelope {
+    NewEnvelope {
+        agent_id: world.card.attributes.assignee_agent_id.unwrap(),
+        member: None,
+        tools: tools
+            .iter()
+            .map(|tool| ToolPattern::try_from((*tool).to_owned()).unwrap())
+            .collect(),
+        max_calls,
+        expires_at: Utc::now() + Duration::hours(1),
+    }
+}
+
+async fn limit_autonomy(world: &World, autonomy: &str) {
+    world
+        .usecase
+        .update_crew_agent(
+            Subject {
+                is_admin: true,
+                ..human(world.organization_id)
+            },
+            world.card.attributes.assignee_agent_id.unwrap(),
+            UpdateAgent {
+                config: Some(json!({"autonomy": autonomy})),
+                ..UpdateAgent::default()
+            },
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn spec_env_1_a_pre_approval_lets_the_next_calls_through_and_the_one_after_waits() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world(Options::default(), &oauth).await else {
+        return;
+    };
+    let envelope = world
+        .usecase
+        .create_approval_envelope(
+            human(world.organization_id),
+            envelope_for(&world, 2, &["mestier__create_order"]),
+        )
+        .await
+        .unwrap();
+    let gateway = Gateway::default();
+    let script = script(
+        vec![
+            ("mestier__create_order", json!({"q": "1"})),
+            ("mestier__create_order", json!({"q": "2"})),
+            ("mestier__create_order", json!({"q": "3"})),
+        ],
+        "Deux commandes passées, une en attente.",
+    );
+
+    pipeline(&world, &script, &oauth, &gateway)
+        .execute(world.run_id, None)
+        .await
+        .unwrap();
+
+    let called: Vec<Value> = gateway.calls().into_iter().map(|call| call.3).collect();
+    assert_eq!(called, [json!({"q": "1"}), json!({"q": "2"})]);
+    let answers = script.seen.answers.lock().unwrap().clone();
+    assert_eq!(
+        answers
+            .iter()
+            .map(|answer| answer.succeeded)
+            .collect::<Vec<_>>(),
+        [true, true, false]
+    );
+    assert!(answers[2].text.contains("approval request"));
+    let filed: Vec<(String, Option<String>, Value)> = sqlx::query_as(
+        "SELECT status, decided_by, detail FROM approvals WHERE run_id = $1 ORDER BY created_at, id",
+    )
+    .bind(world.run_id.0)
+    .fetch_all(&world.pool)
+    .await
+    .unwrap();
+    let decider = format!("envelope:{}", envelope.id);
+    assert_eq!(filed.len(), 3);
+    assert_eq!(filed[0].0, "approved");
+    assert_eq!(filed[0].1.as_deref(), Some(decider.as_str()));
+    assert_eq!(filed[1].1.as_deref(), Some(decider.as_str()));
+    assert_eq!(
+        (filed[2].0.as_str(), filed[2].1.as_deref()),
+        ("pending", None)
+    );
+    assert_eq!(filed[2].2["arguments"], json!({"q": "3"}));
+    let used: i32 = sqlx::query_scalar("SELECT used_calls FROM approval_envelopes WHERE id = $1")
+        .bind(envelope.id.0)
+        .fetch_one(&world.pool)
+        .await
+        .unwrap();
+    assert_eq!(used, 2);
+}
+
+#[tokio::test]
+async fn a_pre_approval_for_other_tools_does_not_cover_the_call() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world(Options::default(), &oauth).await else {
+        return;
+    };
+    world
+        .usecase
+        .create_approval_envelope(
+            human(world.organization_id),
+            envelope_for(&world, 5, &["mestier__delete_*"]),
+        )
+        .await
+        .unwrap();
+    let gateway = Gateway::default();
+    let script = script(
+        vec![("mestier__create_order", json!({"q": "1"}))],
+        "En attente.",
+    );
+
+    pipeline(&world, &script, &oauth, &gateway)
+        .execute(world.run_id, None)
+        .await
+        .unwrap();
+
+    assert!(gateway.calls().is_empty());
+    let filed = approvals_of(&world, world.run_id).await;
+    assert_eq!(filed.len(), 1);
+    assert_eq!(filed[0].1, "pending");
+}
+
+#[tokio::test]
+async fn spec_env_8_a_read_only_agent_writes_nothing_even_with_a_pre_approval() {
+    let oauth = OAuth::new(3600, true);
+    let Some(world) = world(Options::default(), &oauth).await else {
+        return;
+    };
+    let envelope = world
+        .usecase
+        .create_approval_envelope(
+            human(world.organization_id),
+            envelope_for(&world, 5, &["mestier__create_order"]),
+        )
+        .await
+        .unwrap();
+    let agent = (world.card.attributes.assignee_agent_id.unwrap(), "Darnold");
+    let pending = world
+        .usecase
+        .request_approval(Approval::tool_call(
+            world.organization_id,
+            agent,
+            world.card.id,
+            world.run_id,
+            "mestier__create_order",
+            &json!({"q": "avant le plafond"}),
+            Utc::now(),
+        ))
+        .await
+        .unwrap();
+    limit_autonomy(&world, "read_only").await;
+    let gateway = Gateway::default();
+    let script = script(
+        vec![("mestier__create_order", json!({"q": "1"}))],
+        "Lecture seule.",
+    );
+
+    pipeline(&world, &script, &oauth, &gateway)
+        .execute(world.run_id, None)
+        .await
+        .unwrap();
+
+    assert!(gateway.calls().is_empty());
+    let answers = script.seen.answers.lock().unwrap().clone();
+    assert!(!answers[0].succeeded);
+    assert!(answers[0].text.contains("limited this agent to reading"));
+    let used: i32 = sqlx::query_scalar("SELECT used_calls FROM approval_envelopes WHERE id = $1")
+        .bind(envelope.id.0)
+        .fetch_one(&world.pool)
+        .await
+        .unwrap();
+    assert_eq!(used, 0);
+    let filed = approvals_of(&world, world.run_id).await;
+    assert_eq!(filed.len(), 1);
+    assert_eq!(filed[0].0, pending.id.0);
+
+    let decided = world
+        .usecase
+        .decide_approval(
+            &MockCodeHost::new(),
+            decider(world.organization_id),
+            pending.id,
+            Verdict::Approve,
+            None,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        decided.approval.status,
+        matos_core::domain::approval::ApprovalStatus::Approved
+    );
+    assert_eq!(decided.approval.resumed_run_id, None);
+    assert!(decided.resume_error.unwrap().contains("read-only"));
+    let runs: i64 = sqlx::query_scalar("SELECT count(*) FROM runs WHERE card_id = $1")
+        .bind(world.card.id.0)
+        .fetch_one(&world.pool)
+        .await
+        .unwrap();
+    assert_eq!(runs, 1);
 }

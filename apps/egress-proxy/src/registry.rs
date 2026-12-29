@@ -36,6 +36,7 @@ pub struct RegistryConfig {
     pub crates_index_base: String,
     pub crates_static_base: String,
     pub npm_base: String,
+    pub rustup_base: String,
     pub public_base: Option<String>,
 }
 
@@ -46,6 +47,7 @@ impl RegistryConfig {
             crates_index_base: trim(self.crates_index_base),
             crates_static_base: trim(self.crates_static_base),
             npm_base: trim(self.npm_base),
+            rustup_base: trim(self.rustup_base),
             public_base: self.public_base.map(trim).filter(|base| !base.is_empty()),
         }
     }
@@ -55,6 +57,7 @@ impl RegistryConfig {
             &self.crates_index_base,
             &self.crates_static_base,
             &self.npm_base,
+            &self.rustup_base,
         ]
         .into_iter()
         .filter_map(|base| Url::parse(base).ok())
@@ -67,6 +70,7 @@ enum Registry {
     CratesIndex,
     Crates,
     Npm,
+    Rustup,
 }
 
 impl Registry {
@@ -75,6 +79,7 @@ impl Registry {
             Self::CratesIndex => "/crates-index/",
             Self::Crates => "/crates/",
             Self::Npm => "/npm/",
+            Self::Rustup => "/rustup/",
         }
     }
 
@@ -83,6 +88,7 @@ impl Registry {
             Self::CratesIndex => "registry:crates-index",
             Self::Crates => "registry:crates",
             Self::Npm => "registry:npm",
+            Self::Rustup => "registry:rustup",
         }
     }
 
@@ -91,6 +97,7 @@ impl Registry {
             Self::CratesIndex => &config.crates_index_base,
             Self::Crates => &config.crates_static_base,
             Self::Npm => &config.npm_base,
+            Self::Rustup => &config.rustup_base,
         }
     }
 }
@@ -125,6 +132,16 @@ pub async fn npm<C: Credentials>(
     serve(&proxy, Registry::Npm, method, &path, &uri, &headers).await
 }
 
+pub async fn rustup<C: Credentials>(
+    State(proxy): State<Arc<Proxy<C>>>,
+    method: Method,
+    Path(path): Path<String>,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    serve(&proxy, Registry::Rustup, method, &path, &uri, &headers).await
+}
+
 async fn serve<C: Credentials>(
     proxy: &Proxy<C>,
     registry: Registry,
@@ -136,6 +153,7 @@ async fn serve<C: Credentials>(
     match fetch(proxy, registry, &method, path, uri, headers).await {
         Ok(response) => response,
         Err(Failure::Refused(reason)) => (StatusCode::BAD_REQUEST, reason).into_response(),
+        Err(Failure::NotFound) => StatusCode::NOT_FOUND.into_response(),
         Err(Failure::Unavailable(reason)) => {
             (StatusCode::SERVICE_UNAVAILABLE, reason).into_response()
         }
@@ -147,6 +165,7 @@ async fn serve<C: Credentials>(
 }
 
 enum Failure {
+    NotFound,
     Refused(&'static str),
     Unavailable(&'static str),
     Proxy(ProxyError),
@@ -177,6 +196,9 @@ async fn fetch<C: Credentials>(
 ) -> Result<Response, Failure> {
     if !valid_path(decoded) {
         return Err(Failure::Refused("the path is not allowed"));
+    }
+    if registry == Registry::Rustup && !decoded.starts_with("dist/") {
+        return Err(Failure::NotFound);
     }
     let config = &proxy.config.registries;
     let raw = uri
@@ -343,11 +365,13 @@ mod tests {
             crates_index_base: "https://index.crates.io/".into(),
             crates_static_base: "https://static.crates.io/crates//".into(),
             npm_base: "https://registry.npmjs.org".into(),
+            rustup_base: "https://static.rust-lang.org//".into(),
             public_base: Some("http://proxy:4130/".into()),
         }
         .trimmed();
         assert_eq!(config.crates_index_base, "https://index.crates.io");
         assert_eq!(config.crates_static_base, "https://static.crates.io/crates");
+        assert_eq!(config.rustup_base, "https://static.rust-lang.org");
         assert_eq!(config.public_base.as_deref(), Some("http://proxy:4130"));
         let empty = RegistryConfig {
             public_base: Some(String::new()),

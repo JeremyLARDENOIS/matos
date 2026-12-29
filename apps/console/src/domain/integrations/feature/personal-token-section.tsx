@@ -16,19 +16,14 @@ import {
 	useSetMyGithubTokenActive,
 } from '#/domain/integrations/hooks/use-github'
 import { ConfirmDialog } from '#/domain/routines/ui/confirm-dialog'
+import { formatDate as formatInstantDate } from '#/lib/format'
 import { cn } from '#/lib/utils'
 
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new'
 
-const DATE = new Intl.DateTimeFormat('fr-FR', {
-	day: 'numeric',
-	month: 'short',
-	year: 'numeric',
-})
-
 function formatDate(value: string): string {
 	const date = new Date(value)
-	return Number.isNaN(date.getTime()) ? value : DATE.format(date)
+	return Number.isNaN(date.getTime()) ? value : formatInstantDate(date)
 }
 
 function isExpired(value: string): boolean {
@@ -207,7 +202,7 @@ export function PersonalTokenSection({ token, onNotice }: Props) {
 					href={TOKEN_URL}
 					target="_blank"
 					rel="noreferrer"
-					className="inline-flex items-center gap-1 text-primary"
+					className="inline-flex items-center gap-1 text-link"
 				>
 					Créer un jeton
 					<ExternalLink aria-hidden="true" className="size-3.5" />

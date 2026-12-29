@@ -1,0 +1,59 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT o.id, o.budget_id, o.extra_cents, o.reason, o.granted_by, o.created_at, o.expires_at\n            FROM budget_overrides o\n            JOIN budgets b ON b.id = o.budget_id\n            WHERE b.organization_id = $1 AND o.expires_at > $2\n            ORDER BY o.created_at DESC, o.id DESC\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "budget_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "extra_cents",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "reason",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "granted_by",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 6,
+        "name": "expires_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "bcb621063d647d1eb025eb003b5a664b7236d4fd7eee6cab8c1300dde64fb6fc"
+}

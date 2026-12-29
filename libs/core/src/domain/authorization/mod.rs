@@ -5,7 +5,7 @@ use matos_common::{CoreError, OrganizationId, RunId};
 use uuid::Uuid;
 
 use self::ports::Authorizer;
-use crate::domain::{card::Column, integration::action::Access};
+use crate::domain::{card::Column, crew::Autonomy, integration::action::Access};
 
 /// AuthZEN-shaped: who, does what, on which resource, in which run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,16 +37,24 @@ pub enum Action {
     RunRead,
     CardCreate,
     CardRead,
-    CardUpdate { column: Column },
+    CardUpdate {
+        column: Column,
+    },
     CardLink,
     CardEdit,
     CardComment,
-    CardMove { from: Column, to: Column },
+    CardMove {
+        from: Column,
+        to: Column,
+    },
     ProviderRead,
     ProviderManage,
     UserProviderManage,
     ModelsAssign,
-    CardExecute,
+    CardExecute {
+        autonomy: Autonomy,
+        allow_writes: bool,
+    },
     CardDelegate,
     GithubManage,
     ClientRead,
@@ -57,24 +65,46 @@ pub enum Action {
     ConversationWrite,
     IntegrationRead,
     IntegrationManage,
-    IntegrationCall { access: Access },
+    IntegrationCall {
+        access: Access,
+    },
     CardIntervene,
     IntegrationRevert,
     AgentRead,
     AgentManage,
     McpConnectorManage,
     McpConnect,
-    AgentRun,
-    McpCall { initiated: bool, granted: bool },
-    RunCancel { initiated: bool },
+    AgentRun {
+        autonomy: Autonomy,
+        allow_writes: bool,
+    },
+    McpCall {
+        initiated: bool,
+        granted: bool,
+    },
+    RunCancel {
+        initiated: bool,
+    },
     SkillRead,
-    SkillManage,
+    SkillManage {
+        owned: bool,
+    },
     ApprovalRead,
-    ApprovalDecide,
+    ApprovalDecide {
+        owned: bool,
+    },
+    ApprovalEnvelopeRead,
+    ApprovalEnvelopeManage {
+        owned: bool,
+    },
     SourceRead,
-    SourceManage,
+    SourceManage {
+        owned: bool,
+    },
     RoutineRead,
-    RoutineManage,
+    RoutineManage {
+        owned: bool,
+    },
     AuditRead,
     BudgetManage,
     InboxRead,
@@ -128,7 +158,7 @@ pub enum Decision {
     Deny { reason: String },
 }
 
-pub const READ_ACTIONS: [&str; 15] = [
+pub const READ_ACTIONS: [&str; 16] = [
     "run.read",
     "card.read",
     "provider.read",
@@ -138,6 +168,7 @@ pub const READ_ACTIONS: [&str; 15] = [
     "agent.read",
     "skill.read",
     "approval.read",
+    "approval.envelope.read",
     "source.read",
     "routine.read",
     "audit.read",
@@ -147,6 +178,12 @@ pub const READ_ACTIONS: [&str; 15] = [
 ];
 
 impl Action {
+    /// Executing a card with no agent behind it: no autonomy ceiling applies.
+    pub const EXECUTE_UNCAPPED: Self = Self::CardExecute {
+        autonomy: Autonomy::Auto,
+        allow_writes: false,
+    };
+
     pub fn is_read(self) -> bool {
         READ_ACTIONS.contains(&self.as_str())
     }
@@ -166,7 +203,7 @@ impl Action {
             Self::ProviderManage => "provider.manage",
             Self::UserProviderManage => "user_provider.manage",
             Self::ModelsAssign => "models.assign",
-            Self::CardExecute => "card.execute",
+            Self::CardExecute { .. } => "card.execute",
             Self::CardDelegate => "card.delegate",
             Self::GithubManage => "github.manage",
             Self::ClientRead => "client.read",
@@ -184,17 +221,19 @@ impl Action {
             Self::AgentManage => "agent.manage",
             Self::McpConnectorManage => "mcp_connector.manage",
             Self::McpConnect => "mcp_connector.connect",
-            Self::AgentRun => "agent.run",
+            Self::AgentRun { .. } => "agent.run",
             Self::McpCall { .. } => "mcp.call",
             Self::RunCancel { .. } => "run.cancel",
             Self::SkillRead => "skill.read",
-            Self::SkillManage => "skill.manage",
+            Self::SkillManage { .. } => "skill.manage",
             Self::ApprovalRead => "approval.read",
-            Self::ApprovalDecide => "approval.decide",
+            Self::ApprovalDecide { .. } => "approval.decide",
+            Self::ApprovalEnvelopeRead => "approval.envelope.read",
+            Self::ApprovalEnvelopeManage { .. } => "approval.envelope.manage",
             Self::SourceRead => "source.read",
-            Self::SourceManage => "source.manage",
+            Self::SourceManage { .. } => "source.manage",
             Self::RoutineRead => "routine.read",
-            Self::RoutineManage => "routine.manage",
+            Self::RoutineManage { .. } => "routine.manage",
             Self::AuditRead => "audit.read",
             Self::BudgetManage => "budget.manage",
             Self::InboxRead => "inbox.read",

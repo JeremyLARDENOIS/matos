@@ -1,3 +1,4 @@
+use matos_common::CoreError;
 use serde::Deserialize;
 
 use super::RepositoryRef;
@@ -76,6 +77,63 @@ pub fn parse_issues(text: &str, allowed: &[RepositoryRef]) -> ProposedIssues {
     proposed
 }
 
+const ISSUES_PERMISSION_MISSING: &str = "github_app_issues_permission_missing";
+
+pub fn escape_markdown(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('_', "\\_")
+        .replace('*', "\\*")
+        .replace('`', "\\`")
+}
+
+pub fn issue_reason(error: &CoreError) -> String {
+    let reason = match error {
+        CoreError::Internal(message) | CoreError::Invalid(message) => message.clone(),
+        other => other.to_string(),
+    };
+    if reason.contains(ISSUES_PERMISSION_MISSING) {
+        "l'installation GitHub n'a pas la permission Issues en écriture : un propriétaire de l'organisation doit accepter la mise à jour de l'application".to_owned()
+    } else {
+        reason
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct IssueReport {
+    opened: Vec<String>,
+    failed: Vec<(String, String, usize)>,
+}
+
+impl IssueReport {
+    pub fn opened(&mut self, repository: &RepositoryRef, url: &str) {
+        self.opened.push(format!("{repository} : {url}"));
+    }
+
+    pub fn failed(&mut self, repository: &RepositoryRef, reason: String) {
+        let repository = repository.to_string();
+        match self
+            .failed
+            .iter_mut()
+            .find(|(seen, why, _)| *seen == repository && *why == reason)
+        {
+            Some((_, _, count)) => *count += 1,
+            None => self.failed.push((repository, reason, 1)),
+        }
+    }
+
+    pub fn lines(self) -> Vec<String> {
+        let failed = self.failed.into_iter().map(|(repository, reason, count)| {
+            let reason = escape_markdown(&reason);
+            if count == 1 {
+                format!("{repository} : non créée ({reason})")
+            } else {
+                format!("{repository} : {count} issues non créées ({reason})")
+            }
+        });
+        self.opened.into_iter().chain(failed).collect()
+    }
+}
+
 fn cut(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
 }
@@ -124,5 +182,31 @@ mod tests {
         let proposed = parse_issues(&text, &[repository("acme/web")]);
         assert_eq!(proposed.drafts.len(), ISSUES_MAX);
         assert_eq!(proposed.refused.len(), 1);
+    }
+
+    #[test]
+    fn an_error_code_in_a_card_is_not_read_as_markdown() {
+        assert_eq!(
+            escape_markdown("github_app_issues_permission_missing"),
+            "github\\_app\\_issues\\_permission\\_missing"
+        );
+    }
+
+    #[test]
+    fn the_report_lists_opened_urls_then_failures_grouped() {
+        let web = repository("acme/web");
+        let mut report = IssueReport::default();
+        report.failed(&web, "down".into());
+        report.opened(&web, "https://github.com/acme/web/issues/1");
+        report.failed(&web, "down".into());
+        report.failed(&web, "autre".into());
+        assert_eq!(
+            report.lines(),
+            vec![
+                "acme/web : https://github.com/acme/web/issues/1".to_owned(),
+                "acme/web : 2 issues non créées (down)".to_owned(),
+                "acme/web : non créée (autre)".to_owned(),
+            ]
+        );
     }
 }

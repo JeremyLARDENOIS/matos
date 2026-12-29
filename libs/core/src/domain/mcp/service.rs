@@ -96,7 +96,7 @@ where
     ) -> Result<McpConnector, CoreError> {
         let connector = self.get(subject, id).await?;
         if connector.archived {
-            return Err(CoreError::Conflict("ce connecteur est archivé".into()));
+            return Err(CoreError::Conflict("this connector is archived".into()));
         }
         Ok(connector)
     }

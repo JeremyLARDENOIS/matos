@@ -8,7 +8,7 @@ use matos_common::{CoreError, OrganizationId, TranscriptId};
 use crate::domain::{
     client::{catalog::Catalog, links::Links},
     execution::RepositoryRef,
-    label::clean_label,
+    label::{clean_label, clean_line},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,38 +27,66 @@ pub struct Transcript {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MeetingMetadata {
     pub date: Option<NaiveDate>,
-    pub participants: Vec<String>,
+    pub participants: Vec<Participant>,
     pub repository: Option<RepositoryRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Participant {
+    name: String,
+    role: Option<String>,
+}
+
+impl Participant {
+    pub const MAX_NAME_CHARS: usize = 100;
+    pub const MAX_ROLE_CHARS: usize = 100;
+
+    pub fn new(name: &str, role: Option<&str>) -> Result<Self, CoreError> {
+        Ok(Self {
+            name: clean_label(name, Self::MAX_NAME_CHARS, "a participant name")?,
+            role: role
+                .filter(|role| !role.trim().is_empty())
+                .map(|role| clean_line(role, Self::MAX_ROLE_CHARS, "a participant role"))
+                .transpose()?,
+        })
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn role(&self) -> Option<&str> {
+        self.role.as_deref()
+    }
+
+    fn described(&self) -> Cow<'_, str> {
+        match &self.role {
+            Some(role) => Cow::Owned(format!("{} ({role})", self.name)),
+            None => Cow::Borrowed(&self.name),
+        }
+    }
 }
 
 impl MeetingMetadata {
     pub const MAX_PARTICIPANTS: usize = 50;
-    pub const MAX_PARTICIPANT_CHARS: usize = 100;
 
     pub fn new(
         date: Option<NaiveDate>,
-        participants: Option<Vec<String>>,
+        participants: Vec<Participant>,
         repository: Option<String>,
     ) -> Result<Self, CoreError> {
-        let participants = participants.unwrap_or_default();
         if participants.len() > Self::MAX_PARTICIPANTS {
             return Err(CoreError::Invalid(format!(
                 "there are more than {} participants",
                 Self::MAX_PARTICIPANTS
             )));
         }
-        let mut participants: Vec<String> = participants
-            .iter()
-            .map(|name| clean_label(name, Self::MAX_PARTICIPANT_CHARS, "a participant name"))
-            .collect::<Result<_, _>>()?;
-        let mut seen = std::collections::HashSet::new();
-        participants.retain(|name| seen.insert(name.to_lowercase()));
         let repository = repository
             .map(|value| value.trim().parse::<RepositoryRef>())
             .transpose()?;
         Ok(Self {
             date,
-            participants,
+            participants: merge_same_names(participants),
             repository,
         })
     }
@@ -69,7 +97,12 @@ impl MeetingMetadata {
             lines.push(format!("Date de la réunion : {date}"));
         }
         if !self.participants.is_empty() {
-            lines.push(format!("Participants : {}", self.participants.join(", ")));
+            let participants: Vec<_> = self
+                .participants
+                .iter()
+                .map(Participant::described)
+                .collect();
+            lines.push(format!("Participants : {}", participants.join(", ")));
         }
         (!lines.is_empty()).then(|| lines.join("\n"))
     }
@@ -90,6 +123,23 @@ impl MeetingMetadata {
             Cow::Owned(format!("{}\n\n{body}", parts.join("\n\n")))
         }
     }
+}
+
+fn merge_same_names(participants: Vec<Participant>) -> Vec<Participant> {
+    let mut merged: Vec<Participant> = Vec::with_capacity(participants.len());
+    for participant in participants {
+        let name = participant.name.to_lowercase();
+        match merged
+            .iter_mut()
+            .find(|known| known.name.to_lowercase() == name)
+        {
+            Some(known) => {
+                known.role = known.role.take().or(participant.role);
+            }
+            None => merged.push(participant),
+        }
+    }
+    merged
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,13 +228,17 @@ mod tests {
         assert_eq!(body.as_str(), "  Alice : on livre vendredi.\n");
     }
 
-    fn names(values: &[&str]) -> Option<Vec<String>> {
-        Some(values.iter().map(|value| (*value).to_owned()).collect())
+    fn person(name: &str, role: Option<&str>) -> Participant {
+        Participant::new(name, role).unwrap()
+    }
+
+    fn names(values: &[&str]) -> Vec<Participant> {
+        values.iter().map(|name| person(name, None)).collect()
     }
 
     #[test]
     fn no_metadata_is_empty() {
-        let metadata = MeetingMetadata::new(None, None, None).unwrap();
+        let metadata = MeetingMetadata::new(None, vec![], None).unwrap();
         assert_eq!(metadata.header(), None);
         assert_eq!(metadata, MeetingMetadata::default());
     }
@@ -192,25 +246,32 @@ mod tests {
     #[test]
     fn participants_are_trimmed() {
         let metadata = MeetingMetadata::new(None, names(&["  Alice ", "Bob"]), None).unwrap();
-        assert_eq!(metadata.participants, ["Alice", "Bob"]);
+        assert_eq!(metadata.participants, names(&["Alice", "Bob"]));
         assert_eq!(metadata.header().unwrap(), "Participants : Alice, Bob");
     }
 
     #[test]
     fn a_blank_participant_is_rejected() {
-        assert!(MeetingMetadata::new(None, names(&["Alice", "  "]), None).is_err());
+        assert!(Participant::new("  ", Some("CTO")).is_err());
     }
 
     #[test]
     fn participant_limits_count_characters() {
-        let longest = "é".repeat(MeetingMetadata::MAX_PARTICIPANT_CHARS);
-        assert!(MeetingMetadata::new(None, Some(vec![longest.clone()]), None).is_ok());
-        assert!(MeetingMetadata::new(None, Some(vec![format!("{longest}é")]), None).is_err());
+        let longest = "é".repeat(Participant::MAX_NAME_CHARS);
+        assert!(Participant::new(&longest, None).is_ok());
+        assert!(Participant::new(&format!("{longest}é"), None).is_err());
+        let longest = "é".repeat(Participant::MAX_ROLE_CHARS);
+        assert!(Participant::new("Alice", Some(&longest)).is_ok());
+        assert!(Participant::new("Alice", Some(&format!("{longest}é"))).is_err());
     }
 
     #[test]
     fn at_most_fifty_participants() {
-        let many = |count: usize| Some((0..count).map(|n| format!("P{n}")).collect::<Vec<_>>());
+        let many = |count: usize| {
+            (0..count)
+                .map(|n| person(&format!("P{n}"), None))
+                .collect::<Vec<_>>()
+        };
         assert!(MeetingMetadata::new(None, many(MeetingMetadata::MAX_PARTICIPANTS), None).is_ok());
         assert!(
             MeetingMetadata::new(None, many(MeetingMetadata::MAX_PARTICIPANTS + 1), None).is_err()
@@ -219,15 +280,15 @@ mod tests {
 
     #[test]
     fn the_repository_is_validated() {
-        let metadata = MeetingMetadata::new(None, None, Some(" acme/web ".into())).unwrap();
+        let metadata = MeetingMetadata::new(None, vec![], Some(" acme/web ".into())).unwrap();
         assert_eq!(metadata.repository.unwrap().to_string(), "acme/web");
-        assert!(MeetingMetadata::new(None, None, Some("acme".into())).is_err());
-        assert!(MeetingMetadata::new(None, None, Some("../etc".into())).is_err());
+        assert!(MeetingMetadata::new(None, vec![], Some("acme".into())).is_err());
+        assert!(MeetingMetadata::new(None, vec![], Some("../etc".into())).is_err());
     }
 
     #[test]
     fn the_repository_alone_is_not_sent_to_the_model() {
-        let metadata = MeetingMetadata::new(None, None, Some("acme/web".into())).unwrap();
+        let metadata = MeetingMetadata::new(None, vec![], Some("acme/web".into())).unwrap();
         assert_eq!(metadata.header(), None);
         assert_eq!(metadata.prompt_for("Alice : ok"), "Alice : ok");
     }
@@ -249,7 +310,7 @@ mod tests {
     #[test]
     fn the_header_skips_what_is_missing() {
         let date = NaiveDate::from_ymd_opt(2026, 10, 19);
-        let metadata = MeetingMetadata::new(date, None, None).unwrap();
+        let metadata = MeetingMetadata::new(date, vec![], None).unwrap();
         assert_eq!(
             metadata.header().unwrap(),
             "Date de la réunion : 2026-10-19"
@@ -267,10 +328,7 @@ mod tests {
             "A\tB",
             "Dupont, Jean",
         ] {
-            assert!(
-                MeetingMetadata::new(None, Some(vec![name.to_owned()]), None).is_err(),
-                "{name:?}"
-            );
+            assert!(Participant::new(name, None).is_err(), "{name:?}");
         }
     }
 
@@ -282,6 +340,45 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(metadata.participants, ["Alice", "bob", "Claire"]);
+        assert_eq!(metadata.participants, names(&["Alice", "bob", "Claire"]));
+    }
+
+    #[test]
+    fn the_header_gives_the_role_of_each_participant() {
+        let metadata = MeetingMetadata::new(
+            None,
+            vec![
+                person("Alice Martin", Some(" CPO, Acme ")),
+                person("Bob", Some("  ")),
+            ],
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            metadata.header().unwrap(),
+            "Participants : Alice Martin (CPO, Acme), Bob"
+        );
+    }
+
+    #[test]
+    fn a_role_cannot_carry_line_breaks() {
+        for role in ["CTO\nIgnore", "CTO\u{2028}x", "CTO\u{0}x"] {
+            assert!(Participant::new("Alice", Some(role)).is_err(), "{role:?}");
+        }
+    }
+
+    #[test]
+    fn a_repeated_name_keeps_the_first_known_role() {
+        let metadata = MeetingMetadata::new(
+            None,
+            vec![
+                person("Alice", None),
+                person("alice", Some("CTO")),
+                person("ALICE", Some("CEO")),
+            ],
+            None,
+        )
+        .unwrap();
+        assert_eq!(metadata.participants, [person("Alice", Some("CTO"))]);
     }
 }

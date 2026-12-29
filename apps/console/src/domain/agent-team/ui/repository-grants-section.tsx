@@ -38,21 +38,21 @@ export function RepositoryGrantsSection({
 			flush
 			actions={<Link to="/settings/integrations/github">Gérer GitHub</Link>}
 		>
-			<p className="m-0 border-b px-6 py-5 text-muted-foreground">
+			<p className="m-0 border-b px-4 py-3 text-muted-foreground">
 				L'agent ne peut travailler que sur les dépôts listés ici. Sans
 				écritures, il les audite en lecture seule ; avec, il pousse une branche
 				et ouvre une pull request brouillon.
 			</p>
 			{state.kind === 'not_connected' ? (
-				<p className="m-0 px-6 py-5 text-muted-foreground">
+				<p className="m-0 px-4 py-3 text-muted-foreground">
 					GitHub n'est pas connecté à l'organisation.{' '}
-					<Link to="/settings/integrations/github" className="text-primary">
+					<Link to="/settings/integrations/github" className="text-link">
 						Connecter GitHub
 					</Link>
 				</p>
 			) : null}
 			{state.kind === 'error' ? (
-				<p role="alert" className="m-0 px-6 py-5 text-signal-danger">
+				<p role="alert" className="m-0 px-4 py-3 text-signal-danger">
 					Impossible de charger les dépôts GitHub.
 				</p>
 			) : null}
@@ -97,7 +97,7 @@ export function RepositoryGrantsSection({
 				</Rows>
 			)}
 			{state.kind === 'ready' || state.kind === 'loading' ? (
-				<div className="border-t px-6 py-5">
+				<div className="border-t px-4 py-3">
 					<Combobox
 						aria-label="Ajouter un dépôt"
 						className="font-mono text-xs"

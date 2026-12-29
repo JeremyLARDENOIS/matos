@@ -1,3 +1,4 @@
+import { PixelCrab } from '#/components/brand/pixel-crab'
 import { CrabAvatar } from '#/components/crab-avatar'
 import { cn } from '#/lib/utils'
 
@@ -11,6 +12,15 @@ interface AvatarProps {
 export function AgentAvatar({ hue, size = 20, label, className }: AvatarProps) {
 	return (
 		<CrabAvatar hue={hue} size={size} label={label} className={className} />
+	)
+}
+
+/** Le crabe d'un agent posé sur une tuile de 36 px, en tête de ses messages. */
+export function AgentTile({ hue, label }: { hue: number; label?: string }) {
+	return (
+		<span className="squircle grid size-9 shrink-0 place-items-center rounded-md bg-tile">
+			<PixelCrab hue={hue} label={label} />
+		</span>
 	)
 }
 

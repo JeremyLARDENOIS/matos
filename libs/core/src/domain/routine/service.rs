@@ -1,13 +1,15 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use matos_common::{
     AgentId, CardId, CoreError, OrganizationId, ProjectId, RoutineId, RoutineTriggerId, RunId,
 };
 use matos_events::routine::{RoutineRunCreated, RoutineRunSkipped};
 
 use super::{
-    IfMissed, IfOpen, IssuedTrigger, NAME_MAX_CHARS, PENDING_TIMEOUT, PROMPT_MAX_CHARS, Plan,
-    Routine, RoutineListing, RoutineRun, RoutineRunStatus, RoutineRunView, RoutineToken, RunOrigin,
-    Situation, Step, TitleTemplate, Trigger, TriggerKind, plan,
+    HOOKS_PER_MINUTE, IfMissed, IfOpen, IssuedTrigger, NAME_MAX_CHARS, PENDING_TIMEOUT,
+    PROMPT_MAX_CHARS, Plan, Routine, RoutineListing, RoutineRun, RoutineRunStatus, RoutineRunView,
+    RoutineToken, RunOrigin, Situation, SkipReason, Step, TitleTemplate, Trigger, TriggerKind,
+    github::{GithubSignal, GithubTrigger, GithubTriggerSpec},
+    plan,
     ports::{RoutineRepository, RoutineRunRepository},
     schedule::{Schedule, ScheduleSpec, parse_timezone},
 };
@@ -78,16 +80,19 @@ impl UpdateRoutine {
 
 #[derive(Debug, Clone)]
 pub struct AddTrigger {
-    /// `planning` or `webhook`.
+    /// `planning`, `webhook` or `github`.
     pub kind: String,
     pub enabled: bool,
     pub schedule: Option<ScheduleSpec>,
+    pub github: Option<GithubTriggerSpec>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct UpdateTrigger {
     pub enabled: Option<bool>,
     pub schedule: Option<ScheduleSpec>,
+    /// GitHub triggers only; replaces every filter.
+    pub github: Option<GithubTriggerSpec>,
 }
 
 /// A passage whose card is to be created: the caller creates it and starts
@@ -96,6 +101,8 @@ pub struct UpdateTrigger {
 pub struct Job {
     pub routine: Routine,
     pub run: RoutineRun,
+    /// The GitHub event the card is about.
+    pub signal: Option<Box<GithubSignal>>,
 }
 
 /// What became of a job.
@@ -162,7 +169,7 @@ where
         require_routine(
             self.authorizer,
             subject.clone(),
-            Action::RoutineManage,
+            Action::RoutineManage { owned: true },
             None,
         )
         .await?;
@@ -230,7 +237,7 @@ where
         P: ProjectRepository,
     {
         let organization_id = subject.organization_id;
-        require_routine(self.authorizer, subject, Action::RoutineManage, Some(id)).await?;
+        self.require_manage(subject, id).await?;
         let RoutineListing {
             mut routine,
             triggers,
@@ -306,7 +313,7 @@ where
         now: DateTime<Utc>,
     ) -> Result<RoutineListing, CoreError> {
         let organization_id = subject.organization_id;
-        require_routine(self.authorizer, subject, Action::RoutineManage, Some(id)).await?;
+        self.require_manage(subject, id).await?;
         let RoutineListing {
             mut routine,
             triggers,
@@ -332,9 +339,25 @@ where
         now: DateTime<Utc>,
     ) -> Result<IssuedTrigger, CoreError> {
         let organization_id = subject.organization_id;
-        require_routine(self.authorizer, subject, Action::RoutineManage, Some(id)).await?;
+        self.require_manage(subject, id).await?;
         let routine = self.found(organization_id, id).await?.routine;
+        if command.github.is_some() && command.kind != "github" {
+            return Err(CoreError::Invalid(
+                "only a github trigger takes GitHub filters".into(),
+            ));
+        }
         let (kind, token) = match (command.kind.as_str(), command.schedule) {
+            ("github", None) => {
+                let spec = command.github.ok_or_else(|| {
+                    CoreError::Invalid("a github trigger needs its GitHub filters".into())
+                })?;
+                (TriggerKind::Github(GithubTrigger::try_from(spec)?), None)
+            }
+            ("github", Some(_)) => {
+                return Err(CoreError::Invalid(
+                    "a github trigger takes no schedule".into(),
+                ));
+            }
             ("planning", Some(spec)) => (TriggerKind::Planning(Schedule::try_from(spec)?), None),
             ("planning", None) => {
                 return Err(CoreError::Invalid(
@@ -358,7 +381,7 @@ where
             }
             (other, _) => {
                 return Err(CoreError::Invalid(format!(
-                    "unknown trigger kind {other}: use planning or webhook"
+                    "unknown trigger kind {other}: use planning, webhook or github"
                 )));
             }
         };
@@ -389,12 +412,12 @@ where
         now: DateTime<Utc>,
     ) -> Result<RoutineListing, CoreError> {
         let organization_id = subject.organization_id;
-        require_routine(self.authorizer, subject, Action::RoutineManage, Some(id)).await?;
+        self.require_manage(subject, id).await?;
         let listing = self.found(organization_id, id).await?;
         let mut trigger = trigger_of(&listing, trigger_id)?;
-        if command.enabled.is_none() && command.schedule.is_none() {
+        if command.enabled.is_none() && command.schedule.is_none() && command.github.is_none() {
             return Err(CoreError::Invalid(
-                "nothing to update: give enabled or schedule".into(),
+                "nothing to update: give enabled, schedule or github".into(),
             ));
         }
         if let Some(enabled) = command.enabled {
@@ -405,12 +428,21 @@ where
                 TriggerKind::Planning(_) => {
                     trigger.kind = TriggerKind::Planning(Schedule::try_from(spec)?);
                 }
-                TriggerKind::Webhook { .. } => {
-                    return Err(CoreError::Invalid(
-                        "a webhook trigger takes no schedule".into(),
-                    ));
+                TriggerKind::Webhook { .. } | TriggerKind::Github(_) => {
+                    return Err(CoreError::Invalid(format!(
+                        "a {} trigger takes no schedule",
+                        trigger.kind.as_str()
+                    )));
                 }
             }
+        }
+        if let Some(spec) = command.github {
+            if !matches!(trigger.kind, TriggerKind::Github(_)) {
+                return Err(CoreError::Invalid(
+                    "only a github trigger takes GitHub filters".into(),
+                ));
+            }
+            trigger.kind = TriggerKind::Github(GithubTrigger::try_from(spec)?);
         }
         trigger.reschedule(&listing.routine, now);
         self.routines.update_trigger(&trigger).await?;
@@ -424,7 +456,7 @@ where
         trigger_id: RoutineTriggerId,
     ) -> Result<RoutineListing, CoreError> {
         let organization_id = subject.organization_id;
-        require_routine(self.authorizer, subject, Action::RoutineManage, Some(id)).await?;
+        self.require_manage(subject, id).await?;
         self.found(organization_id, id).await?;
         if !self
             .routines
@@ -444,7 +476,7 @@ where
         trigger_id: RoutineTriggerId,
     ) -> Result<IssuedTrigger, CoreError> {
         let organization_id = subject.organization_id;
-        require_routine(self.authorizer, subject, Action::RoutineManage, Some(id)).await?;
+        self.require_manage(subject, id).await?;
         let listing = self.found(organization_id, id).await?;
         let mut trigger = trigger_of(&listing, trigger_id)?;
         if !matches!(trigger.kind, TriggerKind::Webhook { .. }) {
@@ -472,7 +504,7 @@ where
         id: RoutineId,
     ) -> Result<Routine, CoreError> {
         let organization_id = subject.organization_id;
-        require_routine(self.authorizer, subject, Action::RoutineManage, Some(id)).await?;
+        self.require_manage(subject, id).await?;
         let routine = self.found(organization_id, id).await?.routine;
         if routine.archived {
             return Err(CoreError::Invalid("the routine is archived".into()));
@@ -491,6 +523,18 @@ where
             .await?
             .filter(|(routine, trigger)| routine.is_active() && trigger.enabled)
             .ok_or(CoreError::NotFound)
+    }
+
+    async fn require_manage(&mut self, subject: Subject, id: RoutineId) -> Result<(), CoreError> {
+        let routine = self.found(subject.organization_id, id).await?.routine;
+        let owned = routine.created_by == subject.id;
+        require_routine(
+            self.authorizer,
+            subject,
+            Action::RoutineManage { owned },
+            Some(id),
+        )
+        .await
     }
 
     async fn found(
@@ -557,9 +601,17 @@ where
         routine: Routine,
         trigger: Trigger,
         now: DateTime<Utc>,
-    ) -> Result<Triggered, CoreError> {
+    ) -> Result<Result<Triggered, RoutineHookRefusal>, CoreError> {
+        let recent = self
+            .runs
+            .count_triggered_since(trigger.id, now - Duration::minutes(1))
+            .await?;
+        if recent >= HOOKS_PER_MINUTE {
+            return Ok(Err(RoutineHookRefusal::RateLimited));
+        }
         self.advance(&routine, trigger, RunOrigin::Webhook, Some(now), now)
             .await
+            .map(Ok)
     }
 
     /// A manual launch: a passage now, whatever the policies say.
@@ -573,7 +625,66 @@ where
             RoutineRunStatus::Pending,
         );
         self.runs.insert(&run).await?;
-        Ok(Job { routine, run })
+        Ok(Job {
+            routine,
+            run,
+            signal: None,
+        })
+    }
+
+    /// A GitHub event a trigger matched: a passage about its issue or pull
+    /// request, unless the agent may not use the repository or the routine's
+    /// card about it is still open and `if_open` is not `always` (`queue`
+    /// skips too: an event is not worth replaying later).
+    pub async fn trigger_github(
+        &mut self,
+        routine: Routine,
+        trigger: Trigger,
+        signal: GithubSignal,
+        granted: bool,
+        now: DateTime<Utc>,
+    ) -> Result<Result<GithubTriggered, RoutineHookRefusal>, CoreError> {
+        let recent = self
+            .runs
+            .count_triggered_since(trigger.id, now - Duration::minutes(1))
+            .await?;
+        if recent >= HOOKS_PER_MINUTE {
+            return Ok(Err(RoutineHookRefusal::RateLimited));
+        }
+        let subject = signal.subject();
+        let fresh = |status| {
+            RoutineRun::new(
+                &routine,
+                Some(trigger.id),
+                RunOrigin::Github,
+                now,
+                now,
+                status,
+            )
+            .about(subject.clone())
+        };
+        let skip = if !granted {
+            Some(SkipReason::RepositoryNotGranted)
+        } else if routine.if_open != IfOpen::Always
+            && self.runs.subject_card_open(routine.id, &subject).await?
+        {
+            Some(SkipReason::SubjectOpen)
+        } else {
+            None
+        };
+        if let Some(reason) = skip {
+            let run = fresh(RoutineRunStatus::Skipped).with_reason(reason.text());
+            self.runs.insert(&run).await?;
+            self.announce_skipped(&run)?;
+            return Ok(Ok(GithubTriggered::Skipped(run)));
+        }
+        let run = fresh(RoutineRunStatus::Pending);
+        self.runs.insert(&run).await?;
+        Ok(Ok(GithubTriggered::Run(Box::new(Job {
+            routine,
+            run,
+            signal: Some(Box::new(signal)),
+        }))))
     }
 
     pub async fn record(
@@ -582,7 +693,9 @@ where
         outcome: JobOutcome,
         now: DateTime<Utc>,
     ) -> Result<RoutineRun, CoreError> {
-        let Job { routine, mut run } = job;
+        let Job {
+            routine, mut run, ..
+        } = job;
         match outcome {
             JobOutcome::Created {
                 card_id,
@@ -695,6 +808,7 @@ where
                 Ok(Triggered::Run(Box::new(Job {
                     routine: routine.clone(),
                     run,
+                    signal: None,
                 })))
             }
         }
@@ -711,6 +825,19 @@ where
             reason: run.reason.clone().unwrap_or_default(),
         })
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RoutineHookRefusal {
+    #[error("the trigger passed more than {HOOKS_PER_MINUTE} times in the last minute")]
+    RateLimited,
+}
+
+/// What a GitHub event a trigger matched produced.
+#[derive(Debug, Clone)]
+pub enum GithubTriggered {
+    Run(Box<Job>),
+    Skipped(RoutineRun),
 }
 
 /// What a claimed trigger or a webhook call produced.
@@ -845,7 +972,81 @@ pub fn slugify(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use matos_events::DomainEvent;
+
     use super::*;
+    use crate::domain::routine::{
+        ports::{MockRoutineRepository, MockRoutineRunRepository},
+        tests::routine,
+    };
+
+    #[derive(Default)]
+    struct RecordingEmitter(Arc<Mutex<Vec<String>>>);
+
+    impl EventEmitter for RecordingEmitter {
+        fn emit<Ev: DomainEvent>(&self, _event: &Ev) -> Result<(), CoreError> {
+            self.0.lock().unwrap().push(Ev::KIND.to_owned());
+            Ok(())
+        }
+    }
+
+    fn webhook(routine: &Routine) -> Trigger {
+        Trigger {
+            id: RoutineTriggerId::new(),
+            organization_id: routine.organization_id,
+            routine_id: routine.id,
+            enabled: true,
+            kind: TriggerKind::Webhook {
+                token_hash: TokenHash::of("token"),
+                token_hint: "oken".into(),
+            },
+            next_run_at: None,
+            created_at: Utc::now(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_webhook_over_its_rate_stores_nothing() {
+        let routine = routine(OrganizationId::new());
+        let trigger = webhook(&routine);
+        let mut runs = MockRoutineRunRepository::new();
+        runs.expect_count_triggered_since()
+            .returning(|_, _| Box::pin(async { Ok(HOOKS_PER_MINUTE) }));
+        runs.expect_insert().never();
+        runs.expect_queued().never();
+        let emitter = RecordingEmitter::default();
+        let refused = RoutineScheduler::new(MockRoutineRepository::new(), runs, &emitter)
+            .trigger(routine, trigger, Utc::now())
+            .await
+            .unwrap();
+        assert_eq!(refused.unwrap_err(), RoutineHookRefusal::RateLimited);
+        assert!(emitter.0.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_webhook_under_its_rate_proceeds() {
+        let routine = routine(OrganizationId::new());
+        let trigger = webhook(&routine);
+        let mut runs = MockRoutineRunRepository::new();
+        runs.expect_count_triggered_since()
+            .returning(|_, _| Box::pin(async { Ok(HOOKS_PER_MINUTE - 1) }));
+        runs.expect_queued()
+            .times(1)
+            .returning(|_| Box::pin(async { Ok(None) }));
+        runs.expect_previous_card_open()
+            .returning(|_| Box::pin(async { Ok(false) }));
+        runs.expect_insert()
+            .times(1)
+            .returning(|_| Box::pin(async { Ok(()) }));
+        let emitter = RecordingEmitter::default();
+        let triggered = RoutineScheduler::new(MockRoutineRepository::new(), runs, &emitter)
+            .trigger(routine, trigger, Utc::now())
+            .await
+            .unwrap();
+        assert!(matches!(triggered, Ok(Triggered::Run(_))));
+    }
 
     #[test]
     fn a_slug_drops_accents_and_punctuation() {

@@ -2,12 +2,15 @@
 //! creating a card for an agent, assigning one, or replying on its card.
 
 use matos_common::{CardId, CoreError, RunId};
-use matos_core::domain::{
-    agent_task::{ExtraRepositories, RepositoryTarget, StartAgentRun},
-    card::Column,
-    crew::CrewAgent,
-    execution::RepositoryRef,
-    run::{RunStatus, RunSubject},
+use matos_core::{
+    StartedAgentRun,
+    domain::{
+        agent_task::{ExtraRepositories, MAX_EXTRA_REPOSITORIES, RepositoryTarget, StartAgentRun},
+        card::Column,
+        crew::CrewAgent,
+        execution::RepositoryRef,
+        run::{RunStatus, RunSubject},
+    },
 };
 use matos_github::GithubApps;
 use matos_handlers::{ApiError, AppState, Caller, RunnerHandle};
@@ -22,6 +25,7 @@ pub enum Handoff {
     Created {
         repository: Option<RepositoryRef>,
         extra_repositories: Vec<RepositoryRef>,
+        model: Option<String>,
     },
     Assigned,
     Replied,
@@ -39,14 +43,17 @@ pub struct AgentRunOutcome {
     pub skipped: Option<String>,
     /// French, for the person.
     pub message: Option<String>,
+    /// The model chosen for the run; null when it runs on the agent's.
+    pub model: Option<String>,
 }
 
 impl AgentRunOutcome {
-    fn started(run_id: RunId) -> Self {
+    fn started(started: StartedAgentRun) -> Self {
         Self {
-            run_id: Some(run_id),
+            run_id: Some(started.run_id),
             skipped: None,
             message: None,
+            model: started.model,
         }
     }
 
@@ -55,6 +62,7 @@ impl AgentRunOutcome {
             run_id: None,
             skipped: Some(code.to_owned()),
             message: Some(message.into()),
+            model: None,
         }
     }
 }
@@ -94,13 +102,13 @@ fn cancel_failure(card_id: CardId, error: &CoreError) -> AgentRunOutcome {
     match error {
         CoreError::Forbidden { .. } => AgentRunOutcome::skipped(
             "cancel_forbidden",
-            "Seul l'initiateur du run ou un administrateur peut l'arrêter : le message est publié, l'agent n'est pas relancé.",
+            "Only the member who started the run or an admin can stop it: the message is posted, the agent is not restarted.",
         ),
         _ => {
             tracing::warn!(%card_id, ?error, "the active run was not cancelled");
             AgentRunOutcome::skipped(
                 "cancel_failed",
-                "Le run en cours n'a pas pu être arrêté : le message est publié, l'agent n'est pas relancé.",
+                "The active run could not be stopped: the message is posted, the agent is not restarted.",
             )
         }
     }
@@ -128,7 +136,7 @@ pub async fn hand_off(
             tracing::warn!(%card_id, ?error, "the agent was not started");
             Some(AgentRunOutcome::skipped(
                 "failed",
-                "L'agent n'a pas pu être lancé.",
+                "The agent could not be started.",
             ))
         }
     }
@@ -157,6 +165,10 @@ async fn try_hand_off(
     if !open {
         return Ok(None);
     }
+    let model = match &handoff {
+        Handoff::Created { model, .. } => model.clone(),
+        Handoff::Assigned | Handoff::Replied => None,
+    };
     let agent = state
         .usecase
         .get_crew_agent(subject.clone(), agent_id)
@@ -170,12 +182,13 @@ async fn try_hand_off(
                 StartAgentRun {
                     expected_version: card.version,
                     allow_writes: false,
+                    model,
                 },
             )
             .await
             .map_err(RunAgentError::from)
             {
-                Ok(started) => AgentRunOutcome::started(started.run_id),
+                Ok(started) => AgentRunOutcome::started(started),
                 Err(error) => outcome_of(card_id, error),
             },
         ));
@@ -186,6 +199,16 @@ async fn try_hand_off(
             .iter()
             .find_map(|overview| match &overview.run.subject {
                 RunSubject::AgentTask { .. } => Some(Ok(Plan::Connectors)),
+                RunSubject::Card {
+                    repository,
+                    extra_repositories,
+                    ..
+                } if !std::iter::once(repository)
+                    .chain(extra_repositories)
+                    .all(|used| agent.repository_grants.allows(used)) =>
+                {
+                    Some(plan_of(&agent, None, Vec::new()))
+                }
                 RunSubject::Card {
                     repository,
                     base_branch,
@@ -210,6 +233,7 @@ async fn try_hand_off(
         Handoff::Created {
             repository,
             extra_repositories,
+            ..
         } => (repository, extra_repositories),
         _ => (None, Vec::new()),
     };
@@ -230,6 +254,7 @@ async fn try_hand_off(
     let command = StartAgentRun {
         expected_version: card.version,
         allow_writes: false,
+        model,
     };
     let started = match plan {
         Plan::Connectors => start_with_connectors(state, caller, card_id, command)
@@ -240,7 +265,7 @@ async fn try_hand_off(
         }
     };
     Ok(Some(match started {
-        Ok(started) => AgentRunOutcome::started(started.run_id),
+        Ok(started) => AgentRunOutcome::started(started),
         Err(error) => outcome_of(card_id, error),
     }))
 }
@@ -252,11 +277,11 @@ fn outcome_of(card_id: CardId, error: RunAgentError) -> AgentRunOutcome {
         }
         RunAgentError::Api(ApiError::Conflict(_)) => AgentRunOutcome::skipped(
             "agent_busy",
-            "L'agent travaille déjà sur cette tâche : il lira ce message à la fin de son tour.",
+            "The agent is already working on this task: it will read this message at the end of its turn.",
         ),
         RunAgentError::Api(error) => {
             tracing::warn!(%card_id, ?error, "the agent was not started");
-            AgentRunOutcome::skipped("failed", "L'agent n'a pas pu être lancé.")
+            AgentRunOutcome::skipped("failed", "The agent could not be started.")
         }
     }
 }
@@ -271,13 +296,14 @@ fn card_repositories(
         .iter()
         .map(|name| name.parse::<RepositoryRef>())
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| AgentRunOutcome::skipped("failed", "Un dépôt de la tâche est invalide."))?
+        .map_err(|_| AgentRunOutcome::skipped("failed", "A repository of the task is invalid."))?
         .into_iter();
     Ok(parsed.next().map(|first| (first, parsed.collect())))
 }
 
-/// Where the agent works when nothing says otherwise: its connectors, or its
-/// only repository; with several, the one the person named, or none.
+/// Where the agent works when nothing says otherwise: its connectors, or the
+/// repositories it is granted, the first being its primary one. Past what one
+/// run modifies, none: the person names them.
 fn plan_of(
     agent: &CrewAgent,
     requested: Option<RepositoryRef>,
@@ -299,13 +325,17 @@ fn plan_of(
         return Ok(Plan::Connectors);
     }
     match repositories {
-        [only] => with_extras(
+        [primary, granted @ ..] if granted.len() <= MAX_EXTRA_REPOSITORIES => with_extras(
             RepositoryTarget {
-                repository: only.clone(),
+                repository: primary.clone(),
                 base_branch: None,
                 extra_repositories: ExtraRepositories::default(),
             },
-            extras,
+            if granted.is_empty() {
+                extras
+            } else {
+                granted.to_vec()
+            },
         )
         .map(Plan::Repository),
         _ => Ok(Plan::Connectors),

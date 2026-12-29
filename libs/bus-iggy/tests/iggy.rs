@@ -90,7 +90,36 @@ async fn published_events_are_polled_in_order() {
     let polled = bus.poll(Topic::Runs, "test-group", 10).await.unwrap();
     drop_stream(&args).await;
 
-    assert_eq!(polled, events);
+    assert_eq!(polled.envelopes, events);
+}
+
+#[tokio::test]
+async fn a_poll_is_delivered_again_until_its_offsets_are_committed() {
+    let Some(address) = address() else {
+        eprintln!("skipped: IGGY_ADDRESS is unset");
+        return;
+    };
+    let args = args(address);
+    let bus = IggyEventBus::connect(&args).await.unwrap();
+    let events: Vec<_> = (0..3).map(|n| envelope(Uuid::now_v7(), n)).collect();
+    bus.publish(&events).await.unwrap();
+
+    let first = bus.poll(Topic::Runs, "commit-group", 10).await.unwrap();
+    let again = bus.poll(Topic::Runs, "commit-group", 10).await.unwrap();
+    bus.commit(Topic::Runs, "commit-group", &again.offsets)
+        .await
+        .unwrap();
+    let after = bus.poll(Topic::Runs, "commit-group", 10).await.unwrap();
+    drop_stream(&args).await;
+
+    let ids = |polled: &[EventEnvelope]| {
+        let mut ids: Vec<_> = polled.iter().map(|e| e.id).collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(ids(&first.envelopes), ids(&events));
+    assert_eq!(ids(&again.envelopes), ids(&events));
+    assert!(after.envelopes.is_empty());
 }
 
 #[tokio::test]

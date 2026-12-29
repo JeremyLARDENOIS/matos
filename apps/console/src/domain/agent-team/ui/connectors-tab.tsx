@@ -53,11 +53,11 @@ export function ConnectorsTab({
 				actions={<Link to="/connectors/{-$tab}">Gérer les connecteurs</Link>}
 			>
 				{error ? (
-					<p role="alert" className="m-0 px-6 py-5 text-signal-danger">
+					<p role="alert" className="m-0 px-4 py-3 text-signal-danger">
 						Impossible de charger les connecteurs.
 					</p>
 				) : loading ? (
-					<output className="m-0 block px-6 py-5 text-muted-foreground">
+					<output className="m-0 block px-4 py-3 text-muted-foreground">
 						Chargement des connecteurs…
 					</output>
 				) : connectors.length === 0 && orphans.length === 0 ? (
@@ -103,7 +103,7 @@ export function ConnectorsTab({
 					</Rows>
 				)}
 				{connectors.some((c) => !c.connected && granted.includes(c.slug)) ? (
-					<p className="m-0 border-t px-6 py-4 text-muted-foreground">
+					<p className="m-0 border-t px-4 py-2.5 text-muted-foreground">
 						Tu n'as pas connecté ton compte à certains connecteurs autorisés :
 						l'agent ne pourra pas s'en servir en ton nom tant que tu ne t'y es
 						pas connecté.

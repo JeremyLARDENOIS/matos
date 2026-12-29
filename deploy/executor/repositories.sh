@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 REPORT_MAX_BYTES=1048576
 REPORT_CHUNK_CHARS=4096
 REPORT_NOTE=$'\n\n_[rapport tronque a 1 Mio]_\n'
@@ -116,6 +117,22 @@ extra_clone_one() {
   }
 }
 
+# Installs the issue files the pod received as a read-only Secret volume
+# (ISSUE_CONTEXT_MOUNT) at ISSUE_CONTEXT_PATH: copies, not symlinks, and not
+# writable. Nothing to do without a mount; a mount without a file is fine.
+issue_context_install() {
+  [ -n "${ISSUE_CONTEXT_MOUNT:-}" ] && [ -d "$ISSUE_CONTEXT_MOUNT" ] || return 0
+  : "${ISSUE_CONTEXT_PATH:?}"
+  mkdir -p "$ISSUE_CONTEXT_PATH"
+  local file
+  for file in "$ISSUE_CONTEXT_MOUNT"/*.md; do
+    [ -e "$file" ] || continue
+    cp -L "$file" "$ISSUE_CONTEXT_PATH/" || echo "issue context: $file was not copied" >&2
+  done
+  chmod -R a-w "$ISSUE_CONTEXT_PATH"
+  return 0
+}
+
 # Clones the repositories of EXTRA_REPOSITORIES, one per line:
 # owner/name, path, base branch, max files, max lines, allowed paths
 # (comma-separated, may be empty). They are required: a failure is reported
@@ -170,6 +187,24 @@ primary_label() {
   fi
 }
 
+PUSHED_FILES_MAX=50
+
+pushed_files_json() {
+  local listed total
+  listed="$(git -c core.quotepath=false diff --name-only --no-renames --no-ext-diff "$1" HEAD)"
+  total="$(printf '%s' "$listed" | grep -c . || true)"
+  printf ',"files":[%s],"more":%s' \
+    "$(printf '%s\n' "$listed" | grep . | head -n "$PUSHED_FILES_MAX" | guard_json_lines | paste -sd, -)" \
+    "$((total > PUSHED_FILES_MAX ? total - PUSHED_FILES_MAX : 0))"
+}
+
+guard_json_lines() {
+  local line
+  while IFS= read -r line; do
+    printf '"%s"\n' "$(printf '%s' "$line" | guard_json)"
+  done
+}
+
 publish_stage() {
   git reset -q --soft "$1"
   git add -A
@@ -206,7 +241,7 @@ publish_changes() {
   total="${#labels[@]}"
 
   for ((i = 0; i < total; i++)); do
-    cd "${dirs[$i]}"
+    cd "${dirs[$i]}" || return 1
     if publish_stage "${bases[$i]}"; then
       changed+=(1)
       any=true
@@ -214,7 +249,7 @@ publish_changes() {
       changed+=(0)
     fi
   done
-  cd "$primary_dir"
+  cd "$primary_dir" || return 1
   if [ "$any" = false ]; then
     marker no_changes
     return 0
@@ -222,7 +257,7 @@ publish_changes() {
 
   for ((i = 0; i < total; i++)); do
     [ "${changed[$i]}" = 1 ] || continue
-    cd "${dirs[$i]}"
+    cd "${dirs[$i]}" || return 1
     if [ "$i" -eq 0 ]; then
       guard_check || true
     else
@@ -237,7 +272,7 @@ publish_changes() {
       fi
     done
   done
-  cd "$primary_dir"
+  cd "$primary_dir" || return 1
   if [ "${#reasons[@]}" -gt 0 ]; then
     guard_reasons=("${reasons[@]}")
     guard_blocked_marker
@@ -247,11 +282,14 @@ publish_changes() {
 
   for ((i = 0; i < total; i++)); do
     [ "${changed[$i]}" = 1 ] || continue
-    cd "${dirs[$i]}"
-    guard_lint
+    cd "${dirs[$i]}" || return 1
     if [ "$i" -eq 0 ]; then
+      guard_lint
+      guard_test
       guard_quality_marker
     else
+      MATOS_LINT_COMMAND="" guard_lint
+      MATOS_TEST_COMMAND="" guard_test
       guard_quality_marker "${labels[$i]}"
     fi
     message="$(mktemp /tmp/message.XXXXXX)"
@@ -266,10 +304,10 @@ publish_changes() {
     emit_report "$(dirname "$CONTRIBUTION_PATH")/contribution/${labels[$i]%%/*}__${labels[$i]#*/}.md" \
       contribution "${labels[$i]}" || true
     if [ "$i" -eq 0 ]; then
-      marker pushed ",\"sha\":\"$(git rev-parse HEAD)\""
+      marker pushed ",\"sha\":\"$(git rev-parse HEAD)\"$(pushed_files_json "${bases[$i]}")"
     else
-      marker pushed ",\"sha\":\"$(git rev-parse HEAD)\",\"repository\":\"${labels[$i]}\""
+      marker pushed ",\"sha\":\"$(git rev-parse HEAD)\",\"repository\":\"${labels[$i]}\"$(pushed_files_json "${bases[$i]}")"
     fi
   done
-  cd "$primary_dir"
+  cd "$primary_dir" || return 1
 }

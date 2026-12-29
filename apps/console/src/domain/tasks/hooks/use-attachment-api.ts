@@ -1,5 +1,6 @@
 import { api } from '#/api'
 import type { Schemas } from '#/api/api.client'
+import { IDEMPOTENCY_HEADER } from '#/api/idempotency'
 
 export function uploadAttachment(
 	file: File,
@@ -8,7 +9,8 @@ export function uploadAttachment(
 	form.append('file', file)
 	return api.post('/api/v1/attachments', {
 		body: form as unknown as Schemas.UploadAttachmentRequest,
-	})
+		header: { [IDEMPOTENCY_HEADER]: crypto.randomUUID() },
+	} as { body: Schemas.UploadAttachmentRequest })
 }
 
 export async function deleteAttachment(id: string): Promise<void> {

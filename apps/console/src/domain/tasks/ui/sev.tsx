@@ -16,7 +16,7 @@ export function Sev({
 	return (
 		<span
 			className={cn(
-				'rounded-[6px] border px-2 py-px text-[11px] font-medium whitespace-nowrap',
+				'rounded-sm border px-2 py-px text-[11px] font-medium whitespace-nowrap',
 				TONE[tone],
 			)}
 		>

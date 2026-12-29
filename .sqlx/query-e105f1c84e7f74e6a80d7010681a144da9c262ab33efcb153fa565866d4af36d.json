@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE budget_reservations SET status = 'released', released_at = $3\n             WHERE run_id = $1 AND seq = $2 AND status = 'reserved'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e105f1c84e7f74e6a80d7010681a144da9c262ab33efcb153fa565866d4af36d"
+}

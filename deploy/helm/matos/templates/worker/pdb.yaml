@@ -1,0 +1,14 @@
+{{- if and .Values.worker.enabled .Values.worker.podDisruptionBudget.enabled (gt (int .Values.worker.replicaCount) 1) }}
+{{- $ctx := dict "root" . "component" "worker" }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "matos.componentName" $ctx }}
+  labels:
+    {{- include "matos.labels" $ctx | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.worker.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "matos.selectorLabels" $ctx | nindent 6 }}
+{{- end }}

@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT strategy FROM provider_routing\n            WHERE organization_id = $1 AND subject IS NOT DISTINCT FROM $2 AND kind = $3\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "strategy",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8b81c9716b58498f5f02559118a9170ee2ecf7610b220e81d7d91c9ae962e21e"
+}

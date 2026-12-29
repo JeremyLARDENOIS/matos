@@ -1,4 +1,6 @@
-use matos_core::domain::{provider::ProviderKind, run::step::Pricing};
+use std::sync::LazyLock;
+
+use matos_core::domain::{budget::prices::PriceBook, provider::ProviderKind, run::step::Pricing};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Price {
@@ -78,11 +80,45 @@ fn table(kind: ProviderKind) -> &'static [(&'static str, Price)] {
     }
 }
 
-pub(crate) fn price_of(kind: ProviderKind, model: &str) -> Option<Price> {
-    table(kind)
-        .iter()
-        .find(|(id, _)| *id == model)
-        .map(|(_, price)| *price)
+impl From<Price> for Pricing {
+    fn from(price: Price) -> Self {
+        Self {
+            input_per_million_micros: price.input_per_mtok_micros,
+            output_per_million_micros: price.output_per_mtok_micros,
+        }
+    }
+}
+
+impl From<Pricing> for Price {
+    fn from(pricing: Pricing) -> Self {
+        Self {
+            input_per_mtok_micros: pricing.input_per_million_micros,
+            output_per_mtok_micros: pricing.output_per_million_micros,
+        }
+    }
+}
+
+static BOOK: LazyLock<PriceBook> = LazyLock::new(price_book);
+
+/// Every priced model with its provider: what the budget estimates a call with.
+pub fn price_book() -> PriceBook {
+    PriceBook::new(
+        ProviderKind::ALL
+            .into_iter()
+            .flat_map(|kind| {
+                table(kind)
+                    .iter()
+                    .map(move |(model, price)| (kind, (*model).to_owned(), Pricing::from(*price)))
+            })
+            .collect(),
+    )
+}
+
+/// The price of a model, and whether it is an estimate: a model the tables do
+/// not know costs what the most expensive known one does, never nothing.
+pub(crate) fn price_of(kind: ProviderKind, model: &str) -> (Price, bool) {
+    let priced = BOOK.price_of(kind, model);
+    (Price::from(priced.pricing), priced.estimated)
 }
 
 /// Every model an executor runs on, with its price, for pricing the usage of
@@ -118,14 +154,19 @@ mod tests {
         let haiku = price_of(ProviderKind::Anthropic, "claude-haiku-5-5");
         assert_eq!(
             haiku,
-            Some(Price {
-                input_per_mtok_micros: 100_000,
-                output_per_mtok_micros: 500_000
-            })
+            (
+                Price {
+                    input_per_mtok_micros: 100_000,
+                    output_per_mtok_micros: 500_000
+                },
+                false
+            )
         );
         assert_eq!(
-            price_of(ProviderKind::Anthropic, "claude-opus-5-5").map(|p| p.output_per_mtok_micros),
-            Some(20_000_000)
+            price_of(ProviderKind::Anthropic, "claude-opus-5-5")
+                .0
+                .output_per_mtok_micros,
+            20_000_000
         );
     }
 
@@ -152,45 +193,54 @@ mod tests {
     #[test]
     fn every_codex_model_has_a_price() {
         for model in CODEX_MODELS {
-            assert!(price_of(ProviderKind::OpenAi, model).is_some(), "{model}");
+            assert!(!price_of(ProviderKind::OpenAi, model).1, "{model}");
         }
         assert_eq!(
             price_of(ProviderKind::OpenAi, "gpt-6-luna"),
-            Some(price(100_000, 500_000))
+            (price(100_000, 500_000), false)
         );
     }
 
     #[test]
     fn every_antigravity_model_has_a_price() {
         for (model, _) in ANTIGRAVITY_MODELS {
-            assert!(price_of(ProviderKind::Google, model).is_some(), "{model}");
+            assert!(!price_of(ProviderKind::Google, model).1, "{model}");
         }
     }
 
     #[test]
     fn every_mistral_vibe_model_has_a_price() {
         for (model, _) in MISTRAL_VIBE_MODELS {
-            assert!(price_of(ProviderKind::Mistral, model).is_some(), "{model}");
+            assert!(!price_of(ProviderKind::Mistral, model).1, "{model}");
         }
         assert_eq!(
             price_of(ProviderKind::Mistral, "mistral-medium-3.5"),
-            Some(price(1_500_000, 7_500_000))
+            (price(1_500_000, 7_500_000), false)
         );
     }
 
     #[test]
-    fn an_unknown_model_or_provider_has_no_price() {
-        assert_eq!(
-            price_of(ProviderKind::Anthropic, "claude-haiku-5-5-20260101"),
-            None
-        );
-        assert_eq!(
-            price_of(ProviderKind::Mistral, "mistral-large-latest"),
-            None
-        );
-        assert_eq!(
-            price_of(ProviderKind::OpenAiCompatible, "claude-haiku-5-5"),
-            None
+    fn an_unknown_model_or_provider_costs_the_most_expensive_known_price() {
+        let dearest = price(10_000_000, 50_000_000);
+        for (kind, model) in [
+            (ProviderKind::Anthropic, "claude-haiku-5-5-20260101"),
+            (ProviderKind::Mistral, "mistral-large-latest"),
+            (ProviderKind::OpenAiCompatible, "claude-haiku-5-5"),
+            (ProviderKind::OpenAiCompatible, "llama-local"),
+        ] {
+            assert_eq!(price_of(kind, model), (dearest, true), "{model}");
+        }
+    }
+
+    #[test]
+    fn the_book_lists_every_priced_model_under_its_provider() {
+        let book = price_book();
+        let known = book.price_of(ProviderKind::Google, "gemini-3.8-flash");
+        assert!(!known.estimated);
+        assert_eq!(known.pricing.output_per_million_micros, 7_500_000);
+        assert!(
+            book.price_of(ProviderKind::Google, "claude-haiku-5-5")
+                .estimated
         );
     }
 }

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT c.\"column\"\n            FROM routine_runs rr\n            JOIN cards c ON c.id = rr.card_id\n            WHERE rr.routine_id = $1 AND rr.subject = $2\n            ORDER BY rr.started_at DESC, rr.id DESC\n            LIMIT 1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "column",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "31467d74d509dbbf395c3842c6d45e1d0460f9ddc7c9eb515adc49d8a3d98af1"
+}

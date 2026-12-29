@@ -61,6 +61,62 @@ const BASE: MockRoutes = {
 		total,
 		rows: [],
 	},
+	'GET /api/v1/analytics/costs/models': {
+		from: '2026-10-19T00:00:00Z',
+		to: '2026-11-18T00:00:00Z',
+		total,
+		rows: [],
+	},
+	'GET /api/v1/analytics/cards': {
+		finished: 38,
+		finished_first_time: 31,
+		proposed: 52,
+		proposed_validated: 44,
+		proposed_rejected: 8,
+		decision_delay_median_seconds: 1380,
+	},
+	'GET /api/v1/analytics/costs/tasks': {
+		from: '2026-10-19T00:00:00Z',
+		to: '2026-11-18T00:00:00Z',
+		total,
+		rows: [
+			{
+				card_id: CARD_ID,
+				title: 'Relancer les factures',
+				...figures,
+				agents: [],
+			},
+			{
+				card_id: 'c0000000-0000-4000-8000-000000000002',
+				title: 'Trier le courrier',
+				input_tokens: 0,
+				output_tokens: 0,
+				cost_micros: 500_000,
+				agents: [],
+			},
+		],
+	},
+}
+
+const USERS = {
+	from: '2026-10-19T00:00:00Z',
+	to: '2026-11-18T00:00:00Z',
+	total,
+	rows: [
+		{
+			user: 'ann@example.test',
+			...figures,
+			models: [
+				{ model: 'claude-code', ...figures, cost_micros: 1_000_000 },
+				{ model: 'qwen3-32b', ...figures, cost_micros: 200_000 },
+			],
+		},
+		{
+			user: 'bob@example.test',
+			...figures,
+			models: [{ model: 'claude-code', ...figures, cost_micros: 300_000 }],
+		},
+	],
 }
 
 afterEach(() => {
@@ -85,12 +141,134 @@ const urls = (fetchMock: ReturnType<typeof mockApi>, path: string) =>
 		.filter((url) => url.pathname === path)
 
 describe('MetricsPage', () => {
-	it('renders one link per tab', async () => {
+	it('renders one link per tab, without the tasks tab', async () => {
 		await open('projets')
 		const nav = screen.getByRole('navigation', {
-			name: 'Sections des métriques',
+			name: 'Vues des métriques',
 		})
-		expect(within(nav).getAllByRole('link')).toHaveLength(METRICS_TABS.length)
+		const links = within(nav).getAllByRole('link')
+		expect(links.map((link) => link.textContent)).toEqual([
+			'Projets',
+			'Agents',
+			'Modèles',
+			'Utilisateurs',
+		])
+		expect(links).toHaveLength(METRICS_TABS.length)
+	})
+
+	it('draws the cost per project with a total row', async () => {
+		await open('projets')
+		expect(
+			await screen.findByRole('heading', { name: 'Coût par projet' }),
+		).toBeTruthy()
+		expect(
+			screen.getByRole('img', {
+				name: /Coût réparti par projet : Sans projet/,
+			}),
+		).toBeTruthy()
+		const total = screen.getByRole('rowheader', { name: 'Total' }).closest('tr')
+		if (!total) throw new Error('total row not found')
+		const cells = within(total)
+			.getAllByRole('cell')
+			.map((cell) => cell.textContent)
+		expect(cells.slice(0, 2)).toEqual(['2', '15 k'])
+	})
+
+	it('gives the cost per task from the tasks report', async () => {
+		await open('projets')
+		expect(await screen.findByText(/pour 2 tâches/)).toBeTruthy()
+		expect(screen.getByText('Coût par tâche')).toBeTruthy()
+	})
+
+	it('shows each agent with its crab and model', async () => {
+		await open('agents', {
+			...BASE,
+			'GET /api/v1/team/agents': {
+				items: [
+					{
+						id: AGENT_ID,
+						name: 'Iris (Relais retours)',
+						hue: 120,
+						model: 'qwen3-32b',
+					},
+				],
+			},
+			'GET /api/v1/analytics/costs/agents': {
+				from: '2026-10-19T00:00:00Z',
+				to: '2026-11-18T00:00:00Z',
+				total,
+				rows: [
+					{
+						agent_id: AGENT_ID,
+						name: 'Iris (Relais retours)',
+						runs: 4,
+						...figures,
+					},
+				],
+			},
+		})
+		expect(
+			await screen.findByRole('heading', { name: 'Coût par agent' }),
+		).toBeTruthy()
+		const row = screen.getByRole('rowheader', { name: /Iris/ })
+		expect(row.textContent).toContain('qwen3-32b')
+		expect(row.querySelector('svg')).toBeTruthy()
+	})
+
+	it('reads the cost per model from the models report', async () => {
+		const fetchMock = await open('modeles', {
+			...BASE,
+			'GET /api/v1/analytics/costs/models': {
+				from: '2026-10-19T00:00:00Z',
+				to: '2026-11-18T00:00:00Z',
+				total,
+				rows: [
+					{ model: 'claude-code', ...figures, cost_micros: 1_300_000 },
+					{ model: 'qwen3-32b', ...figures, cost_micros: 200_000 },
+				],
+			},
+		})
+		expect(
+			await screen.findByRole('heading', { name: 'Coût par modèle' }),
+		).toBeTruthy()
+		const [first, second] = screen.getAllByRole('rowheader')
+		expect(first?.textContent).toContain('claude-code')
+		expect(second?.textContent).toContain('qwen3-32b')
+		expect(urls(fetchMock, '/api/v1/analytics/costs/models')).not.toHaveLength(
+			0,
+		)
+		expect(urls(fetchMock, '/api/v1/analytics/costs/users')).toHaveLength(0)
+	})
+
+	it('shows the finished tasks, proposed cards and decision delay', async () => {
+		const fetchMock = await open('projets')
+		expect(await screen.findByText('Tâches terminées')).toBeTruthy()
+		expect(screen.getByText('38')).toBeTruthy()
+		expect(screen.getByText('dont 31 validées du premier coup')).toBeTruthy()
+		expect(screen.getByText('Cartes proposées')).toBeTruthy()
+		expect(screen.getByText('52')).toBeTruthy()
+		expect(screen.getByText('44 validées, 8 rejetées')).toBeTruthy()
+		expect(screen.getByText('Délai avant décision')).toBeTruthy()
+		expect(screen.getByText('23 min')).toBeTruthy()
+		const last = urls(fetchMock, '/api/v1/analytics/cards').at(-1)
+		expect(last?.searchParams.get('from')).toBeTruthy()
+		expect(last?.searchParams.get('to')).toBeTruthy()
+		expect(last?.searchParams.get('agent_id')).toBeNull()
+	})
+
+	it('lists the people with their models', async () => {
+		await open('utilisateurs', {
+			...BASE,
+			'GET /api/v1/analytics/costs/users': USERS,
+		})
+		expect(
+			await screen.findByRole('heading', { name: 'Coût par personne' }),
+		).toBeTruthy()
+		expect(screen.getByRole('columnheader', { name: 'Personne' })).toBeTruthy()
+		await userEvent.click(
+			screen.getByRole('button', { name: /ann@example.test/ }),
+		)
+		expect(screen.getByRole('cell', { name: 'qwen3-32b' })).toBeTruthy()
 	})
 
 	it('shows the API total and unfolds a row on its agents', async () => {

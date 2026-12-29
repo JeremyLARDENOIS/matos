@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE user_provider_preferences SET is_default = TRUE\n            WHERE organization_id = $1 AND subject = $2 AND kind = $3\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c59d5f78d52dc94cdbee934fe8cfb09069086a6cf46c41852b74ec136fb70cff"
+}

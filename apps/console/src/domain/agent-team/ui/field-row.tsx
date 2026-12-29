@@ -8,15 +8,15 @@ interface Props {
 }
 
 export const CTL =
-	'w-full min-w-0 rounded-md border bg-background px-3 py-[7px] text-foreground focus:border-primary focus:outline-0'
+	'w-full min-w-0 rounded-md border border-border bg-card px-2.5 py-1 text-[13px] leading-5 text-foreground data-[slot=select-trigger]:h-[30px] focus:border-primary focus:outline-0'
 
 export function FieldRow({ label, hint, children }: Props) {
 	return (
-		<div className="grid min-w-0 gap-x-6 gap-y-2 border-t px-6 py-4 first:border-t-0 sm:grid-cols-[220px_minmax(0,1fr)] sm:items-center [&_select]:max-w-[460px] [&_input:not([type=checkbox])]:max-w-[460px]">
-			<span className="text-muted-foreground">
+		<div className="grid min-w-0 gap-x-6 gap-y-2 border-t px-4 py-1.5 first:border-t-0 sm:grid-cols-[220px_minmax(0,1fr)] sm:items-center [&_[data-slot=select-trigger]]:max-w-[460px] [&_input:not([type=checkbox])]:max-w-[460px] [&_textarea]:max-w-[460px]">
+			<span className="font-medium text-foreground">
 				{label}
 				{hint ? (
-					<div className="mt-1 text-[12.5px] leading-snug text-faint">
+					<div className="mt-0.5 text-[11.5px] leading-snug font-normal text-muted-foreground">
 						{hint}
 					</div>
 				) : null}
@@ -35,7 +35,7 @@ interface InfoProps {
 /** Ligne de lecture : libellé discret à gauche, valeur à droite. */
 export function InfoRow({ label, mono = false, children }: InfoProps) {
 	return (
-		<div className="flex min-w-0 items-baseline justify-between gap-6 py-3 first:pt-0 last:pb-0">
+		<div className="flex min-w-0 items-baseline justify-between gap-5 py-1 first:pt-0 last:pb-0">
 			<dt className="shrink-0 text-muted-foreground">{label}</dt>
 			<dd
 				className={cn(
@@ -55,6 +55,6 @@ export function InfoList({ children }: { children: ReactNode }) {
 
 export function Note({ children }: { children: ReactNode }) {
 	return (
-		<p className="m-0 border-t px-6 py-4 text-muted-foreground">{children}</p>
+		<p className="m-0 border-t px-4 py-2.5 text-muted-foreground">{children}</p>
 	)
 }

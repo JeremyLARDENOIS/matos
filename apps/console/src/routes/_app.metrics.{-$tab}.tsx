@@ -1,15 +1,15 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { MetricsPage } from '#/domain/metrics/feature/metrics-page'
 import { parseMetricsSearch } from '#/domain/metrics/search'
-import { parseMetricsTab } from '#/domain/metrics/tabs'
+import { DEFAULT_METRICS_TAB, parseMetricsTab } from '#/domain/metrics/tabs'
 
 export const Route = createFileRoute('/_app/metrics/{-$tab}')({
 	validateSearch: parseMetricsSearch,
 	beforeLoad: ({ params, search }) => {
-		if (params.tab === undefined)
+		if (parseMetricsTab(params.tab) !== params.tab)
 			throw redirect({
 				to: '/metrics/{-$tab}',
-				params: { tab: 'projets' },
+				params: { tab: DEFAULT_METRICS_TAB },
 				search,
 				replace: true,
 			})

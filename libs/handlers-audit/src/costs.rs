@@ -33,6 +33,10 @@ pub struct DayCostsPath;
 #[typed_path("/api/v1/analytics/costs/users")]
 pub struct UserCostsPath;
 
+#[derive(TypedPath)]
+#[typed_path("/api/v1/analytics/costs/models")]
+pub struct ModelCostsPath;
+
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct CostsQuery {
@@ -253,6 +257,14 @@ pub struct UserCostsResponse {
     pub rows: Vec<UserSpendResponse>,
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ModelCostsResponse {
+    pub from: DateTime<Utc>,
+    pub to: DateTime<Utc>,
+    pub total: SpentResponse,
+    pub rows: Vec<ModelSpendResponse>,
+}
+
 macro_rules! from_report {
     ($response:ident, $row:ty) => {
         impl From<CostReport<$row>> for $response {
@@ -273,12 +285,16 @@ from_report!(AgentCostsResponse, AgentSpend);
 from_report!(TaskCostsResponse, TaskSpend);
 from_report!(UserCostsResponse, UserSpend);
 from_report!(DayCostsResponse, DaySpend);
+from_report!(ModelCostsResponse, ModelSpend);
 
 fn filter(agent: Option<AgentId>, card: Option<CardId>) -> CostFilter {
     CostFilter { agent, card }
 }
 
-fn period(from: Option<DateTime<Utc>>, to: Option<DateTime<Utc>>) -> Result<Period, CoreError> {
+pub(crate) fn period(
+    from: Option<DateTime<Utc>>,
+    to: Option<DateTime<Utc>>,
+) -> Result<Period, CoreError> {
     Period::new(from, to, Utc::now())
 }
 
@@ -407,6 +423,39 @@ pub async fn users_handler(
     let report = state
         .usecase
         .user_costs(
+            caller.subject(),
+            period,
+            filter(query.agent_id, query.card_id),
+        )
+        .await?;
+    Ok(Json(report.into()))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/analytics/costs/models",
+    operation_id = "listModelCosts",
+    tag = super::TAG,
+    params(CostsQuery),
+    responses(
+        (status = 200, description = "Spend per model over the window, summing the user rows of the same filter", body = ModelCostsResponse),
+        (status = 401, description = "Missing or invalid token", body = matos_handlers::errors::ApiErrorResponse),
+        (status = 403, description = "The policy refused the read; agents have no access to costs", body = matos_handlers::errors::ApiErrorResponse),
+        (status = 404, description = "`agent_id` or `card_id` is not one of the organization", body = matos_handlers::errors::ApiErrorResponse),
+        (status = 422, description = "`from` is not before `to`", body = matos_handlers::errors::ApiErrorResponse),
+    ),
+    security(("bearer_auth" = []))
+)]
+pub async fn models_handler(
+    _: ModelCostsPath,
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    Query(query): Query<CostsQuery>,
+) -> Result<Json<ModelCostsResponse>, ApiError> {
+    let period = period(query.from, query.to)?;
+    let report = state
+        .usecase
+        .model_costs(
             caller.subject(),
             period,
             filter(query.agent_id, query.card_id),

@@ -9,6 +9,7 @@ import {
 import { AgentLabel } from '#/domain/routines/ui/agent-avatar'
 import { RunBadge } from '#/domain/routines/ui/run-badge'
 import { Sw, Tbl, Td, Th, Tr } from '#/domain/sources/ui/kit'
+import { formatDateTimeSeconds } from '#/lib/format'
 
 interface Props {
 	routines: ReadonlyArray<Routine>
@@ -21,7 +22,7 @@ interface Props {
 
 function When({ iso, now }: { iso: string; now: number }) {
 	return (
-		<time dateTime={iso} title={new Date(iso).toLocaleString('fr-FR')}>
+		<time dateTime={iso} title={formatDateTimeSeconds(iso)}>
 			{relativeTime(iso, now)}
 		</time>
 	)

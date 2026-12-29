@@ -61,6 +61,18 @@ resource "ferriskey_client" "console" {
   ]))
 }
 
+# Public: the `matos` CLI signs in with the device authorization grant
+# (RFC 8628), so it has no redirect URI and no secret.
+resource "ferriskey_client" "cli" {
+  realm         = ferriskey_realm.organization.name
+  client_id     = "matos-cli"
+  name          = "Matos CLI"
+  client_type   = "public"
+  public_client = true
+
+  direct_access_grants_enabled = false
+}
+
 # Owns the API resource (RFC 8707), so it is a party to console tokens and may
 # exchange them for a token addressed to an agent when a run is queued.
 resource "ferriskey_client" "api" {

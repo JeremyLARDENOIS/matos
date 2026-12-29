@@ -1,9 +1,12 @@
 mod anthropic;
 mod attachments;
 mod auth;
+mod budget;
 pub mod config;
 mod credentials;
+mod documents;
 mod error;
+mod failover;
 mod forward;
 mod git;
 mod google;
@@ -12,6 +15,7 @@ mod openai;
 pub mod pktline;
 mod proxy;
 mod registry;
+mod usage;
 
 pub use credentials::{Credentials, CredentialsError, Live};
 pub use error::ProxyError;

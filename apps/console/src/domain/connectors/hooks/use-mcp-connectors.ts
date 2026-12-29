@@ -5,6 +5,7 @@ import {
 	useQueryClient,
 } from '@tanstack/react-query'
 import { tanstackApi } from '#/api'
+import { useIdempotentMutation } from '#/api/idempotency'
 import { useAccessToken } from '#/domain/identity/hooks/use-access-token'
 
 function invalidateConnectors(client: QueryClient) {
@@ -27,7 +28,7 @@ export function useMcpConnectors(archived = false) {
 
 export function useCreateMcpConnector() {
 	const client = useQueryClient()
-	return useMutation({
+	return useIdempotentMutation({
 		...tanstackApi.mutation('post', '/api/v1/mcp-connectors').mutationOptions,
 		onSuccess: () => invalidateConnectors(client),
 	})

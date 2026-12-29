@@ -1,30 +1,87 @@
 use chrono::Utc;
-use matos_common::{AgentId, CoreError};
+use matos_common::{AgentId, CoreError, OrganizationId};
 use matos_macros::transactional;
 
 use super::MatosUseCase;
 use crate::{
     domain::{
         agent_identity::{AgentIdentity, ports::AgentIdentityRepository},
+        agent_template::{AgentTemplate, list_templates},
+        approval::SYSTEM_ACTOR,
         authorization::Subject,
         crew::{
-            AgentRevision, CrewAgent,
-            service::{CreateAgent, CrewService, UpdateAgent},
+            AgentRevision, CrewAgent, CrewError, CrewRefusal,
+            bundle::{AgentBundle, BundleService},
+            service::{CreateAgent, CrewService, UpdateAgent, ensure_generalist},
         },
     },
-    infrastructure::agent_identity::postgres::PgAgentIdentityRepository,
+    infrastructure::{
+        agent_identity::postgres::PgAgentIdentityRepository, crew::postgres::PgCrewRepository,
+        postgres::SharedTx,
+    },
 };
 
 impl MatosUseCase {
+    /// The agents of the organization. The Généraliste is created on the
+    /// first list of an organization that has none yet.
     #[transactional(crew_agent, authz)]
     pub async fn list_crew(
         &self,
         subject: Subject,
         archived: Option<bool>,
     ) -> Result<Vec<CrewAgent>, CoreError> {
-        CrewService::new(crew_agent_repository, authz)
+        let organization_id = subject.organization_id;
+        let mut agents = CrewService::new(crew_agent_repository, authz)
             .list(subject, archived)
-            .await
+            .await?;
+        if archived != Some(true) && !agents.iter().any(|agent| agent.generalist) {
+            let generalist = self.ensure_generalist_in(&tx, organization_id).await?;
+            agents.push(generalist);
+            agents.sort_by_key(|agent| (agent.name.to_lowercase(), agent.id.0));
+        }
+        Ok(agents)
+    }
+
+    /// The organization's Généraliste, created with its pending identity
+    /// when it has none.
+    #[transactional()]
+    pub async fn ensure_generalist(
+        &self,
+        organization_id: OrganizationId,
+    ) -> Result<CrewAgent, CoreError> {
+        self.ensure_generalist_in(&tx, organization_id).await
+    }
+
+    pub(crate) async fn ensure_generalist_in(
+        &self,
+        tx: &SharedTx<'_>,
+        organization_id: OrganizationId,
+    ) -> Result<CrewAgent, CoreError> {
+        let ensured = ensure_generalist(
+            &mut PgCrewRepository::new(tx),
+            organization_id,
+            SYSTEM_ACTOR,
+        )
+        .await?;
+        if ensured.created {
+            let agent = &ensured.agent;
+            PgAgentIdentityRepository::new(tx, self.secrets.as_deref())
+                .upsert(&AgentIdentity::pending(
+                    agent.organization_id,
+                    agent.id,
+                    agent.created_at,
+                ))
+                .await?;
+        }
+        Ok(ensured.agent)
+    }
+
+    #[transactional(authz)]
+    pub async fn list_agent_templates(
+        &self,
+        subject: Subject,
+    ) -> Result<Vec<AgentTemplate>, CoreError> {
+        list_templates(authz, subject).await
     }
 
     #[transactional(crew_agent, authz)]
@@ -57,21 +114,66 @@ impl MatosUseCase {
         Ok(agent)
     }
 
-    #[transactional(crew_agent, authz)]
+    #[transactional(crew_agent, skill, authz)]
+    pub async fn export_crew_agent(
+        &self,
+        subject: Subject,
+        id: AgentId,
+    ) -> Result<AgentBundle, CoreError> {
+        BundleService::new(crew_agent_repository, skill_repository, authz)
+            .export(subject, id)
+            .await
+    }
+
+    #[transactional(crew_agent, skill, authz)]
+    pub async fn import_crew_agent(
+        &self,
+        subject: Subject,
+        bundle: AgentBundle,
+    ) -> Result<CrewAgent, CoreError> {
+        let agent = BundleService::new(crew_agent_repository, skill_repository, authz)
+            .import(subject, bundle)
+            .await?;
+        PgAgentIdentityRepository::new(&tx, self.secrets.as_deref())
+            .upsert(&AgentIdentity::pending(
+                agent.organization_id,
+                agent.id,
+                agent.created_at,
+            ))
+            .await?;
+        Ok(agent)
+    }
+
+    /// Archiving the Généraliste is refused with `generalist_required`.
     pub async fn update_crew_agent(
         &self,
         subject: Subject,
         id: AgentId,
         command: UpdateAgent,
-    ) -> Result<CrewAgent, CoreError> {
+    ) -> Result<CrewAgent, CrewError> {
+        Ok(self.store_crew_agent_update(subject, id, command).await??)
+    }
+
+    #[transactional(crew_agent, authz)]
+    async fn store_crew_agent_update(
+        &self,
+        subject: Subject,
+        id: AgentId,
+        command: UpdateAgent,
+    ) -> Result<Result<CrewAgent, CrewRefusal>, CoreError> {
         let archived = command.archived;
-        let agent = CrewService::new(crew_agent_repository, authz)
+        let agent = match CrewService::new(crew_agent_repository, authz)
             .update(subject, id, command)
-            .await?;
+            .await
+        {
+            Ok(agent) => agent,
+            Err(CrewError::Refused(refusal)) => return Ok(Err(refusal)),
+            Err(CrewError::Core(error)) => return Err(error),
+        };
         if archived.is_some() {
             follow_archive(&tx, self.secrets.as_deref(), &agent).await?;
         }
-        Ok(agent)
+        Ok(Ok(agent))
     }
 
     #[transactional(crew_agent, authz)]

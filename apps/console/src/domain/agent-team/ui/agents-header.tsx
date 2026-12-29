@@ -1,36 +1,39 @@
 import { Link } from '@tanstack/react-router'
 import { Plus } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { PageHeader } from '#/components/layout/page-header'
 import { Button } from '#/components/ui/button'
-import { useTeamAgents } from '#/domain/agent-team/hooks/use-team-agents'
 
-function plural(count: number, one: string, many: string) {
-	return `${count} ${count > 1 ? many : one}`
+interface Props {
+	orgChart?: boolean
+	importAction: ReactNode
 }
 
-export function AgentsHeader() {
-	const query = useTeamAgents(false)
-	const agents = query.data?.items ?? []
-	const running = agents.filter((a) => a.status === 'running').length
-	const paused = agents.filter((a) => a.paused).length
-	const description = query.data
-		? [
-				plural(agents.length, 'agent', 'agents'),
-				`${running} en cours`,
-				...(paused > 0 ? [`${paused} en pause`] : []),
-			].join(' · ')
-		: undefined
+export const HEADER_ACTION = 'h-9 rounded-md px-3.5 text-sm squircle'
+
+export function AgentsHeader({ orgChart = false, importAction }: Props) {
 	return (
 		<PageHeader
 			title="Agents"
-			description={description}
+			description="Ton équipe : qui fait quoi, avec quel modèle, et jusqu'où elle peut aller."
 			actions={
-				<Button asChild>
-					<Link to="/agents/nouveau">
-						<Plus aria-hidden="true" />
-						Nouvel agent
-					</Link>
-				</Button>
+				<>
+					<Button asChild variant="secondary" className={HEADER_ACTION}>
+						<Link
+							to="/agents/organigramme"
+							aria-current={orgChart ? 'page' : undefined}
+						>
+							Organigramme
+						</Link>
+					</Button>
+					{importAction}
+					<Button asChild className={HEADER_ACTION}>
+						<Link to="/agents/nouveau" resetScroll={false}>
+							<Plus aria-hidden="true" />
+							Recruter un agent
+						</Link>
+					</Button>
+				</>
 			}
 		/>
 	)

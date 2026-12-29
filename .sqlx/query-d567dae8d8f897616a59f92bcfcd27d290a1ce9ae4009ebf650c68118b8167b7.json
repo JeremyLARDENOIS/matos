@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE notification_deliveries\n            SET last_error = $2, status = CASE WHEN $3 THEN 'failed' ELSE status END\n            WHERE id = $1\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d567dae8d8f897616a59f92bcfcd27d290a1ce9ae4009ebf650c68118b8167b7"
+}

@@ -2,14 +2,15 @@ import type { ReactNode } from 'react'
 
 interface Props {
 	title: ReactNode
-	/** Texte gris à droite du titre, sur la même ligne. */
+	/** Phrase grise sous le titre. */
 	description?: ReactNode
 	actions?: ReactNode
+	/** Lien de retour, seul sur sa ligne au-dessus du titre. */
 	leading?: ReactNode
 	meta?: ReactNode
 }
 
-/** Titre de page de la maquette : h1 de 20 px, description grise en ligne, actions à droite. */
+/** Titre de page Studio : h1 de 34 px, phrase grise dessous, actions à droite. */
 export function PageHeader({
 	title,
 	description,
@@ -18,17 +19,21 @@ export function PageHeader({
 	meta,
 }: Props) {
 	return (
-		<header className="mb-3 flex flex-wrap items-end gap-x-3.5 gap-y-2.5">
-			{leading}
-			<h1 className="m-0 text-xl leading-[1.2] font-semibold tracking-[-0.01em]">
-				{title}
-			</h1>
-			{meta}
-			{description ? (
-				<span className="min-w-0 text-muted-foreground">{description}</span>
-			) : null}
+		<header className="mb-6 flex flex-wrap items-start gap-x-4 gap-y-3">
+			{leading ? <div className="w-full">{leading}</div> : null}
+			<div className="min-w-0 flex-1">
+				<div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+					<h1 className="m-0 text-page-title">{title}</h1>
+					{meta}
+				</div>
+				{description ? (
+					<p className="m-0 mt-1 text-[14px] text-muted-foreground">
+						{description}
+					</p>
+				) : null}
+			</div>
 			{actions ? (
-				<div className="ml-auto flex flex-wrap items-center gap-2">
+				<div className="flex flex-wrap items-center gap-2 md:pt-1">
 					{actions}
 				</div>
 			) : null}

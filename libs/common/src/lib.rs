@@ -22,6 +22,41 @@ pub enum CoreError {
 
     #[error("internal error: {0}")]
     Internal(String),
+
+    #[error("budget spent: {0}")]
+    BudgetSpent(String),
+
+    #[error("unavailable: {reason}")]
+    Unavailable {
+        reason: UnavailableReason,
+        retry_after: Option<std::time::Duration>,
+    },
+}
+
+/// Why a provider could not serve a call right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnavailableReason {
+    RateLimited,
+    Overloaded,
+    Unauthorized,
+    Upstream,
+}
+
+impl UnavailableReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RateLimited => "rate_limited",
+            Self::Overloaded => "overloaded",
+            Self::Unauthorized => "unauthorized",
+            Self::Upstream => "upstream",
+        }
+    }
+}
+
+impl std::fmt::Display for UnavailableReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 macro_rules! id {
@@ -69,6 +104,7 @@ id!(AgentId);
 id!(McpConnectorId);
 id!(SkillId);
 id!(ApprovalId);
+id!(ApprovalEnvelopeId);
 id!(SourceId);
 id!(SourceEventId);
 id!(RoutineId);
@@ -77,10 +113,22 @@ id!(RoutineRunId);
 id!(InboxItemId);
 id!(ArtifactId);
 id!(SessionId);
+id!(ProviderKeyId);
+id!(ApiTokenId);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unavailable_error_names_its_reason() {
+        let error = CoreError::Unavailable {
+            reason: UnavailableReason::RateLimited,
+            retry_after: None,
+        };
+        assert_eq!(error.to_string(), "unavailable: rate_limited");
+        assert_eq!(UnavailableReason::Upstream.as_str(), "upstream");
+    }
 
     #[test]
     fn forbidden_without_reason_has_no_suffix() {

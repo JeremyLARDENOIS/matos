@@ -1,0 +1,15 @@
+[advisories]
+version = 2
+yanked = "warn"
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono is flagged unmaintained; no patched release exists and it is a transitive dependency of the whole stack" },
+    { id = "RUSTSEC-2026-0555", reason = "chrono-tz is flagged unmaintained; no patched release exists" },
+    { id = "RUSTSEC-2026-0542", reason = "humantime is flagged unmaintained; no patched release exists" },
+    { id = "RUSTSEC-2024-0436", reason = "paste is flagged unmaintained; no patched release exists and it is a build-time macro dependency" },
+    { id = "RUSTSEC-2026-0441", reason = "pin-utils is flagged unmaintained; no patched release exists" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is flagged unmaintained; no patched release exists, reached only through pdf-extract" },
+    { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml is flagged unmaintained; no patched release exists" },
+    { id = "RUSTSEC-2026-0600", reason = "kube-client 4.2.0 is pinned and 4.2.1 is not published; the fix needs a kube 5.x major bump, and the openssl-tls feature is not enabled (rustls-tls with aws-lc-rs is used)" },
+    { id = "RUSTSEC-2026-0194", reason = "quick-xml 0.39.4 is pulled in by object_store 0.13.2 through lancedb; the fix needs a lancedb/datafusion upgrade" },
+    { id = "RUSTSEC-2026-0195", reason = "quick-xml 0.39.4 is pulled in by object_store 0.13.2 through lancedb; the fix needs a lancedb/datafusion upgrade" },
+]

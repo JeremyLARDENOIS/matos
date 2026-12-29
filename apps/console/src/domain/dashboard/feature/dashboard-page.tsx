@@ -1,37 +1,43 @@
-import { useNavigate } from '@tanstack/react-router'
+import { useState } from 'react'
 import { useApprovals } from '#/domain/approvals/hooks/use-approvals'
+import type { ActivityMode } from '#/domain/dashboard/activity'
 import {
 	useActiveRuns,
 	useAgentAnalytics,
+	useAgentSpend,
+	useAuditSummary,
 	useDailyCosts,
 	useDashboardCards,
 	useRecentRuns,
 } from '#/domain/dashboard/hooks/use-dashboard-data'
 import { DashboardView } from '#/domain/dashboard/ui/dashboard-view'
-import { useInboxUnread } from '#/domain/inbox/hooks/use-inbox'
+import { TaskComposer } from '#/domain/tasks/feature/task-composer'
 
 export function DashboardPage() {
-	const navigate = useNavigate()
+	const [mode, setMode] = useState<ActivityMode>('runs')
 	const active = useActiveRuns()
 	const runs = useRecentRuns()
 	const { query: costs, days } = useDailyCosts()
 	const cards = useDashboardCards()
 	const agents = useAgentAnalytics()
 	const approvals = useApprovals('pending')
-	const inbox = useInboxUnread()
+	const spend = useAgentSpend()
+	const { query: audit, days: auditDays } = useAuditSummary()
 	return (
-		<>
-			<DashboardView
-				active={active}
-				runs={runs}
-				costs={costs}
-				days={days}
-				cards={cards}
-				agents={agents}
-				approvals={approvals}
-				inbox={inbox}
-				onNewTask={() => void navigate({ to: '/tasks/nouvelle' })}
-			/>
-		</>
+		<DashboardView
+			active={active}
+			runs={runs}
+			costs={costs}
+			days={days}
+			cards={cards}
+			agents={agents}
+			approvals={approvals}
+			audit={audit}
+			auditDays={auditDays}
+			spend={spend}
+			composer={<TaskComposer />}
+			mode={mode}
+			onModeChange={setMode}
+		/>
 	)
 }

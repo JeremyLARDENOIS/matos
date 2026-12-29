@@ -1,12 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback } from 'react'
 import { tanstackApi } from '#/api'
+import { useIdempotentMutation } from '#/api/idempotency'
 import { useAccessToken } from '#/domain/identity/hooks/use-access-token'
 import { isActiveRun, RUN_POLL_MS } from '#/domain/tasks/run-agent'
 
 export function useRunCardAgent() {
-	return useMutation(
+	return useIdempotentMutation(
 		tanstackApi.mutation('post', '/api/v1/cards/{card_id}/agent-runs')
+			.mutationOptions,
+	)
+}
+
+/** Relance l'agent sur sa pull request avec le journal des checks en échec. */
+export function useFixCardCi() {
+	return useMutation(
+		tanstackApi.mutation('post', '/api/v1/cards/{card_id}/fix-ci')
 			.mutationOptions,
 	)
 }
@@ -15,6 +24,14 @@ export function useRunCardAgent() {
 export function useInterruptCard() {
 	return useMutation(
 		tanstackApi.mutation('post', '/api/v1/cards/{card_id}/interrupt')
+			.mutationOptions,
+	)
+}
+
+/** Remplace l'agent choisi par le routage : arrête son run et lance celui choisi. */
+export function useChangeCardAgent() {
+	return useMutation(
+		tanstackApi.mutation('post', '/api/v1/cards/{card_id}/routing/change')
 			.mutationOptions,
 	)
 }

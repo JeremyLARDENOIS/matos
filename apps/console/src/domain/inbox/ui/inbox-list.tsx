@@ -1,5 +1,6 @@
 import { Link, type LinkProps } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
+import { Panel, PanelEmpty, Rows } from '#/domain/audit/ui/rows'
 import { relativeAge } from '#/domain/dashboard/format'
 import { type InboxItem, KIND_LABEL, targetOf } from '#/domain/inbox/model'
 import { cn } from '#/lib/utils'
@@ -25,7 +26,7 @@ function linkOf(item: InboxItem): LinkProps | { href: string } {
 			return target.to === '/tasks'
 				? { to: '/tasks', search: { vue: 'liste', q: '' } }
 				: target.to === '/audit/{-$tab}'
-					? { to: '/audit/{-$tab}', params: { tab: 'runs' } }
+					? { to: '/audit/{-$tab}', params: { tab: target.tab ?? 'runs' } }
 					: { to: target.to }
 	}
 }
@@ -90,23 +91,18 @@ function Row({ item, onOpen }: { item: InboxItem; onOpen: Props['onOpen'] }) {
 
 export function InboxList({ items, onOpen }: Props) {
 	return (
-		<section className="overflow-hidden rounded-lg border bg-card">
+		<Panel>
 			{items.length === 0 ? (
-				<div className="px-4 py-[26px] text-center text-muted-foreground">
-					<b className="mt-1.5 mb-0.5 block font-semibold text-foreground">
-						Rien ici
-					</b>
-					Aucun élément pour ce filtre.
-				</div>
+				<PanelEmpty title="Rien ici">Aucun élément pour ce filtre.</PanelEmpty>
 			) : (
-				<ul className="m-0 list-none p-0">
+				<Rows>
 					{items.map((item) => (
 						<li key={item.id}>
 							<Row item={item} onOpen={onOpen} />
 						</li>
 					))}
-				</ul>
+				</Rows>
 			)}
-		</section>
+		</Panel>
 	)
 }

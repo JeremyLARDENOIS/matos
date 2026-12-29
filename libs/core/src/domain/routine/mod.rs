@@ -1,3 +1,4 @@
+pub mod github;
 pub mod ports;
 pub mod schedule;
 pub mod service;
@@ -11,7 +12,7 @@ use matos_common::{
     RoutineTriggerId, RunId,
 };
 
-use self::schedule::Schedule;
+use self::{github::GithubTrigger, schedule::Schedule};
 use crate::domain::{
     card::{CardTitle, Column, attributes::Priority, bounded_text},
     crew::Slug,
@@ -28,6 +29,7 @@ pub const DEFAULT_TITLE_TEMPLATE: &str = "{nom} · {date}";
 pub const MISSED_AFTER: Duration = Duration::minutes(10);
 /// A passage still `pending` after this was interrupted (worker stopped).
 pub const PENDING_TIMEOUT: Duration = Duration::minutes(15);
+pub const HOOKS_PER_MINUTE: i64 = 60;
 
 /// Recurring work an agent does: each passage creates a card assigned to
 /// the agent and starts its run on behalf of the routine's creator.
@@ -138,7 +140,10 @@ macro_rules! text_enum {
 
 text_enum!(IfOpen { Skip => "skip", Queue => "queue", Always => "always" }, "if_open policy");
 text_enum!(IfMissed { Skip => "skip", RunOnce => "run_once", RunAll => "run_all" }, "if_missed policy");
-text_enum!(RunOrigin { Planning => "planning", Manual => "manual", Webhook => "webhook" }, "run origin");
+text_enum!(
+    RunOrigin { Planning => "planning", Manual => "manual", Webhook => "webhook", Github => "github" },
+    "run origin"
+);
 text_enum!(
     RoutineRunStatus {
         Pending => "pending",
@@ -158,7 +163,7 @@ pub struct Trigger {
     pub routine_id: RoutineId,
     pub enabled: bool,
     pub kind: TriggerKind,
-    /// The next planned passage; always `None` for a webhook.
+    /// The next planned passage; always `None` for a webhook or GitHub.
     pub next_run_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
 }
@@ -171,6 +176,7 @@ pub enum TriggerKind {
         /// The last characters of the token, to recognise it.
         token_hint: String,
     },
+    Github(GithubTrigger),
 }
 
 impl TriggerKind {
@@ -178,13 +184,14 @@ impl TriggerKind {
         match self {
             Self::Planning(_) => "planning",
             Self::Webhook { .. } => "webhook",
+            Self::Github(_) => "github",
         }
     }
 
     pub fn schedule(&self) -> Option<&Schedule> {
         match self {
             Self::Planning(schedule) => Some(schedule),
-            Self::Webhook { .. } => None,
+            Self::Webhook { .. } | Self::Github(_) => None,
         }
     }
 }
@@ -269,6 +276,8 @@ pub struct RoutineRun {
     pub run_id: Option<RunId>,
     /// Why the passage was skipped or failed, or why the agent run did not start.
     pub reason: Option<String>,
+    /// The issue or pull request of a GitHub passage, `owner/repo#number`.
+    pub subject: Option<String>,
 }
 
 impl RoutineRun {
@@ -292,7 +301,13 @@ impl RoutineRun {
             card_id: None,
             run_id: None,
             reason: None,
+            subject: None,
         }
+    }
+
+    pub fn about(mut self, subject: String) -> Self {
+        self.subject = Some(subject);
+        self
     }
 
     pub fn with_reason(mut self, reason: impl Into<String>) -> Self {
@@ -370,6 +385,8 @@ pub struct Situation {
 pub enum SkipReason {
     Missed,
     PreviousOpen,
+    SubjectOpen,
+    RepositoryNotGranted,
 }
 
 impl SkipReason {
@@ -377,6 +394,8 @@ impl SkipReason {
         match self {
             Self::Missed => "passage manqué : la routine ignore les passages manqués",
             Self::PreviousOpen => "la tâche précédente est encore ouverte",
+            Self::SubjectOpen => "la tâche de cette issue ou pull request est encore ouverte",
+            Self::RepositoryNotGranted => "dépôt non autorisé pour l'agent",
         }
     }
 }

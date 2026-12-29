@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT COALESCE(sum(COALESCE(actual_micros, estimate_micros)), 0)::bigint AS \"reserved!\"\n            FROM budget_reservations\n            WHERE organization_id = $1\n              AND status = 'reserved'\n              AND created_at >= budget_month_start($2)\n              AND created_at < ((budget_month_start($2) AT TIME ZONE 'UTC') + INTERVAL '1 month') AT TIME ZONE 'UTC'\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "reserved!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "08897c2cced1c09b64acc1e11978005fd84a4dcafff33074a5f3fdf4933cf08f"
+}

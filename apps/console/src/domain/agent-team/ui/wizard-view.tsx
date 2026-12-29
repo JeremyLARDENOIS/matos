@@ -1,45 +1,35 @@
 import { Link } from '@tanstack/react-router'
+import { LayoutTemplate, type LucideIcon, SquarePen } from 'lucide-react'
 import { cloneElement, type ReactElement, type ReactNode, useId } from 'react'
+import { InlineAlert } from '#/components/layout/inline-alert'
 import { Button } from '#/components/ui/button'
 import { Combobox } from '#/components/ui/combobox'
 import { FormSelect } from '#/components/ui/form-select'
-import {
-	DIRECTION,
-	EFFORTS,
-	ROLES,
-	WAKE_INTERVALS,
-} from '#/domain/agent-team/constants'
-import {
-	type Harness,
-	KEY_PLACEHOLDERS,
-	type KeySource,
-	keySourceLabel,
-	PROVIDER_NAMES,
-} from '#/domain/agent-team/harness'
-import { AdapterChip } from '#/domain/agent-team/ui/adapter-chip'
+import type { AgentTemplate } from '#/domain/agent-team/agent-template'
+import { DIRECTION, ROLES, WAKE_INTERVALS } from '#/domain/agent-team/constants'
+import type { ModelChoiceGroup } from '#/domain/agent-team/model-choice'
 import { CTL } from '#/domain/agent-team/ui/field-row'
 import { Mascot } from '#/domain/agent-team/ui/mascot'
+import { ModelPicker } from '#/domain/agent-team/ui/model-picker'
 import { type OptionItem, Options } from '#/domain/agent-team/ui/options'
+import { TemplateCatalog } from '#/domain/agent-team/ui/template-catalog'
+import {
+	type StepperItem,
+	WizardStepper,
+} from '#/domain/agent-team/ui/wizard-stepper'
 import {
 	toggled,
-	WIZARD_LAST_STEP,
 	type WizardState,
+	type WizardStep,
 } from '#/domain/agent-team/wizard'
 import type { RepositoriesState } from '#/domain/integrations/hooks/use-github'
+import type { InputsOf } from '#/domain/providers/model-inputs'
 import { cn } from '#/lib/utils'
 
-const STEPS = ['Connexion', 'Configuration', 'Confirmation'] as const
-
-const NEXT_LABEL = [
-	"Choisir l'adaptateur →",
-	"Configurer l'agent →",
-	'Connecter →',
-	'Continuer →',
-] as const
-
-const CHOICE = 'rounded-[9px] border bg-background hover:border-faint'
-const CHOICE_ON =
-	'border-primary bg-[color-mix(in_srgb,var(--primary)_10%,var(--background))] hover:border-primary'
+export interface WizardSkill {
+	slug: string
+	name: string
+}
 
 interface Props {
 	state: WizardState
@@ -47,16 +37,42 @@ interface Props {
 	connectors: ReadonlyArray<{ slug: string; name: string }>
 	connectorsLoading: boolean
 	repositories: RepositoriesState
-	harnesses: ReadonlyArray<Harness>
-	harnessesStatus: 'pending' | 'error' | 'success'
-	keySource: KeySource
-	/** Slugs proposés : catalogue des compétences et sélection courante. */
-	skillOptions: ReadonlyArray<string>
+	templates: ReadonlyArray<AgentTemplate>
+	templatesStatus: 'pending' | 'error' | 'success'
+	models: ReadonlyArray<ModelChoiceGroup>
+	inputsOf?: InputsOf
+	modelsLoading: boolean
+	skills: ReadonlyArray<WizardSkill>
+	skillsLoading: boolean
 	canAdvance: boolean
+	busy: boolean
+	error?: string | undefined
+	onCancel: () => void
 	onChange: (patch: Partial<WizardState>) => void
 	onBack: () => void
 	onNext: () => void
 	onCreate: () => void
+}
+
+const TITLES: Readonly<
+	Record<WizardStep, (name: string) => { title: string; text: string }>
+> = {
+	name: () => ({
+		title: 'Rencontre ton prochain agent',
+		text: 'Commence par un nom.',
+	}),
+	start: (name) => ({
+		title: `Comment veux-tu créer ${name} ?`,
+		text: "Tout reste modifiable une fois l'agent créé.",
+	}),
+	template: (name) => ({
+		title: `Choisis un template pour ${name}`,
+		text: "Rôle, instructions et compétences sont déjà remplis. L'agent n'a accès à aucun dépôt ni connecteur.",
+	}),
+	config: (name) => ({
+		title: `Configure ${name}`,
+		text: 'Seul le nom est obligatoire.',
+	}),
 }
 
 function Pills({
@@ -96,72 +112,26 @@ function Pill({
 
 function Field({
 	label,
+	hint,
+	wide = false,
 	children,
 }: {
 	label: string
+	hint?: string | undefined
+	wide?: boolean
 	children: ReactElement<{ id?: string }>
 }) {
 	const id = useId()
 	return (
-		<div className="grid gap-1 text-xs text-muted-foreground">
+		<div
+			className={cn(
+				'grid content-start gap-1 text-xs text-muted-foreground',
+				wide && 'col-span-full',
+			)}
+		>
 			<label htmlFor={id}>{label}</label>
 			{cloneElement(children, { id })}
-		</div>
-	)
-}
-
-function Recap({
-	state,
-	connectors,
-	reportsOptions,
-	harness,
-	keySource,
-}: Pick<Props, 'state' | 'connectors' | 'reportsOptions' | 'keySource'> & {
-	harness: Harness | undefined
-}) {
-	const rows: ReadonlyArray<readonly [string, string]> = [
-		['Nom', state.name.trim()],
-		['Adaptateur', harness?.name ?? state.adapter],
-		['Connexion', keySourceLabel(keySource, state.key.trim().length > 0)],
-		['Rôle', state.role + (state.title ? ` · ${state.title}` : '')],
-		[
-			'Rapporte à',
-			reportsOptions.find((o) => o.value === state.reports)?.label ?? DIRECTION,
-		],
-		['Modèle', `${state.model} · effort ${state.effort.toLowerCase()}`],
-		[
-			'Réveils',
-			state.interval === 'Manuelle'
-				? 'Manuels'
-				: `Toutes les ${state.interval}`,
-		],
-		['Compétences', `${state.skills.length} activées`],
-		[
-			'Connecteurs',
-			state.connectors.length
-				? state.connectors
-						.map(
-							(slug) => connectors.find((c) => c.slug === slug)?.name ?? slug,
-						)
-						.join(', ')
-				: 'Aucun (accès refusé)',
-		],
-		[
-			'Dépôts GitHub',
-			state.repositories.length ? state.repositories.join(', ') : 'Aucun',
-		],
-	]
-	return (
-		<div className="overflow-hidden rounded-lg border bg-background">
-			{rows.map(([label, value]) => (
-				<div
-					key={label}
-					className="grid min-w-0 grid-cols-[180px_minmax(0,1fr)] items-center gap-2.5 border-t px-3 py-2 first:border-t-0"
-				>
-					<span className="text-muted-foreground">{label}</span>
-					<span>{value}</span>
-				</div>
-			))}
+			{hint ? <span>{hint}</span> : null}
 		</div>
 	)
 }
@@ -182,7 +152,7 @@ function RepositoryPicker({
 			{state.kind === 'not_connected' ? (
 				<span className="font-normal">
 					GitHub n'est pas connecté à l'organisation.{' '}
-					<Link to="/settings/integrations/github" className="text-primary">
+					<Link to="/settings/integrations/github" className="text-primary-ink">
 						Connecter GitHub
 					</Link>
 				</span>
@@ -216,397 +186,302 @@ function RepositoryPicker({
 	)
 }
 
-function Footer({ children }: { children: ReactNode }) {
+function StartChoice({
+	icon: Icon,
+	title,
+	description,
+	onClick,
+}: {
+	icon: LucideIcon
+	title: string
+	description: string
+	onClick: () => void
+}) {
+	const id = useId()
 	return (
-		<div className="mt-[18px] -mx-[22px] flex items-center justify-between border-t px-[22px] py-3">
-			{children}
-		</div>
+		<button
+			type="button"
+			aria-label={title}
+			aria-describedby={id}
+			onClick={onClick}
+			className="squircle flex flex-col items-start gap-2 rounded-xl border bg-background p-4 text-left transition-colors hover:bg-tile focus-visible:outline-2 focus-visible:outline-ring"
+		>
+			<Icon aria-hidden="true" className="size-5" />
+			<b className="text-[15px] font-semibold">{title}</b>
+			<span id={id} className="text-[13px] text-muted-foreground">
+				{description}
+			</span>
+		</button>
 	)
 }
 
-export function WizardView({
+function stepsOf(step: WizardStep): ReadonlyArray<StepperItem<WizardStep>> {
+	return [
+		{ id: 'name', label: 'Nom' },
+		{ id: 'start', label: 'Point de départ' },
+		step === 'template'
+			? { id: 'template', label: 'Template' }
+			: { id: 'config', label: 'Configuration' },
+	]
+}
+
+function ConfigForm({
 	state,
 	reportsOptions,
 	connectors,
 	connectorsLoading,
 	repositories,
-	harnesses,
-	harnessesStatus,
-	keySource,
-	skillOptions,
-	canAdvance,
+	models,
+	inputsOf,
+	modelsLoading,
+	skills,
+	skillsLoading,
 	onChange,
-	onBack,
-	onNext,
-	onCreate,
-}: Props) {
-	const { step } = state
-	const name = state.name.trim()
-	const harness = harnesses.find((h) => h.id === state.adapter)
-	const provider = harness ? PROVIDER_NAMES[harness.provider] : ''
-
-	const backButton =
-		step === 0 ? (
-			<Button asChild variant="ghost">
-				<Link to="/agents">Annuler</Link>
-			</Button>
-		) : (
-			<Button type="button" variant="ghost" onClick={onBack}>
-				← Retour
-			</Button>
-		)
-	const nextButton =
-		step === WIZARD_LAST_STEP ? (
-			<Button type="button" onClick={onCreate}>
-				Créer l'agent
-			</Button>
-		) : (
-			<Button type="button" disabled={!canAdvance} onClick={onNext}>
-				{NEXT_LABEL[step]}
-			</Button>
-		)
-	const footer = (
-		<Footer>
-			{backButton}
-			{nextButton}
-		</Footer>
-	)
-
-	if (step <= 1) {
-		return (
-			<div className="mx-auto mt-[2vh] w-full max-w-[760px]">
-				<div className="rounded-xl border bg-card px-[22px] pt-4 pb-0">
-					<ol
-						aria-label="Étapes de création"
-						className="m-0 flex list-none items-center gap-2 p-0 text-xs text-faint"
-					>
-						<li
-							aria-current={step === 0 ? 'step' : undefined}
-							className={cn(step === 0 && 'font-semibold text-foreground')}
-						>
-							1. Nom
-						</li>
-						<li aria-hidden="true">›</li>
-						<li
-							aria-current={step === 1 ? 'step' : undefined}
-							className={cn(step === 1 && 'font-semibold text-foreground')}
-						>
-							2. Adaptateur
-						</li>
-					</ol>
-					<div className="flex flex-col items-center pt-1.5 pb-3.5 text-center">
-						<Mascot name={state.name} state="idle" />
-						<h1 className="leading-[1.4] mt-1.5 mb-0.5 text-2xl font-bold tracking-[-0.02em]">
-							{step === 0
-								? 'Rencontre ton prochain agent'
-								: 'Choisis un adaptateur'}
-						</h1>
-						<p className="m-0 text-muted-foreground">
-							{step === 0
-								? 'Commence par un nom. Fais-en le tien.'
-								: `Comment ${name} doit-il travailler ?`}
-						</p>
-					</div>
-					{step === 0 ? (
-						<>
-							<label
-								htmlFor="w-name"
-								className="mt-2 mb-1.5 block font-semibold"
-							>
-								Nom de l'agent
-							</label>
-							<input
-								id="w-name"
-								placeholder="ex. Darnold"
-								autoComplete="off"
-								value={state.name}
-								onChange={(event) => onChange({ name: event.target.value })}
-								className="h-[38px] w-full rounded-lg border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-0"
-							/>
-						</>
-					) : (
-						<div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2">
-							{harnessesStatus === 'pending' ? (
-								<p className="col-span-full m-0 text-muted-foreground">
-									Chargement des adaptateurs…
-								</p>
-							) : harnessesStatus === 'error' ? (
-								<p
-									role="alert"
-									className="col-span-full m-0 text-signal-danger"
-								>
-									Impossible de charger les adaptateurs.
-								</p>
-							) : (
-								harnesses.map((item) => (
-									<button
-										key={item.id}
-										type="button"
-										aria-label={item.name}
-										aria-pressed={state.adapter === item.id}
-										onClick={() =>
-											onChange({
-												adapter: item.id,
-												model: item.default_model,
-												key: '',
-											})
-										}
-										className={cn(
-											CHOICE,
-											'flex flex-col items-center gap-[7px] px-2 py-3.5 font-medium',
-											state.adapter === item.id && CHOICE_ON,
-										)}
-									>
-										<AdapterChip adapter={item.id} />
-										{item.name}
-										<small className="font-normal text-muted-foreground">
-											{PROVIDER_NAMES[item.provider]}
-										</small>
-									</button>
-								))
-							)}
-						</div>
-					)}
-					{footer}
-				</div>
-			</div>
-		)
-	}
-
+}: Pick<
+	Props,
+	| 'state'
+	| 'reportsOptions'
+	| 'connectors'
+	| 'connectorsLoading'
+	| 'repositories'
+	| 'models'
+	| 'inputsOf'
+	| 'modelsLoading'
+	| 'skills'
+	| 'skillsLoading'
+	| 'onChange'
+>) {
 	return (
-		<div className="mx-auto mt-[2vh] grid w-full max-w-[880px] grid-cols-[200px_minmax(0,1fr)] gap-7">
-			<aside>
-				<div className="mb-[18px] flex items-center gap-3">
-					<Mascot
-						name={state.name}
-						state="idle"
-						className="h-[72px] w-[85px] shrink-0"
+		<div className="mt-3 grid grid-cols-1 gap-x-3.5 gap-y-3.5 sm:grid-cols-2">
+			<Field label="Rôle">
+				<FormSelect
+					className={CTL}
+					value={state.role}
+					onChange={(event) => onChange({ role: event.target.value })}
+				>
+					<Options values={ROLES} />
+				</FormSelect>
+			</Field>
+			<Field label="Titre">
+				<input
+					className={CTL}
+					placeholder="ex. Responsable des retours"
+					value={state.title}
+					onChange={(event) => onChange({ title: event.target.value })}
+				/>
+			</Field>
+			<Field label="Rapporte à">
+				<FormSelect
+					className={CTL}
+					value={state.reports}
+					onChange={(event) => onChange({ reports: event.target.value })}
+				>
+					<Options
+						values={[{ value: DIRECTION, label: DIRECTION }, ...reportsOptions]}
 					/>
-					<div>
-						<b className="block text-lg">{state.name}</b>
-						<span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-							<AdapterChip adapter={state.adapter} />
-							{harness?.name ?? state.adapter}
-						</span>
-					</div>
+				</FormSelect>
+			</Field>
+			{modelsLoading || models.length > 0 ? (
+				<Field
+					label="Modèle"
+					hint={
+						models.find((group) => group.providerKey === state.providerKey)
+							?.label
+					}
+				>
+					<ModelPicker
+						label="Modèle"
+						groups={models}
+						inputsOf={inputsOf}
+						value={state}
+						placeholder={modelsLoading ? 'Chargement…' : 'Choisir un modèle'}
+						disabled={modelsLoading}
+						effort={{
+							value: state.effort,
+							onChange: (effort) => onChange({ effort }),
+						}}
+						onChange={onChange}
+					/>
+				</Field>
+			) : (
+				<div className="grid content-start gap-1 text-xs text-muted-foreground">
+					Modèle
+					<span className="text-signal-attention-ink">
+						Aucun fournisseur connecté. Crée l'agent, tu choisiras ensuite son
+						fournisseur et son modèle.
+					</span>
 				</div>
-				<ol aria-label="Étapes de création" className="m-0 list-none p-0">
-					{STEPS.map((label, index) => {
-						const at = index + 2
-						return (
-							<li
-								key={label}
-								aria-current={at === step ? 'step' : undefined}
-								className={cn(
-									'flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-faint',
-									at === step && 'bg-secondary font-medium text-foreground',
-								)}
-							>
-								<i
-									className={cn(
-										'grid size-5 place-items-center rounded-full border text-[11px] font-medium not-italic',
-										at === step &&
-											'border-foreground bg-foreground text-background',
-										at < step &&
-											'border-signal-success bg-signal-success text-white',
-									)}
-								>
-									{at < step ? '✓' : index + 1}
-								</i>
-								{label}
-							</li>
-						)
-					})}
-				</ol>
-			</aside>
-			<div className="rounded-xl border bg-card px-[22px] pt-4 pb-0">
-				{step === 2 && harness ? (
-					<>
-						<h1 className="leading-[1.4] mt-1.5 mb-1 text-center text-[22px] font-bold">
-							Clé {provider}
-						</h1>
-						{keySource.kind === 'loading' ? (
-							<p className="m-0 text-muted-foreground">
-								Recherche de ta clé {provider}…
-							</p>
-						) : keySource.kind === 'personal' ? (
-							<p className="m-0 text-muted-foreground">
-								Ta clé personnelle ({keySource.preview}) sera utilisée pour
-								exécuter {name}. Rien à saisir.
-							</p>
-						) : keySource.kind === 'organization' ? (
-							<p className="m-0 text-muted-foreground">
-								La clé de l'organisation sera utilisée pour exécuter {name}.
-								Rien à saisir.
-							</p>
-						) : (
-							<>
-								<p className="m-0 mb-2 text-muted-foreground">
-									{keySource.kind === 'organization-unknown'
-										? `La clé de l'organisation sera utilisée si elle existe. Tu peux aussi renseigner ta propre clé ${provider}.`
-										: `Aucune clé ${provider} n'est configurée. Renseigne la tienne, elle sera enregistrée comme clé personnelle.`}
-								</p>
-								<Field label={`Clé API ${provider}`}>
-									<input
-										className={CTL}
-										type="password"
-										placeholder={KEY_PLACEHOLDERS[harness.provider]}
-										autoComplete="off"
-										value={state.key}
-										onChange={(event) => onChange({ key: event.target.value })}
-									/>
-								</Field>
-							</>
-						)}
-						<p className="m-0 mt-2 text-xs text-muted-foreground">
-							<Link to="/providers" className="text-primary underline">
-								Gérer mes fournisseurs
-							</Link>
-						</p>
-					</>
-				) : null}
+			)}
+			<Field label="Cadence des réveils">
+				<FormSelect
+					className={CTL}
+					value={state.interval}
+					onChange={(event) => onChange({ interval: event.target.value })}
+				>
+					<Options values={WAKE_INTERVALS} />
+				</FormSelect>
+			</Field>
+			<Field label="Instructions de départ (AGENTS.md)" wide>
+				<textarea
+					className={CTL}
+					rows={5}
+					placeholder="Mission, périmètre, règles. Tu pourras tout modifier ensuite."
+					value={state.instr}
+					onChange={(event) => onChange({ instr: event.target.value })}
+				/>
+			</Field>
+			<Field label="Compétences" wide>
+				<Combobox
+					multiple
+					items={skills.map((skill) => ({
+						value: skill.slug,
+						label: skill.name,
+						keywords: skill.slug,
+					}))}
+					value={state.skills}
+					loading={skillsLoading}
+					onValueChange={(next) => onChange({ skills: next })}
+					placeholder="Rechercher une compétence…"
+					emptyText="Aucune compétence ne correspond"
+				/>
+			</Field>
+			<Pills
+				legend="Connecteurs autorisés (aucun par défaut)"
+				hint="Sans autorisation explicite, l'agent n'a accès à aucun connecteur. Tu pourras en ajouter ensuite."
+			>
+				{connectorsLoading ? (
+					<span className="font-normal">Chargement des connecteurs…</span>
+				) : connectors.length === 0 ? (
+					<span className="font-normal">
+						Aucun connecteur MCP déclaré pour l'instant.
+					</span>
+				) : (
+					connectors.map((connector) => (
+						<Pill
+							key={connector.slug}
+							label={connector.name}
+							checked={state.connectors.includes(connector.slug)}
+							onChange={() =>
+								onChange({
+									connectors: toggled(state.connectors, connector.slug),
+								})
+							}
+						/>
+					))
+				)}
+			</Pills>
+			<RepositoryPicker
+				state={repositories}
+				value={state.repositories}
+				onChange={(next) => onChange({ repositories: next })}
+			/>
+		</div>
+	)
+}
 
-				{step === 3 ? (
-					<>
-						<h1 className="leading-[1.4] mt-1.5 mb-0.5 text-center text-[22px] font-bold">
-							Configurer {name}
-						</h1>
-						<div className="mt-3 grid grid-cols-2 gap-x-3.5 gap-y-2.5">
-							<Field label="Rôle">
-								<FormSelect
-									className={CTL}
-									value={state.role}
-									onChange={(event) => onChange({ role: event.target.value })}
-								>
-									<Options values={ROLES} />
-								</FormSelect>
-							</Field>
-							<Field label="Titre">
-								<input
-									className={CTL}
-									placeholder="ex. Responsable des retours"
-									value={state.title}
-									onChange={(event) => onChange({ title: event.target.value })}
-								/>
-							</Field>
-							<Field label="Rapporte à">
-								<FormSelect
-									className={CTL}
-									value={state.reports}
-									onChange={(event) =>
-										onChange({ reports: event.target.value })
-									}
-								>
-									<Options
-										values={[
-											{ value: DIRECTION, label: DIRECTION },
-											...reportsOptions,
-										]}
-									/>
-								</FormSelect>
-							</Field>
-							<Field label="Modèle">
-								<FormSelect
-									className={CTL}
-									value={state.model}
-									onChange={(event) => onChange({ model: event.target.value })}
-								>
-									<Options values={harness?.models ?? [state.model]} />
-								</FormSelect>
-							</Field>
-							<Field label="Effort de réflexion">
-								<FormSelect
-									className={CTL}
-									value={state.effort}
-									onChange={(event) => onChange({ effort: event.target.value })}
-								>
-									<Options values={EFFORTS} />
-								</FormSelect>
-							</Field>
-							<Field label="Cadence des réveils">
-								<FormSelect
-									className={CTL}
-									value={state.interval}
-									onChange={(event) =>
-										onChange({ interval: event.target.value })
-									}
-								>
-									<Options values={WAKE_INTERVALS} />
-								</FormSelect>
-							</Field>
-							<label className="col-span-full grid gap-1 text-xs text-muted-foreground">
-								Instructions de départ (AGENTS.md)
-								<textarea
-									className={CTL}
-									rows={4}
-									placeholder="Mission, périmètre, règles. Tu pourras tout modifier ensuite."
-									value={state.instr}
-									onChange={(event) => onChange({ instr: event.target.value })}
-								/>
-							</label>
-							<Pills legend="Compétences">
-								{skillOptions.map((skill) => (
-									<Pill
-										key={skill}
-										label={skill}
-										checked={state.skills.includes(skill)}
-										onChange={() =>
-											onChange({ skills: toggled(state.skills, skill) })
-										}
-									/>
-								))}
-							</Pills>
-							<Pills
-								legend="Connecteurs autorisés (aucun par défaut)"
-								hint="Sans autorisation explicite, l'agent n'a accès à aucun connecteur. Tu pourras en ajouter ensuite."
-							>
-								{connectorsLoading ? (
-									<span className="font-normal">
-										Chargement des connecteurs…
-									</span>
-								) : connectors.length === 0 ? (
-									<span className="font-normal">
-										Aucun connecteur MCP déclaré pour l'instant.
-									</span>
-								) : (
-									connectors.map((connector) => (
-										<Pill
-											key={connector.slug}
-											label={connector.name}
-											checked={state.connectors.includes(connector.slug)}
-											onChange={() =>
-												onChange({
-													connectors: toggled(state.connectors, connector.slug),
-												})
-											}
-										/>
-									))
-								)}
-							</Pills>
-							<RepositoryPicker
-								state={repositories}
-								value={state.repositories}
-								onChange={(next) => onChange({ repositories: next })}
-							/>
-						</div>
-					</>
-				) : null}
+export function WizardView(props: Props) {
+	const { state, templates, templatesStatus, canAdvance, busy, onChange } =
+		props
+	const { step } = state
+	const { title, text } = TITLES[step](state.name.trim())
+	return (
+		<div className="flex min-h-0 flex-1 flex-col">
+			<WizardStepper
+				items={stepsOf(step)}
+				current={step}
+				disabled={busy}
+				onSelect={(next) => onChange({ step: next })}
+			/>
+			<div key={step} className="min-h-0 flex-1 overflow-y-auto px-5 pt-4 pb-6">
+				<div className="flex flex-col items-center pt-1.5 pb-3.5 text-center">
+					<Mascot name={state.name} hue={state.hue} state="idle" />
+					<h3 className="mt-1.5 mb-0.5 text-2xl leading-[1.4] font-bold tracking-[-0.02em] [overflow-wrap:anywhere]">
+						{title}
+					</h3>
+					<p className="m-0 text-muted-foreground">{text}</p>
+				</div>
 
-				{step === WIZARD_LAST_STEP ? (
+				{step === 'name' ? (
 					<>
-						<h1 className="leading-[1.4] mt-1.5 mb-2.5 text-center text-[22px] font-bold">
-							Tout est prêt
-						</h1>
-						<Recap
-							state={state}
-							connectors={connectors}
-							reportsOptions={reportsOptions}
-							harness={harness}
-							keySource={keySource}
+						<label htmlFor="w-name" className="mt-2 mb-1.5 block font-semibold">
+							Nom de l'agent
+						</label>
+						<input
+							id="w-name"
+							data-initial-focus
+							placeholder="ex. Darnold"
+							autoComplete="off"
+							value={state.name}
+							onChange={(event) => onChange({ name: event.target.value })}
+							onKeyDown={(event) => {
+								if (event.key === 'Enter' && canAdvance) props.onNext()
+							}}
+							className="h-[38px] w-full rounded-lg border bg-background px-3 text-sm text-foreground focus:border-primary focus:outline-0"
 						/>
 					</>
 				) : null}
-				{footer}
+
+				{step === 'start' ? (
+					<div className="mt-2 grid gap-3 sm:grid-cols-2">
+						<StartChoice
+							icon={LayoutTemplate}
+							title="Utiliser un template"
+							description="Pars d'un agent prêt à l'emploi."
+							onClick={() => onChange({ step: 'template' })}
+						/>
+						<StartChoice
+							icon={SquarePen}
+							title="From scratch"
+							description="Choisis toi-même le rôle, le modèle, les instructions et les accès."
+							onClick={() => onChange({ step: 'config', template: '' })}
+						/>
+					</div>
+				) : null}
+
+				{step === 'template' ? (
+					<TemplateCatalog
+						status={templatesStatus}
+						templates={templates}
+						selected={state.template}
+						onSelect={(template) => onChange({ template })}
+					/>
+				) : null}
+
+				{step === 'config' ? <ConfigForm {...props} /> : null}
+			</div>
+			{props.error ? (
+				<InlineAlert tone="danger" className="mx-5 mb-3 sm:mx-6">
+					{props.error}
+				</InlineAlert>
+			) : null}
+			<div className="flex shrink-0 items-center justify-between border-t border-rail-border px-5 py-3">
+				{step === 'name' ? (
+					<Button type="button" variant="ghost" onClick={props.onCancel}>
+						Annuler
+					</Button>
+				) : (
+					<Button
+						type="button"
+						variant="ghost"
+						disabled={busy}
+						onClick={props.onBack}
+					>
+						← Retour
+					</Button>
+				)}
+				{step === 'name' ? (
+					<Button type="button" disabled={!canAdvance} onClick={props.onNext}>
+						Continuer →
+					</Button>
+				) : step === 'start' ? null : (
+					<Button
+						type="button"
+						disabled={!canAdvance || busy}
+						onClick={props.onCreate}
+					>
+						{busy ? 'Création…' : "Créer l'agent"}
+					</Button>
+				)}
 			</div>
 		</div>
 	)

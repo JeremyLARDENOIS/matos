@@ -6,11 +6,13 @@ import { InlineAlert } from '#/components/layout/inline-alert'
 import { Notice, useNotice } from '#/components/layout/notice'
 import { Page } from '#/components/layout/page'
 import { PageHeader } from '#/components/layout/page-header'
+import { SectionTitle } from '#/components/layout/section-title'
 import { TableSkeleton } from '#/components/layout/table-skeleton'
 import { Button } from '#/components/ui/button'
 import { Combobox } from '#/components/ui/combobox'
 import { Field } from '#/components/ui/field'
 import { Skeleton } from '#/components/ui/skeleton'
+import { Panel } from '#/domain/audit/ui/rows'
 import { RepositoriesSection } from '#/domain/integrations/feature/repositories-section'
 import { useProjects } from '#/domain/projects/hooks/use-projects'
 import { Empty } from '#/domain/sources/ui/kit'
@@ -64,7 +66,7 @@ export function WorksitesPage() {
 					</Button>
 				}
 			/>
-			<Notice message={notice} className="mb-3" />
+			<Notice message={notice} />
 			{projects.isError ? (
 				<div className="grid gap-2">
 					<InlineAlert tone="danger">
@@ -135,19 +137,25 @@ export function WorksitesPage() {
 					) : worksites.isPending ? (
 						<TableSkeleton rows={3} columns={5} />
 					) : (
-						<div className="mb-3 overflow-hidden rounded-lg border bg-card">
-							{items.length === 0 ? (
-								<Empty title="Aucun chantier">
-									<span className="inline-flex items-center gap-1.5">
-										<HardHat aria-hidden="true" className="size-4" />
-										Lance un ou plusieurs chantiers depuis des prompts ou des
-										issues GitHub.
-									</span>
-								</Empty>
-							) : (
-								<WorksitesTable items={items} now={now} />
-							)}
-						</div>
+						<>
+							<SectionTitle
+								title="Lancés"
+								description={`Chantiers de ${current.name}.`}
+							/>
+							<Panel className="mb-3">
+								{items.length === 0 ? (
+									<Empty title="Aucun chantier">
+										<span className="inline-flex items-center gap-1.5">
+											<HardHat aria-hidden="true" className="size-4" />
+											Lance un ou plusieurs chantiers depuis des prompts ou des
+											issues GitHub.
+										</span>
+									</Empty>
+								) : (
+									<WorksitesTable items={items} now={now} />
+								)}
+							</Panel>
+						</>
 					)}
 					<RepositoriesSection />
 				</>

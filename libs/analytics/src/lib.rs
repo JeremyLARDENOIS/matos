@@ -13,7 +13,7 @@ use uuid::Uuid;
 pub use dataset::{AnalyticsArgs, Dataset};
 pub use error::AnalyticsError;
 pub use query::DataFusionAnalytics;
-pub use record::EventRecord;
+pub use record::{EventRecord, RUN_FINISHED, RUN_STARTED};
 pub use schema::schema;
 pub use writer::ParquetEventWriter;
 

@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use matos_common::{CardId, CoreError, OrganizationId, ProjectId};
 
 use super::{
-    AgentRef, AgentRow, AgentSpend, CostFilter, CostReport, DaySpend, ModelSpend, Period,
+    AgentRef, AgentRow, AgentSpend, CardFlow, CostFilter, CostReport, DaySpend, ModelSpend, Period,
     ProjectSpend, Spent, TaskSpend, UserSpend, ports::CostRepository,
 };
 use crate::domain::authorization::{
@@ -150,6 +150,44 @@ impl<'a, R: CostRepository, A: Authorizer> CostService<'a, R, A> {
         }
         rows.sort_by(|a, b| by_cost_then_name(&a.spent, &a.user, &b.spent, &b.user));
         Ok(report(&period, rows, |group| group.spent))
+    }
+
+    pub async fn models(
+        mut self,
+        subject: Subject,
+        period: Period,
+        filter: CostFilter,
+    ) -> Result<CostReport<ModelSpend>, CoreError> {
+        let organization_id = subject.organization_id;
+        self.require(subject).await?;
+        self.check_filter(organization_id, &filter).await?;
+        let rows = self
+            .costs
+            .user_rows(organization_id, &period, &filter)
+            .await?;
+        let mut groups: Grouped<String, ModelSpend> = Grouped::default();
+        for row in rows {
+            groups
+                .entry(row.model.clone(), || ModelSpend {
+                    model: row.model.clone(),
+                    spent: Spent::default(),
+                })
+                .spent
+                .add(&row.spent);
+        }
+        let mut rows = groups.into_vec();
+        rows.sort_by(|a, b| by_cost_then_name(&a.spent, &a.model, &b.spent, &b.model));
+        Ok(report(&period, rows, |model| model.spent))
+    }
+
+    pub async fn card_flow(
+        mut self,
+        subject: Subject,
+        period: Period,
+    ) -> Result<CardFlow, CoreError> {
+        let organization_id = subject.organization_id;
+        self.require(subject).await?;
+        self.costs.card_flow(organization_id, &period).await
     }
 
     pub async fn days(
@@ -478,6 +516,54 @@ mod tests {
         assert_eq!(report.rows[0].models[0].model, "m2");
         assert_eq!(report.rows[1].user, "bob");
         assert_eq!(report.rows[1].models.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn models_add_the_users_of_a_model_and_sum_to_the_total() {
+        let row = |user: &str, model: &str, cost| UserModelRow {
+            user: user.into(),
+            model: model.into(),
+            spent: spent(cost),
+        };
+        let rows = vec![
+            row("ann", "m1", 20),
+            row("ann", "m2", 30),
+            row("bob", "m1", 40),
+        ];
+        let mut repository = MockCostRepository::new();
+        repository.expect_user_rows().returning(move |_, _, _| {
+            let rows = rows.clone();
+            Box::pin(async move { Ok(rows) })
+        });
+        let authorizer = allow();
+        let report = CostService::new(repository, &authorizer)
+            .models(admin(), period(), CostFilter::default())
+            .await
+            .unwrap();
+        assert_eq!(report.total, spent(90));
+        assert_eq!(report.rows.len(), 2);
+        assert_eq!(report.rows[0].model, "m1");
+        assert_eq!(report.rows[0].spent, spent(60));
+        assert_eq!(report.rows[1].spent, spent(30));
+    }
+
+    #[tokio::test]
+    async fn a_refused_subject_reads_no_card_flow() {
+        let mut authorizer = MockAuthorizer::new();
+        authorizer.expect_evaluate().returning(|_| {
+            Box::pin(async {
+                Ok(Decision::Deny {
+                    reason: "no".into(),
+                })
+            })
+        });
+        let mut repository = MockCostRepository::new();
+        repository.expect_card_flow().never();
+        let error = CostService::new(repository, &authorizer)
+            .card_flow(admin(), period())
+            .await
+            .unwrap_err();
+        assert!(matches!(error, CoreError::Forbidden { .. }));
     }
 
     #[tokio::test]

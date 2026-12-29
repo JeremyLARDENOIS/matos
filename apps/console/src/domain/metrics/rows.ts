@@ -11,6 +11,8 @@ export interface CostRow {
 	label: string
 	sub?: string
 	runs?: number
+	/** Teinte du crabe, pour une ligne d'agent. */
+	hue?: number
 	figures: Figures
 	details: ReadonlyArray<CostRow>
 }
@@ -35,6 +37,7 @@ export function projectRows(
 	return rows.map((row) => ({
 		key: row.project_id ?? 'none',
 		label: row.name ?? NO_PROJECT,
+		runs: row.agents.reduce((sum, agent) => sum + agent.runs, 0),
 		figures: row,
 		details: row.agents.map(agentRow),
 	}))
@@ -44,17 +47,6 @@ export function agentRows(
 	rows: ReadonlyArray<Schemas.AgentSpendResponse>,
 ): CostRow[] {
 	return rows.map(agentRow)
-}
-
-export function taskRows(
-	rows: ReadonlyArray<Schemas.TaskSpendResponse>,
-): CostRow[] {
-	return rows.map((row) => ({
-		key: row.card_id,
-		label: row.title,
-		figures: row,
-		details: row.agents.map(agentRow),
-	}))
 }
 
 export function userRows(
@@ -71,4 +63,21 @@ export function userRows(
 			details: [],
 		})),
 	}))
+}
+
+export function modelRows(
+	rows: ReadonlyArray<Schemas.ModelSpendResponse>,
+): CostRow[] {
+	return rows.map((row) => ({
+		key: row.model,
+		label: row.model,
+		figures: row,
+		details: [],
+	}))
+}
+
+/** Total des exécutions, absent quand les lignes n'en portent pas. */
+export function totalRuns(rows: ReadonlyArray<CostRow>): number | undefined {
+	if (!rows.some((row) => row.runs !== undefined)) return undefined
+	return rows.reduce((sum, row) => sum + (row.runs ?? 0), 0)
 }

@@ -89,6 +89,8 @@ fn caller(organization: &Organization, roles: &[&str]) -> Caller {
             display_name: None,
             actor: None,
             roles: roles.iter().map(|role| (*role).to_owned()).collect(),
+            scopes: vec![],
+            expires_at: None,
         },
         organization: organization.clone(),
         token: SecretToken::new("token"),

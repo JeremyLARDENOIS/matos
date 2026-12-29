@@ -5,6 +5,7 @@ import { renderAtPath } from '#/components/layout/test-router'
 import { GithubPage } from '#/domain/integrations/feature/github-page'
 import { clearAuth } from '#/store/auth.store'
 import { mockApi, withQueryClient } from '#/test-utils/api-mock'
+import { teamAgent } from '#/test-utils/team-agents'
 
 const APP = {
 	slug: 'matos-acme-1a2b3c',
@@ -26,6 +27,7 @@ async function open(routes: Parameters<typeof mockApi>[0], banner?: string) {
 	await renderAtPath(
 		withQueryClient(<GithubPage banner={banner} />),
 		'/settings/integrations/github',
+		['/agents/$agentId/{-$tab}'],
 	)
 	return fetchMock
 }
@@ -65,6 +67,7 @@ describe('GitHub settings page', () => {
 		expect(
 			await screen.findByText(/Étape 1 · Créer l'application GitHub/),
 		).toBeTruthy()
+		expect(screen.getByText('Non configurée')).toBeTruthy()
 		expect(
 			(
 				screen.getByRole('button', {
@@ -187,6 +190,8 @@ describe('GitHub settings page', () => {
 			),
 		).toBeTruthy()
 		expect(await screen.findByText(APP.slug)).toBeTruthy()
+		expect(screen.getByText('À installer')).toBeTruthy()
+		expect(screen.queryByRole('heading', { name: 'Dépôts' })).toBeNull()
 		await user.click(
 			screen.getByRole('button', { name: 'Installer sur GitHub' }),
 		)
@@ -198,7 +203,7 @@ describe('GitHub settings page', () => {
 		)
 	})
 
-	it('shows the connected account, its repositories, and disconnects', async () => {
+	it('shows the installed app, the access of each agent, and disconnects', async () => {
 		const user = userEvent.setup()
 		const fetchMock = await open({
 			'GET /api/v1/integrations/github': {
@@ -214,17 +219,68 @@ describe('GitHub settings page', () => {
 						private: true,
 						html_url: 'https://github.com/acme/web',
 					},
+					{
+						owner: 'acme',
+						name: 'api',
+						full_name: 'acme/api',
+						private: false,
+						html_url: 'https://github.com/acme/api',
+					},
+				],
+			},
+			'GET /api/v1/team/agents': {
+				items: [
+					teamAgent('a-dev', 'Exécutant', {
+						repository_grants: ['Acme/Web'],
+					}),
+					teamAgent('a-old', 'Ancien', { archived: true }),
+				],
+			},
+			'GET /api/v1/projects': {
+				items: [
+					{
+						project: {
+							id: 'p1',
+							name: 'Site',
+							repository: 'acme/web',
+							aliases: [],
+							archived: false,
+							description: '',
+							created_by: 'u',
+							created_at: '2026-11-01T00:00:00Z',
+							updated_at: '2026-11-01T00:00:00Z',
+						},
+					},
 				],
 			},
 			'DELETE /api/v1/integrations/github': { app: APP, installation: null },
 		})
 
-		expect(await screen.findByText('GitHub connecté')).toBeTruthy()
+		expect(await screen.findByText('Installée sur acme')).toBeTruthy()
+		expect(screen.getByText('Active')).toBeTruthy()
 		expect(screen.getByText(/connectée par alice/)).toBeTruthy()
+		expect(
+			screen
+				.getByRole('link', { name: /Gérer sur GitHub/ })
+				.getAttribute('href'),
+		).toBe(APP.html_url)
 		const section = (
-			await screen.findByRole('heading', { name: 'Dépôts GitHub accessibles' })
+			await screen.findByRole('heading', { name: 'Dépôts' })
 		).closest('section') as HTMLElement
-		expect(await within(section).findByText('acme/web')).toBeTruthy()
+		expect(within(section).getByText('2 dépôts visibles')).toBeTruthy()
+		expect(
+			await within(section).findByRole('link', { name: /Exécutant/ }),
+		).toBeTruthy()
+		expect(within(section).queryByText('Ancien')).toBeNull()
+		const web = within(section)
+			.getByRole('rowheader', { name: /acme\/web/ })
+			.closest('tr') as HTMLElement
+		expect(within(web).getByText('Autorisé')).toBeTruthy()
+		expect(await within(web).findByText('Site')).toBeTruthy()
+		const api = within(section)
+			.getByRole('rowheader', { name: /acme\/api/ })
+			.closest('tr') as HTMLElement
+		expect(within(api).getByText('Aucun')).toBeTruthy()
 
 		await user.click(screen.getByRole('button', { name: 'Déconnecter' }))
 		const dialog = await screen.findByRole('alertdialog')
@@ -239,6 +295,36 @@ describe('GitHub settings page', () => {
 		)
 		expect(await screen.findByText('GitHub déconnecté')).toBeTruthy()
 	})
+
+	it('says when the app reaches no repository', async () => {
+		await open({
+			'GET /api/v1/integrations/github': {
+				app: APP,
+				installation: INSTALLATION,
+			},
+			'GET /api/v1/integrations/github/repositories': { repositories: [] },
+			'GET /api/v1/team/agents': { items: [] },
+		})
+		expect(await screen.findByText(/n'a accès à aucun dépôt/)).toBeTruthy()
+	})
+
+	it('shows a load error for the repositories', async () => {
+		await open({
+			'GET /api/v1/integrations/github': {
+				app: APP,
+				installation: INSTALLATION,
+			},
+			'GET /api/v1/integrations/github/repositories': {
+				status: 500,
+				body: { code: 'boom', message: 'boom', status: 500 },
+			},
+			'GET /api/v1/team/agents': { items: [] },
+		})
+		expect(
+			await screen.findByText('Impossible de charger les dépôts GitHub.'),
+		).toBeTruthy()
+	})
+
 	describe('personal account', () => {
 		const ORG = { app: null, installation: null }
 
@@ -255,6 +341,7 @@ describe('GitHub settings page', () => {
 			})
 
 			expect(await screen.findByText('@octo')).toBeTruthy()
+			expect(screen.getByText('Liée')).toBeTruthy()
 			await user.click(screen.getByRole('button', { name: 'Déconnecter' }))
 			const dialog = await screen.findByRole('alertdialog')
 			await user.click(

@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT r.text, r.pages, r.voices, r.provider, r.model\n            FROM attachment_readings r\n            JOIN card_attachments a ON a.id = r.attachment_id\n            WHERE a.organization_id = $1 AND a.id = $2\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "text",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "pages",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 2,
+        "name": "voices",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 3,
+        "name": "provider",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "model",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "a47ae2e35e7f25b0fdbdf91b7dd13749a482d90973f77b5efa0b273c87a33aae"
+}

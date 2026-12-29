@@ -292,8 +292,11 @@ pub fn target(kind: ProviderKind, model: &str, access: Option<ProviderAccess>) -
         model: ModelRef {
             provider: kind,
             model: model.to_owned(),
+            key: None,
         },
         access,
+        fallbacks: Vec::new(),
+        effort: None,
     }
 }
 
@@ -303,6 +306,7 @@ pub fn local() -> ModelTarget {
 
 pub fn access(kind: ProviderKind, secret: &str, base_url: &str) -> ProviderAccess {
     ProviderAccess {
+        key: None,
         kind,
         secret: SecretToken::new(secret),
         base_url: Some(base_url.to_owned()),

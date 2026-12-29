@@ -1,3 +1,20 @@
+import type { Schemas } from '#/api/api.client'
+import { formatDate } from '#/lib/format'
+
+export type ConnectorState =
+	'connected' | 'expired' | 'disconnected' | 'archived'
+
+export function connectorState(
+	connector: Schemas.McpConnectorResponse,
+	now: Date = new Date(),
+): ConnectorState {
+	if (connector.archived) return 'archived'
+	if (!connector.connected) return 'disconnected'
+	return expiryLabel(connector.expires_at, now)?.expired
+		? 'expired'
+		: 'connected'
+}
+
 function statusOf(error: unknown): number | undefined {
 	return (error as { status?: number } | null)?.status
 }
@@ -96,11 +113,7 @@ export function expiryLabel(
 	if (!expiresAt) return null
 	const date = new Date(expiresAt)
 	if (Number.isNaN(date.getTime())) return null
-	const text = date.toLocaleDateString('fr-FR', {
-		day: 'numeric',
-		month: 'short',
-		year: 'numeric',
-	})
+	const text = formatDate(date)
 	return date < now
 		? { text: `Expiré le ${text}`, expired: true }
 		: { text: `Expire le ${text}`, expired: false }

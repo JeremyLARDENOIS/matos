@@ -24,6 +24,12 @@ async fn main() -> anyhow::Result<()> {
         tracing::warn!("S3_ENDPOINT is unset: executor pods cannot download card attachments");
     }
 
+    if args.documents.api_base.is_none() {
+        tracing::warn!(
+            "EGRESS_API_BASE is unset: executor pods cannot read PDF, audio and video attachments"
+        );
+    }
+
     let pool = postgres::connect(&args.database.url, args.database.max_connections)
         .await
         .context("connecting to postgres")?;
@@ -59,9 +65,11 @@ async fn main() -> anyhow::Result<()> {
                 crates_index_base: args.registries.crates_index_base.clone(),
                 crates_static_base: args.registries.crates_static_base.clone(),
                 npm_base: args.registries.npm_base.clone(),
+                rustup_base: args.registries.rustup_base.clone(),
                 public_base: args.registries.public_base.clone(),
             },
             attachments_base: args.attachments.s3_endpoint.clone(),
+            api_base: args.documents.api_base.clone(),
         },
     )
     .context("building the upstream client")?;

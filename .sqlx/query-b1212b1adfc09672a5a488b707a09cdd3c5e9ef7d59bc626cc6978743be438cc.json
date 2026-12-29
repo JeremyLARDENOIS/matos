@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE run_steps SET provider_key_id = $3, skipped_keys = $4 WHERE run_id = $1 AND seq = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Uuid",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b1212b1adfc09672a5a488b707a09cdd3c5e9ef7d59bc626cc6978743be438cc"
+}

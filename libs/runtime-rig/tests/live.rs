@@ -21,8 +21,11 @@ fn local(model: &str) -> ModelTarget {
         model: ModelRef {
             provider: ProviderKind::OpenAiCompatible,
             model: model.to_owned(),
+            key: None,
         },
         access: None,
+        fallbacks: Vec::new(),
+        effort: None,
     }
 }
 
@@ -278,12 +281,16 @@ async fn live_claude_extracts_the_actions_of_a_french_transcript() {
         model: ModelRef {
             provider: ProviderKind::Anthropic,
             model: "claude-haiku-5-5".into(),
+            key: None,
         },
         access: Some(ProviderAccess {
+            key: None,
             kind: ProviderKind::Anthropic,
             secret: SecretToken::new(key),
             base_url: None,
         }),
+        fallbacks: Vec::new(),
+        effort: None,
     };
 
     let extraction = runtime.extract(&target, FRENCH_STANDUP).await.unwrap();

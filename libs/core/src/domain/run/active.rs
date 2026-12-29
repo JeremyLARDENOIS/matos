@@ -82,8 +82,10 @@ mod tests {
                 model: "m".into(),
                 input_tokens: tokens.0,
                 output_tokens: tokens.1,
+                ..Default::default()
             },
             cost_micros,
+            price_estimated: false,
             latency_ms: None,
             error: None,
             started_at: Utc::now(),

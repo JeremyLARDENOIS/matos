@@ -109,6 +109,8 @@ mod tests {
                 display_name: None,
                 actor,
                 roles: Vec::new(),
+                scopes: vec![],
+                expires_at: None,
             },
             organization: Organization {
                 id: OrganizationId::new(),

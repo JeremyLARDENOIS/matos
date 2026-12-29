@@ -1,4 +1,4 @@
-{{- if and .Values.exporter.enabled .Values.analytics.persistence.enabled (not .Values.analytics.persistence.existingClaim) }}
+{{- if and .Values.exporter.enabled (not (include "matos.analyticsObjectStore" .)) .Values.analytics.persistence.enabled (not .Values.analytics.persistence.existingClaim) }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

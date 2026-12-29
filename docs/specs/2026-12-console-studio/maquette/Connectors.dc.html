@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Matos — Connecteurs</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#FAFAF9}
+a{color:#2B47D1;text-decoration:none}a:hover{color:#16181D}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #FAFAF9; color: #16181D; font-family: Inter, system-ui, sans-serif; letter-spacing: -0.01em; display: flex; flex-wrap: wrap; align-items: flex-start">
+  <dc-import name="Nav" page="Connecteurs" hint-size="256px,1040px"></dc-import>
+  <main style="flex: 999 1 560px; min-width: 0">
+    <div style="width: 100%; max-width: 1120px; margin: 0 auto; padding: 56px 48px 72px; box-sizing: border-box">
+      <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
+        <div>
+          <h1 style="margin: 0; font-size: 34px; font-weight: 600; letter-spacing: -0.04em">Connecteurs</h1>
+          <p style="margin: 8px 0 0; font-size: 15px; color: #6B6F76">Des serveurs MCP qui donnent des outils à tes agents. Chaque appel passe par la politique d'accès.</p>
+        </div>
+        <button type="button" style="min-height: 38px; display: inline-flex; align-items: center; gap: 8px; padding: 0 16px; border-radius: 10px; border: none; background: #16181D; color: #FFFFFF; font: 500 14px Inter, sans-serif"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>Ajouter un connecteur</button>
+      </header>
+
+      <div style="display: flex; align-items: center; gap: 8px; margin-top: 28px">
+        <div role="tablist" aria-label="Connecteurs" style="display: flex; padding: 2px; border-radius: 9px; background: #F0F0ED">
+          <sc-for list="{{tabs}}" as="t" hint-placeholder-count="2">
+            <button type="button" role="tab" aria-selected="{{t.sel}}" onClick="{{t.pick}}" style="min-height: 30px; padding: 0 12px; border-radius: 7px; border: none; background: {{t.bg}}; box-shadow: {{t.shadow}}; color: #16181D; font: {{t.font}}; cursor: pointer">{{t.name}}</button>
+          </sc-for>
+        </div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; margin-top: 24px">
+        <sc-for list="{{items}}" as="c" hint-placeholder-count="6">
+          <div style="display: flex; flex-direction: column; gap: 12px; padding: 20px; border-radius: 16px; corner-shape: squircle; background: #FFFFFF; border: 1px solid #E8E8E4; opacity: {{c.fade}}">
+            <span style="display: flex; align-items: center; gap: 12px">
+              <span aria-hidden="true" style="flex: none; width: 40px; height: 40px; border-radius: 11px; corner-shape: squircle; background: {{c.tile}}; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 16px">{{c.initial}}</span>
+              <span style="flex: 1; min-width: 0"><span style="display: block; font-size: 15px; font-weight: 600">{{c.name}}</span><span style="display: block; font-size: 12.5px; color: #6B6F76; margin-top: 2px">{{c.auth}}</span></span>
+              <span style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: {{c.stateInk}}"><span aria-hidden="true" style="width: 6px; height: 6px; border-radius: 50%; background: {{c.stateDot}}"></span>{{c.state}}</span>
+            </span>
+            <span style="font-size: 13px; color: #3B4049; line-height: 1.5">{{c.tools}}</span>
+            <span style="display: flex; align-items: center; gap: 8px; padding-top: 12px; border-top: 1px solid #EFEFEB; font-size: 12.5px; color: #6B6F76">
+              <span>{{c.who}}</span>
+              <button type="button" style="margin-left: auto; min-height: 30px; padding: 0 10px; border-radius: 8px; border: none; background: #F0F0ED; font: 500 12.5px Inter, sans-serif; color: #16181D">{{c.cta}}</button>
+            </span>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1080}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { tab: 'installes' }; }
+  renderVals() {
+    const on = { state: 'Connecté', stateDot: '#187A40', stateInk: '#187A40', fade: 1, cta: 'Gérer' };
+    const exp = { state: 'Jeton expiré', stateDot: '#D49A2A', stateInk: '#8A6008', fade: 1, cta: 'Reconnecter' };
+    const arch = { state: 'Archivé', stateDot: '#C9CCD3', stateInk: '#6B6F76', fade: 0.7, cta: 'Restaurer' };
+    const installed = [
+      { name: 'Kanban Matos', initial: 'K', tile: '#16181D', auth: 'Interne · jeton délégué', tools: '6 outils : lire, proposer et commenter des cartes', who: 'Bernard, Rédacteur', ...on },
+      { name: 'GitHub', initial: 'G', tile: '#24292F', auth: 'GitHub App · autharie, matos-ai', tools: '14 outils : issues, PR, contenus, checks', who: 'Exécutant, Bernard', ...on },
+      { name: 'Google Drive', initial: 'D', tile: '#1E8E3E', auth: 'OAuth · nathael@autharie.fr', tools: '4 outils : chercher, lire, lister, exporter', who: 'Extracteur', ...on },
+      { name: 'Microsoft Teams', initial: 'T', tile: '#4B53BC', auth: 'OAuth · espace Ascor', tools: '3 outils : lire un canal, lire un fil, répondre', who: 'Bernard', ...exp },
+      { name: 'Jira', initial: 'J', tile: '#2563EB', auth: 'OAuth · ascor.atlassian.net', tools: '5 outils : tickets, commentaires, transitions', who: 'Bernard', ...on }
+    ];
+    const archived = [
+      { name: 'Slack', initial: 'S', tile: '#611F69', auth: 'Archivé le 2 déc.', tools: 'Remplacé par Microsoft Teams pour Ascor', who: 'Aucun agent', ...arch }
+    ];
+    const tab = this.state.tab;
+    return {
+      items: tab === 'installes' ? installed : archived,
+      tabs: [['installes', 'Installés · 5'], ['archives', 'Archivés · 1']].map(([id, name]) => ({ name, sel: id === tab ? 'true' : 'false', bg: id === tab ? '#FFFFFF' : 'transparent', shadow: id === tab ? '0 1px 2px rgba(22,24,29,0.1)' : 'none', font: (id === tab ? '600' : '500') + ' 13px Inter, sans-serif', pick: () => this.setState({ tab: id }) }))
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -12,6 +12,7 @@ use axum::{
     routing::post,
 };
 use common::{access, args, local, target};
+use matos_common::{CoreError, UnavailableReason};
 use matos_core::domain::{
     agent::SecretToken,
     conversation::{
@@ -21,6 +22,7 @@ use matos_core::domain::{
             TurnLimits, TurnRequest, TurnSink, TurnState,
         },
     },
+    integration::intervention::ToolAnswer,
     provider::ProviderKind,
 };
 use matos_runtime_rig::RigCaptain;
@@ -214,8 +216,12 @@ impl LocalTools for Repositories {
         }]
     }
 
-    async fn call(&self, _: &str, _: &Value) -> Result<String, String> {
-        Ok("acme/site".into())
+    async fn call(&self, _: &str, _: &Value) -> ToolAnswer {
+        ToolAnswer {
+            succeeded: true,
+            text: "acme/site".into(),
+            summary: "acme/site".into(),
+        }
     }
 }
 
@@ -226,6 +232,8 @@ fn request(target: matos_core::domain::provider::ModelTarget) -> TurnRequest {
             role: ChatRole::User,
             text: "Ajoute un README au dépôt test pour Acme".into(),
         }],
+        repositories: Vec::new(),
+        documents: Vec::new(),
         mcp_token: SecretToken::new(EXCHANGED),
         traceparent: None,
         limits: TurnLimits::default(),
@@ -449,6 +457,15 @@ async fn an_http_error_from_the_provider_is_an_error_not_an_empty_answer() {
         .await
         .unwrap_err();
 
-    assert!(error.to_string().contains("bad key"), "{error}");
+    assert!(
+        matches!(
+            error,
+            CoreError::Unavailable {
+                reason: UnavailableReason::Unauthorized,
+                ..
+            }
+        ),
+        "{error}"
+    );
     assert!(state.text.is_empty());
 }

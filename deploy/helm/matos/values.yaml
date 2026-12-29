@@ -29,6 +29,10 @@ secrets:
     - LLM_API_KEY
     - PROVISIONER_CLIENT_ID
     - PROVISIONER_CLIENT_SECRET
+    - GITHUB_WEBHOOK_SECRET
+    - NOTIFY_SMTP_URL
+    - NOTIFY_SLACK_BOT_TOKEN
+    - NOTIFY_SLACK_SIGNING_SECRET
 
 config:
   # -- Value of LOG_FILTER (tracing EnvFilter).
@@ -37,7 +41,7 @@ config:
   logJson: true
   # -- Value of OTLP_ENDPOINT. Empty disables the OTLP export.
   otlpEndpoint: ""
-  # -- Value of DATABASE_MAX_CONNECTIONS per pod.
+  # -- Value of DATABASE_MAX_CONNECTIONS per pod. Each pod opens up to 4 more, kept apart for authorization.
   databaseMaxConnections: 10
   # -- Value of MCP_AUDIENCE (audience of the delegated agent tokens).
   mcpAudience: matos-mcp
@@ -49,7 +53,8 @@ config:
   captainAgent: matos-agent-captain
   github:
     # -- GITHUB_WEB_BASE, for GitHub Enterprise: OAuth, App manifest and installation pages. Empty keeps https://github.com.
-    # Each organization creates its own GitHub App from the console; there is nothing else to configure here.
+    # Each organization creates its own GitHub App from the console. GITHUB_WEBHOOK_SECRET (optional key of the
+    # Secret) turns on POST /api/v1/github/webhook, which relaunches the agents on reviews and failing checks.
     webBase: ""
     # -- GITHUB_API_BASE, for GitHub Enterprise. Empty keeps https://api.github.com.
     apiBase: ""
@@ -142,13 +147,16 @@ api:
   allowedOrigins:
     - http://localhost:4080
   # -- Value of CONSOLE_URL: the console as the browser reaches it. GitHub redirects the browser there once an organization
-  # created or installed its App; GitHub never calls Matos. Follows the console host.
+  # created or installed its App. Follows the console host.
   consoleUrl: http://localhost:4080
   # -- Client ids whose tokens are accepted (AUTH_ACCEPTED_CLIENTS, the `azp`).
   acceptedClients:
     - matos-console
+    - matos-cli
   # -- Required. Audience the api checks in every token (AUTH_AUDIENCE): the API resource indicator the console
   # requests at login, so the same value as console.config.oidcResource. The chart does not render without it.
+  # A public client (console, CLI) must send it as the RFC 8707 `resource` parameter on the authorization/device
+  # and token requests, otherwise `aud` does not match and the api answers 401.
   audience: ""
   secretEnv:
     - DATABASE_URL
@@ -160,6 +168,9 @@ api:
     - LLM_API_KEY
     - IGGY_USERNAME
     - IGGY_PASSWORD
+    - GITHUB_WEBHOOK_SECRET
+    - NOTIFY_SLACK_BOT_TOKEN
+    - NOTIFY_SLACK_SIGNING_SECRET
   # -- Extra environment variables (list of EnvVar).
   extraEnv: []
   podAnnotations: {}
@@ -216,13 +227,25 @@ mcpKanban:
 worker:
   enabled: true
   replicaCount: 1
+  # -- Rendered only with replicaCount above 1: a budget on a single pod would block node drains.
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  # -- HEALTH_PORT: /health/live and /health/ready, for the probes only.
+  healthPort: 4101
   image:
     repository: ""
     tag: ""
   # -- Value of MCP_URL. Empty uses the in-cluster mcp-kanban Service.
   mcpUrl: ""
-  # -- Value of CONSOLE_URL, linked from the pull requests of executions. Empty omits the link.
+  # -- Value of CONSOLE_URL, linked from the pull requests of executions and from the notifications. Empty omits the
+  # link and disables the notifications.
   consoleUrl: ""
+  notifications:
+    # -- Value of NOTIFY_EMAIL_FROM, the sender of the notification emails, e.g. `Matos <matos@example.com>`. Email
+    # is sent only with it and the NOTIFY_SMTP_URL key of the Secret; Slack only with the NOTIFY_SLACK_BOT_TOKEN and
+    # NOTIFY_SLACK_SIGNING_SECRET keys.
+    emailFrom: ""
   llm:
     # -- OpenAI-compatible endpoint (LLM_BASE_URL).
     baseUrl: http://ollama:11434/v1
@@ -269,6 +292,9 @@ worker:
     - IGGY_USERNAME
     - IGGY_PASSWORD
     - LLM_API_KEY
+    - NOTIFY_SMTP_URL
+    - NOTIFY_SLACK_BOT_TOKEN
+    - NOTIFY_SLACK_SIGNING_SECRET
   extraEnv: []
   podAnnotations: {}
   # -- Must exceed the time a run takes to stop. Interrupted runs resume at the first unfinished step.
@@ -294,11 +320,11 @@ executor:
     repository: ""
     # -- Defaults to .Chart.AppVersion.
     tag: ""
-  # -- Full image reference of the Codex executor (value of EXECUTOR_CODEX_IMAGE). Codex executions fail to start while empty.
+  # -- Full image reference of the Codex executor (EXECUTOR_CODEX_IMAGE). Empty uses <image.prefix>-executor-codex with the executor tag.
   codexImage: ""
-  # -- Full image reference of the Antigravity executor (value of EXECUTOR_ANTIGRAVITY_IMAGE). Antigravity executions fail to start while empty.
+  # -- Full image reference of the Antigravity executor (EXECUTOR_ANTIGRAVITY_IMAGE). Empty uses <image.prefix>-executor-antigravity with the executor tag.
   antigravityImage: ""
-  # -- Full image reference of the Mistral Vibe executor (value of EXECUTOR_MISTRAL_VIBE_IMAGE). Mistral Vibe executions fail to start while empty.
+  # -- Full image reference of the Mistral Vibe executor (EXECUTOR_MISTRAL_VIBE_IMAGE). Empty uses <image.prefix>-executor-mistral-vibe with the executor tag.
   mistralVibeImage: ""
   # -- Value of EXECUTOR_MAX_TURNS (--max-turns of Claude Code).
   maxTurns: 50
@@ -306,10 +332,37 @@ executor:
   deadlineSeconds: 1800
   # -- Value of EXECUTOR_CONCURRENCY: executions the worker follows at once, apart from WORKER_CONCURRENCY.
   concurrency: 2
+  # -- Limits of a task pod (EXECUTOR_CPU_LIMIT, EXECUTOR_MEMORY_LIMIT, EXECUTOR_STORAGE_LIMIT). The builds and tests the agent runs count against them.
+  limits:
+    cpu: "2"
+    memory: 2Gi
+    # -- Ephemeral storage of the pod, its writable directories included.
+    ephemeralStorage: 6Gi
+  # -- Sizes of the task pod's /workspace and /tmp (EXECUTOR_WORKSPACE_SIZE, EXECUTOR_TMP_SIZE). A pod that fills one is evicted.
+  volumes:
+    workspace: 4Gi
+    tmp: 1Gi
+  # -- Build cache of each repository: one ReadWriteMany PVC per repository in the tasks namespace,
+  # created by the worker on the first run and never deleted by Matos. It keeps the Rust target/
+  # and the cargo registry between runs. Purge: kubectl -n <namespace> delete pvc -l matos.dev/cache=build
+  cache:
+    # -- StorageClass of the cache PVCs (EXECUTOR_CACHE_STORAGE_CLASS). It must provide ReadWriteMany
+    # with Immediate binding, e.g. longhorn. Empty disables the cache.
+    storageClass: ""
+    # -- Size of each repository's PVC (EXECUTOR_CACHE_SIZE).
+    size: 30Gi
+    # -- Runs of one repository that use the cache at once (EXECUTOR_CACHE_SLOTS). Other runs build without it.
+    slots: 2
+    # -- Seconds the worker waits for a new PVC to bind (EXECUTOR_CACHE_BIND_TIMEOUT_SECS). Past it the run starts without cache.
+    bindTimeoutSeconds: 60
 
 egressProxy:
   # -- Deployed with executor.enabled. The only network exit of the task pods.
   replicaCount: 2
+  # -- Rendered only with replicaCount above 1. A drain keeps one proxy up so running tasks keep their exit.
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
   image:
     repository: ""
     tag: ""
@@ -348,6 +401,8 @@ egressProxy:
 
 exporter:
   enabled: true
+  # -- HEALTH_PORT: /health/live and /health/ready, for the probes only.
+  healthPort: 4102
   image:
     repository: ""
     tag: ""
@@ -374,8 +429,10 @@ exporter:
 
 analytics:
   # -- Directory of the Parquet dataset (ANALYTICS_URI) inside the exporter and api pods.
-  # Only local directories are supported for now.
   mountPath: /var/lib/matos/analytics
+  # -- Object store location (s3://bucket/prefix) shared by the exporter and the api through the
+  # s3.* settings. Empty keeps the local directory above; when set, no analytics volume is mounted.
+  uri: ""
   persistence:
     # -- Keeps the dataset on a PersistentVolumeClaim. When false the exporter writes to an
     # emptyDir: the dataset is lost whenever the pod is rescheduled and the api never sees it.
@@ -455,6 +512,7 @@ gateway:
     hostnames: []
     pathPrefixes:
       - /api
+      - /hooks
   mcp:
     hostnames: []
     pathPrefixes:
@@ -508,6 +566,10 @@ networkPolicy:
     s3:
       to: []
       ports: [443]
+    # -- The SMTP relay of the notification emails, reached by the worker when worker.notifications.emailFrom is set.
+    smtp:
+      to: []
+      ports: [465, 587]
     # -- The clients' Odoo and n8n instances, reached by the api (connection test, restore) and the worker (interventions).
     # Add 8069 or 5678 for an instance served on its default port.
     integrations:

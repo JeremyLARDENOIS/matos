@@ -13,6 +13,7 @@ use matos_core::{
         agent::SecretToken,
         attachment::Upload,
         authorization::Subject,
+        budget::{BudgetSettings, Limit, ReservationStatus},
         card::{
             Card, Column,
             edit::EditCard,
@@ -33,7 +34,7 @@ use matos_core::{
             ports::{MockGithubUserOAuth, MockPersonalTokenValidator},
         },
         member::Member,
-        provider::{ModelAssignments, ProviderKind},
+        provider::{ModelAssignments, ModelRef, ProviderKind, service::PutProvider},
         run::{
             StepKind,
             step::{Pricing, Step, StepStatus},
@@ -339,6 +340,23 @@ async fn run_row(pool: &PgPool, run_id: RunId) -> (String, Option<String>) {
         .fetch_one(pool)
         .await
         .unwrap()
+}
+
+async fn column(world: &World) -> String {
+    sqlx::query_scalar("SELECT \"column\" FROM cards WHERE id = $1")
+        .bind(world.card.id.0)
+        .fetch_one(&world.pool)
+        .await
+        .unwrap()
+}
+
+async fn set_column(world: &World, column: &str) {
+    sqlx::query("UPDATE cards SET \"column\" = $2 WHERE id = $1")
+        .bind(world.card.id.0)
+        .bind(column)
+        .execute(&world.pool)
+        .await
+        .unwrap();
 }
 
 async fn grants(pool: &PgPool, run_id: RunId) -> (i64, i64) {
@@ -815,6 +833,106 @@ async fn the_files_of_the_card_reach_the_pod_as_links_and_never_the_prompt() {
     assert!(spec.prompt.contains("devis.pdf (application/pdf)"));
     assert!(!spec.prompt.contains(&file.url));
     assert!(!format!("{spec:?}").contains(&file.url));
+    let paths: Vec<String> =
+        sqlx::query_scalar("SELECT unnest(attachment_paths) FROM task_grants WHERE run_id = $1")
+            .bind(world.run_id.0)
+            .fetch_all(&world.pool)
+            .await
+            .unwrap();
+    assert_eq!(paths, [file.object_path().unwrap()]);
+    assert!(uploaded.storage_key.ends_with(&paths[0]));
+}
+
+async fn prompt_for(world: &World, name: &str, bytes: &'static [u8]) -> String {
+    let uploaded = world
+        .usecase
+        .upload_attachment(
+            human(world.organization_id),
+            Upload {
+                name: name.into(),
+                bytes: bytes.into(),
+            },
+        )
+        .await
+        .unwrap();
+    world
+        .usecase
+        .comment_card_attached(
+            human(world.organization_id),
+            world.card.id,
+            "Voir la pièce jointe".into(),
+            vec![uploaded.id],
+        )
+        .await
+        .unwrap();
+    let seen = Seen::default();
+    let specs = Arc::new(Mutex::new(Vec::new()));
+    let runner = recording_runner(no_changes_lines(), specs.clone());
+    pipeline(
+        world,
+        runner,
+        host(&seen, world.organization_id, world.installation_id),
+    )
+    .execute(world.run_id, None)
+    .await
+    .unwrap();
+    specs.lock().unwrap()[0].prompt.clone()
+}
+
+async fn assign_reader(world: &World) {
+    world
+        .usecase
+        .put_provider(PutProvider {
+            subject: Subject {
+                is_admin: true,
+                ..human(world.organization_id)
+            },
+            kind: ProviderKind::Mistral,
+            secret: SecretToken::new("mistral-org-key-0000"),
+            base_url: None,
+        })
+        .await
+        .unwrap();
+    let mut assignments = ModelAssignments::defaults("chat", "embed");
+    assignments.reader = Some(ModelRef {
+        provider: ProviderKind::Mistral,
+        model: "mistral-ocr-latest".into(),
+        key: None,
+    });
+    sqlx::query(
+        "INSERT INTO model_assignments (organization_id, assignments, updated_by, updated_at) VALUES ($1, $2, 'u', now())",
+    )
+    .bind(world.organization_id.0)
+    .bind(serde_json::to_value(assignments).unwrap())
+    .execute(&world.pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn the_command_that_reads_a_pdf_is_told_only_when_the_organization_has_a_reader() {
+    let Some(without) = world().await else { return };
+    let Some(with) = world().await else { return };
+    let Some(image) = world().await else { return };
+    assign_reader(&with).await;
+    assign_reader(&image).await;
+    let pdf = b"%PDF-1.4 un devis";
+
+    assert!(
+        !prompt_for(&without, "devis.pdf", pdf)
+            .await
+            .contains("read_document")
+    );
+    assert!(
+        prompt_for(&with, "devis.pdf", pdf)
+            .await
+            .contains("read_document")
+    );
+    assert!(
+        !prompt_for(&image, "maquette.png", b"\x89PNG\r\n\x1a\n")
+            .await
+            .contains("read_document")
+    );
 }
 
 #[tokio::test]
@@ -834,6 +952,13 @@ async fn a_run_without_files_has_no_attachment_in_its_spec() {
     let spec = specs.lock().unwrap()[0].clone();
     assert!(spec.attachments.is_empty());
     assert!(!spec.prompt.contains(".attachments"));
+    let paths: Vec<String> =
+        sqlx::query_scalar("SELECT unnest(attachment_paths) FROM task_grants WHERE run_id = $1")
+            .bind(world.run_id.0)
+            .fetch_all(&world.pool)
+            .await
+            .unwrap();
+    assert!(paths.is_empty());
 }
 
 #[tokio::test]
@@ -894,6 +1019,155 @@ async fn without_changes_no_pull_request_is_opened_and_the_card_says_so() {
     assert_eq!(status, "succeeded");
     assert_eq!(output["no_changes"], true);
     assert_closed(&world).await;
+}
+
+fn checkpoint_lines(seq: u32, patch: &str, damage: bool) -> Vec<TaskLine> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, patch.as_bytes());
+    let encoded = STANDARD.encode(patch);
+    let mut lines: Vec<TaskLine> = encoded
+        .as_bytes()
+        .chunks(24)
+        .enumerate()
+        .filter(|(index, _)| !(damage && *index == 1))
+        .map(|(_, piece)| {
+            TaskLine::Matos(TaskMarker::CheckpointChunk {
+                seq,
+                data: String::from_utf8(piece.to_vec()).unwrap(),
+            })
+        })
+        .collect();
+    lines.push(TaskLine::Matos(TaskMarker::CheckpointEnd {
+        seq,
+        tool: "Edit".into(),
+        files: vec!["CHANGELOG.md".into()],
+        insertions: 3,
+        deletions: 1,
+        sha256: digest.as_ref().iter().map(|b| format!("{b:02x}")).collect(),
+        bytes: patch.len() as u64,
+        truncated: false,
+    }));
+    lines
+}
+
+#[tokio::test]
+async fn spec_ckpt_4_the_checkpoints_of_a_run_are_stored_and_a_damaged_one_is_not() {
+    let Some(world) = world().await else { return };
+    let seen = Seen::default();
+    let mut lines = lines_of(SAMPLE);
+    lines.pop();
+    let last = lines.len();
+    lines.splice(
+        last..last,
+        checkpoint_lines(1, "+un\n-zero\n", false)
+            .into_iter()
+            .chain(checkpoint_lines(2, &"+deux\n".repeat(40), true))
+            .chain(checkpoint_lines(3, "+trois\n", false)),
+    );
+    lines.push(TaskLine::Matos(TaskMarker::NoChanges));
+    let runner = runner_ending(&seen, lines, TaskOutcome::Succeeded);
+    let pipeline = pipeline(&world, runner, without_config());
+
+    pipeline.execute(world.run_id, None).await.unwrap();
+
+    let stored: Vec<(i32, String, String, i32, i32)> = sqlx::query_as(
+        "SELECT seq, tool, patch, insertions, deletions FROM execution_checkpoints WHERE run_id = $1 ORDER BY seq",
+    )
+    .bind(world.run_id.0)
+    .fetch_all(&world.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        stored,
+        vec![
+            (1, "Edit".to_owned(), "+un\n-zero\n".to_owned(), 3, 1),
+            (3, "Edit".to_owned(), "+trois\n".to_owned(), 3, 1),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_card_follows_its_repository_run_from_todo_to_done() {
+    let Some(world) = world().await else { return };
+    set_column(&world, "todo").await;
+    let seen = Seen::default();
+    let during = Arc::new(Mutex::new(None));
+    let mut lines = lines_of(SAMPLE);
+    lines.pop();
+    lines.push(TaskLine::Matos(TaskMarker::NoChanges));
+    let mut runner = MockTaskRunner::new();
+    runner
+        .expect_start()
+        .returning(|_| Box::pin(std::future::ready(Ok(()))));
+    let (pool, card_id, record) = (world.pool.clone(), world.card.id, during.clone());
+    runner.expect_follow().returning(move |_, sender| {
+        let (pool, lines, record) = (pool.clone(), lines.clone(), record.clone());
+        Box::pin(async move {
+            let column: String = sqlx::query_scalar("SELECT \"column\" FROM cards WHERE id = $1")
+                .bind(card_id.0)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            *record.lock().unwrap() = Some(column);
+            for line in lines {
+                sender.send(line).await.unwrap();
+            }
+            Ok(TaskOutcome::Succeeded)
+        })
+    });
+
+    pipeline(
+        &world,
+        runner,
+        host(&seen, world.organization_id, world.installation_id),
+    )
+    .execute(world.run_id, None)
+    .await
+    .unwrap();
+
+    assert_eq!(run_row(&world.pool, world.run_id).await.0, "succeeded");
+    assert_eq!(during.lock().unwrap().as_deref(), Some("in_progress"));
+    assert_eq!(column(&world).await, "done");
+}
+
+#[tokio::test]
+async fn a_failed_repository_run_puts_its_card_back_to_do() {
+    let Some(world) = world().await else { return };
+    let seen = Seen::default();
+    let failed = TaskOutcome::Failed {
+        reason: "OOMKilled".into(),
+    };
+    let runner = deleting(runner_ending(&seen, Vec::new(), failed));
+
+    pipeline(&world, runner, without_config())
+        .execute(world.run_id, None)
+        .await
+        .unwrap();
+
+    assert_eq!(run_row(&world.pool, world.run_id).await.0, "failed");
+    assert_eq!(column(&world).await, "todo");
+}
+
+#[tokio::test]
+async fn a_card_someone_settled_during_the_run_stays_where_it_is() {
+    let Some(world) = world().await else { return };
+    set_column(&world, "rejected").await;
+    let seen = Seen::default();
+    let mut lines = lines_of(SAMPLE);
+    lines.pop();
+    lines.push(TaskLine::Matos(TaskMarker::NoChanges));
+
+    pipeline(
+        &world,
+        runner_ending(&seen, lines, TaskOutcome::Succeeded),
+        without_config(),
+    )
+    .execute(world.run_id, None)
+    .await
+    .unwrap();
+
+    assert_eq!(run_row(&world.pool, world.run_id).await.0, "succeeded");
+    assert_eq!(column(&world).await, "rejected");
 }
 
 #[tokio::test]
@@ -1045,7 +1319,9 @@ async fn crashed_attempt(world: &World, token: &str, output: Option<serde_json::
                 mode: ExecutionMode::Change,
                 companions: Vec::new(),
                 writable_repositories: Vec::new(),
+                attachment_paths: Vec::new(),
                 initiated_by: None,
+                provider_keys: Vec::new(),
                 git_identity: GitIdentity::App,
                 expires_at,
                 revoked_at: None,
@@ -1066,6 +1342,7 @@ async fn crashed_attempt(world: &World, token: &str, output: Option<serde_json::
             output: Some(output),
             usage: Default::default(),
             cost_micros: 0,
+            price_estimated: false,
             latency_ms: None,
             error: None,
             started_at: Utc::now(),
@@ -1393,7 +1670,7 @@ async fn a_disabled_executor_fails_the_run_at_once_with_a_clear_reason() {
     let pipeline: Pipeline = ExecutePipeline::new(
         world.usecase.clone(),
         Executor::Disabled {
-            reason: "les exécutions sont désactivées (EXECUTOR_NAMESPACE)".into(),
+            reason: "runs are disabled (EXECUTOR_NAMESPACE)".into(),
         },
         config(),
     );
@@ -1404,7 +1681,7 @@ async fn a_disabled_executor_fails_the_run_at_once_with_a_clear_reason() {
     assert_eq!(status, "failed");
     assert_eq!(
         failure.as_deref(),
-        Some("les exécutions sont désactivées (EXECUTOR_NAMESPACE)")
+        Some("runs are disabled (EXECUTOR_NAMESPACE)")
     );
     assert_eq!(delegations(&world.pool, world.run_id).await, 0);
 }
@@ -1680,6 +1957,8 @@ async fn the_pull_request_states_the_lint_result() {
             lint: matos_core::domain::execution::QualityStatus::Failed,
             excerpt: Some("error: unused variable `x`".into()),
             repository: None,
+            test: None,
+            test_excerpt: None,
         }]),
         Arc::new(Mutex::new(Vec::new())),
     );
@@ -1728,6 +2007,8 @@ async fn a_lint_excerpt_naming_the_model_is_dropped() {
             lint: matos_core::domain::execution::QualityStatus::Failed,
             excerpt: Some("warning from claude-sonnet-5-5".into()),
             repository: None,
+            test: None,
+            test_excerpt: None,
         }]),
         Arc::new(Mutex::new(Vec::new())),
     );
@@ -2448,6 +2729,8 @@ fn both_pushed_lines() -> Vec<TaskLine> {
         lint: matos_core::domain::execution::QualityStatus::Passed,
         excerpt: None,
         repository: Some("acme/api".into()),
+        test: None,
+        test_excerpt: None,
     }));
     markers.push(TaskLine::Matos(TaskMarker::ExtraRepositories {
         cloned: vec!["acme/api".into()],
@@ -2456,6 +2739,8 @@ fn both_pushed_lines() -> Vec<TaskLine> {
     markers.push(TaskLine::Matos(TaskMarker::Pushed {
         sha: API_SHA.into(),
         repository: Some("acme/api".into()),
+        files: vec![],
+        more: 0,
     }));
     let mut lines = lines_of(SAMPLE);
     let pushed = lines.pop().unwrap();
@@ -2764,6 +3049,8 @@ async fn a_pushed_repository_the_run_does_not_list_fails_the_run_before_any_pull
     lines.push(TaskLine::Matos(TaskMarker::Pushed {
         sha: API_SHA.into(),
         repository: Some("acme/other".into()),
+        files: vec![],
+        more: 0,
     }));
     lines.push(pushed);
     let runner = deleting(runner_ending(&seen, lines, TaskOutcome::Succeeded));
@@ -3422,7 +3709,10 @@ async fn ready_for_relaunch(world: &World) {
     let agent = world
         .usecase
         .create_crew_agent(
-            human(world.organization_id),
+            Subject {
+                is_admin: true,
+                ..human(world.organization_id)
+            },
             CreateAgent {
                 slug: "relanceuse".into(),
                 name: "Relanceuse".into(),
@@ -3568,4 +3858,122 @@ async fn a_cancelled_run_is_not_relaunched_even_with_a_reply() {
 
     assert_eq!(run_row(&world.pool, world.run_id).await.0, "cancelled");
     assert!(relaunched(&world).await.is_empty());
+}
+
+async fn limit_organization(world: &World, cents: i64) {
+    world
+        .usecase
+        .save_budgets(
+            admin(world.organization_id),
+            BudgetSettings::new(Some(Limit::new(cents, None).unwrap()), vec![]).unwrap(),
+        )
+        .await
+        .unwrap();
+}
+
+async fn reservations(world: &World, status: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM budget_reservations WHERE run_id = $1 AND status = $2")
+        .bind(world.run_id.0)
+        .bind(status)
+        .fetch_one(&world.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn spec_budget_7_an_execution_whose_call_was_refused_ends_paused() {
+    let Some(world) = world().await else { return };
+    limit_organization(&world, 1).await;
+    let refused = world
+        .usecase
+        .reserve_for_run(world.run_id, world.organization_id, 5_000_000)
+        .await
+        .unwrap();
+    assert_eq!(refused, ReservationStatus::Refused);
+    let seen = Seen::default();
+    let runner = runner_ending(&seen, no_changes_lines(), TaskOutcome::Succeeded);
+    let pipeline = pipeline(&world, runner, without_config());
+
+    pipeline.execute(world.run_id, None).await.unwrap();
+
+    let (status, failure): (String, Option<String>) =
+        sqlx::query_as("SELECT status, failure FROM runs WHERE id = $1")
+            .bind(world.run_id.0)
+            .fetch_one(&world.pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "paused");
+    assert_eq!(failure, None);
+    let reason: Option<String> = sqlx::query_scalar("SELECT paused_reason FROM runs WHERE id = $1")
+        .bind(world.run_id.0)
+        .fetch_one(&world.pool)
+        .await
+        .unwrap();
+    assert_eq!(reason.as_deref(), Some("budget"));
+    assert_eq!(reservations(&world, "refused").await, 0);
+    assert_eq!(reservations(&world, "reserved").await, 0);
+    assert_closed(&world).await;
+}
+
+#[tokio::test]
+async fn the_holds_of_an_execution_are_released_when_it_ends() {
+    let Some(world) = world().await else { return };
+    limit_organization(&world, 100_000).await;
+    let held = world
+        .usecase
+        .reserve_for_run(world.run_id, world.organization_id, 5_000_000)
+        .await
+        .unwrap();
+    assert_eq!(held, ReservationStatus::Reserved);
+    let seen = Seen::default();
+    let runner = runner_ending(&seen, no_changes_lines(), TaskOutcome::Succeeded);
+    let pipeline = pipeline(&world, runner, without_config());
+
+    pipeline.execute(world.run_id, None).await.unwrap();
+
+    assert_eq!(run_row(&world.pool, world.run_id).await.0, "succeeded");
+    assert_eq!(reservations(&world, "reserved").await, 0);
+    assert_eq!(reservations(&world, "released").await, 1);
+}
+
+#[tokio::test]
+async fn an_execution_paused_by_the_budget_runs_again_once_an_override_resumes_it() {
+    let Some(world) = world().await else { return };
+    limit_organization(&world, 1).await;
+    world
+        .usecase
+        .reserve_for_run(world.run_id, world.organization_id, 5_000_000)
+        .await
+        .unwrap();
+    let seen = Seen::default();
+    let runner = runner_ending(&seen, no_changes_lines(), TaskOutcome::Succeeded);
+    let pipeline = pipeline(&world, runner, without_config());
+    pipeline.execute(world.run_id, None).await.unwrap();
+    assert_eq!(run_row(&world.pool, world.run_id).await.0, "paused");
+
+    let budget_id: Uuid = sqlx::query_scalar("SELECT id FROM budgets WHERE organization_id = $1")
+        .bind(world.organization_id.0)
+        .fetch_one(&world.pool)
+        .await
+        .unwrap();
+    let granted = world
+        .usecase
+        .grant_budget_override(
+            admin(world.organization_id),
+            budget_id,
+            100_000,
+            "launch week".into(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(granted.resumed, [world.run_id]);
+
+    pipeline.execute(world.run_id, None).await.unwrap();
+
+    assert_eq!(
+        *seen.starts.lock().unwrap(),
+        2,
+        "the resumed run starts a new job"
+    );
+    assert_eq!(run_row(&world.pool, world.run_id).await.0, "succeeded");
 }

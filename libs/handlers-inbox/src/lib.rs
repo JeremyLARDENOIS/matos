@@ -45,6 +45,7 @@ pub enum InboxKindDto {
     Card,
     Source,
     Routine,
+    Budget,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -72,6 +73,7 @@ impl From<InboxItem> for InboxItemResponse {
                 InboxKind::Card => InboxKindDto::Card,
                 InboxKind::Source => InboxKindDto::Source,
                 InboxKind::Routine => InboxKindDto::Routine,
+                InboxKind::Budget => InboxKindDto::Budget,
             },
             title: item.title,
             body: item.body,

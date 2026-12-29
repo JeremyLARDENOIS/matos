@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Matos — Sources</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#FAFAF9}
+a{color:#2B47D1;text-decoration:none}a:hover{color:#16181D}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #FAFAF9; color: #16181D; font-family: Inter, system-ui, sans-serif; letter-spacing: -0.01em; display: flex; flex-wrap: wrap; align-items: flex-start">
+  <dc-import name="Nav" page="Sources" hint-size="256px,1040px"></dc-import>
+  <main style="flex: 999 1 560px; min-width: 0">
+    <div style="width: 100%; max-width: 1120px; margin: 0 auto; padding: 56px 48px 72px; box-sizing: border-box; display: flex; flex-direction: column; gap: 48px">
+      <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
+        <div>
+          <h1 style="margin: 0; font-size: 34px; font-weight: 600; letter-spacing: -0.04em">Sources</h1>
+          <p style="margin: 8px 0 0; font-size: 15px; color: #6B6F76">Les événements qui réveillent tes agents. Chaque source a un agent par défaut et un projet.</p>
+        </div>
+        <button type="button" style="min-height: 38px; display: inline-flex; align-items: center; gap: 8px; padding: 0 16px; border-radius: 10px; border: none; background: #16181D; color: #FFFFFF; font: 500 14px Inter, sans-serif"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>Nouvelle source</button>
+      </header>
+
+      <section aria-label="Sources configurées">
+        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px">
+          <sc-for list="{{sources}}" as="s" hint-placeholder-count="4">
+            <a href="#" style="display: flex; flex-direction: column; gap: 14px; padding: 20px; border-radius: 16px; corner-shape: squircle; background: #FFFFFF; border: 1px solid #E8E8E4; color: #16181D">
+              <span style="display: flex; align-items: flex-start; gap: 12px">
+                <span aria-hidden="true" style="flex: none; width: 40px; height: 40px; border-radius: 11px; corner-shape: squircle; background: #F2F2EF; display: flex; align-items: center; justify-content: center"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#16181D" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="{{s.d}}"></path></svg></span>
+                <span style="flex: 1; min-width: 0"><span style="display: block; font-size: 15px; font-weight: 600">{{s.name}}</span><span style="display: block; font-size: 12.5px; color: #6B6F76; margin-top: 2px">{{s.kind}}</span></span>
+                <span style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: {{s.stateInk}}"><span aria-hidden="true" style="width: 6px; height: 6px; border-radius: 50%; background: {{s.stateDot}}"></span>{{s.state}}</span>
+              </span>
+              <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #3B4049; background: #F7F7F5; border-radius: 8px; padding: 8px 10px; overflow-wrap: anywhere">{{s.endpoint}}</span>
+              <span style="display: flex; align-items: center; gap: 8px; font-size: 13px">
+                <dc-import name="PixelCrab" hue="{{s.hue}}" scale="1" hint-size="20px,19px"></dc-import>{{s.agent}}<span style="color: #6B6F76">· {{s.project}}</span>
+                <span style="margin-left: auto; color: #6B6F76; font-variant-numeric: tabular-nums">{{s.events}} évén. · 14 j</span>
+              </span>
+            </a>
+          </sc-for>
+        </div>
+      </section>
+
+      <section aria-labelledby="ev-h">
+        <h2 id="ev-h" style="margin: 0; font-size: 21px; font-weight: 600; letter-spacing: -0.025em">Derniers événements <span style="font-weight: 400; color: #6B6F76; margin-left: 6px">Ce qui est arrivé, et ce qu'on en a fait.</span></h2>
+        <ul style="margin: 18px 0 0; padding: 0; list-style: none; border-top: 1px solid #E8E8E4">
+          <sc-for list="{{events}}" as="e" hint-placeholder-count="5">
+            <li style="display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 13px 4px; border-bottom: 1px solid #E8E8E4">
+              <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #6B6F76; width: 44px">{{e.time}}</span>
+              <span style="width: 150px; font-size: 13px; color: #3B4049">{{e.source}}</span>
+              <span style="flex: 1 1 300px; min-width: 0; font-size: 14px">{{e.what}}</span>
+              <span style="font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: {{e.bg}}; color: {{e.ink}}">{{e.status}}</span>
+              <a href="{{e.href}}" style="width: 84px; text-align: right; font-size: 13px">{{e.link}}</a>
+            </li>
+          </sc-for>
+        </ul>
+      </section>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1150}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const on = { state: 'Active', stateDot: '#187A40', stateInk: '#187A40' };
+    const done = { status: 'Traité', bg: '#E3F1E8', ink: '#187A40' };
+    const skip = { status: 'Ignoré', bg: '#ECEEF2', ink: '#3B4049' };
+    const fail = { status: 'En échec', bg: '#F8E4E5', ink: '#B3261E' };
+    return {
+      sources: [
+        { name: 'Issues FerrisKey', kind: 'GitHub · issues étiquetées « bug »', endpoint: 'github://ferriskey/ferriskey/issues?label=bug', agent: 'Bernard', project: 'FerrisKey', events: 9, hue: 109, d: 'M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9', ...on },
+        { name: 'Transcripts de réunion', kind: 'Dossier · fichiers .vtt et .md', endpoint: 'drive://Réunions/Transcripts', agent: 'Extracteur', project: 'Matos', events: 4, hue: 80, d: 'M7 8h10M7 12h6M5 4h14v14l-4-3H5z', ...on },
+        { name: 'Pull requests', kind: 'GitHub · PR ouvertes sur 3 dépôts', endpoint: 'github://autharie/*/pulls', agent: 'Exécutant', project: 'Tous', events: 43, hue: 124, d: 'M6 3v12M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 15V8a3 3 0 0 0-3-3h-4M13 2l-3 3 3 3', ...on },
+        { name: 'Webhook Ascor', kind: 'Webhook entrant · signé HMAC', endpoint: 'https://matos.autharie.fr/hooks/src_ascor', agent: 'Bernard', project: 'Freelance', events: 6, hue: 109, d: 'M18 16.98h-5.99c-1.1 0-1.95.94-2.48 1.9A4 4 0 0 1 2 17c.01-.7.2-1.4.57-2M6 17l3.13-5.78c.53-.97.1-2.18-.5-3.1a4 4 0 1 1 6.89-4.06M12 6l3.13 5.73C15.66 12.7 16.9 13 18 13a4 4 0 0 1 0 8', state: 'En pause', stateDot: '#D49A2A', stateInk: '#8A6008' }
+      ],
+      events: [
+        { time: '04:12', source: 'Pull requests', what: 'PR #418 ouverte sur ferriskey · relecture lancée', link: 'Voir la tâche', href: 'TaskThread.dc.html', ...done },
+        { time: '03:58', source: 'Transcripts', what: 'transcript-18-dec.vtt déposé · 11 passages retenus', link: 'Voir la tâche', href: 'TaskThread.dc.html', ...done },
+        { time: '03:41', source: 'Issues FerrisKey', what: 'Issue #405 étiquetée « bug » · chantier MAT-138 créé', link: 'Voir la tâche', href: 'TaskThread.dc.html', ...done },
+        { time: '02:10', source: 'Issues FerrisKey', what: 'Issue #411 étiquetée « question » · hors du filtre', link: '', href: '#', ...skip },
+        { time: 'hier', source: 'Webhook Ascor', what: 'Signature HMAC invalide · événement rejeté', link: 'Détails', href: '#', ...fail }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

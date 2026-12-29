@@ -63,7 +63,7 @@ pub async fn handler(
     let name = manifest::app_name(&caller.organization.name, &manifest::random_suffix()?);
     Ok(Json(ManifestResponse {
         action_url,
-        manifest: manifest::manifest(console_url, &name),
+        manifest: manifest::manifest(console_url, &name, state.github.webhook_url.as_deref()),
         state: token,
     }))
 }

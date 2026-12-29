@@ -1,24 +1,21 @@
 # Conventions Matos
 
-Synthèse tirée des deux repos de référence : `../mestier` (ERP, le plus récent) et `../autharie` (control plane FerrisKey).
-Chaque règle cite sa source. Les points où les deux repos divergent sont regroupés en fin de document, section **Décisions**.
-
-Légende des sources : **M** = mestier, **A** = autharie.
+Chaque règle renvoie à un exemple de ce dépôt. Une règle sans exemple (« — ») reste une cible, pas encore appliquée. Les choix tranchés sont regroupés en fin de document, section **Décisions**.
 
 ---
 
 ## 1. Workspace Rust
 
-| Règle | Source |
+| Règle | Exemple |
 |---|---|
-| Edition 2024. | M `Cargo.toml:5`, A `Cargo.toml` |
-| `apps/` = binaires sans logique métier (assemblent routeur, état, OpenAPI). `libs/` = tout le reste. | M `CLAUDE.md`, A `AGENTS.md` |
-| Un seul crate domaine (`core`) découpé en `domain/` → `application/` → `infrastructure/`, un sous-dossier par bounded context dans chaque couche. | M `libs/core/src/` |
-| Handlers HTTP dans des crates `handlers-<zone>`, un fichier par opération. `libs/handlers` porte `AppState` et `ApiError`. | M `libs/handlers-*`, `libs/handlers/src/state.rs` |
-| Crate `events` : trait `DomainEvent`, enveloppe persistée, catalogue. Il ne dépend pas de `core`. | M `libs/events` |
-| Crate `macros` : `#[transactional]` et `#[repository]`. | M `libs/macros`, A `libs/autharie-macros` |
-| Crate `args` : config clap partagée. | M `libs/args` |
-| Ajouter un module = éditer un registre, jamais un `match` (membres du workspace, marqueurs de repository, routeur, tags OpenAPI). | M `CLAUDE.md` « Where things register » |
+| Edition 2024. | `Cargo.toml:49` |
+| `apps/` = binaires sans logique métier (assemblent routeur, état, OpenAPI). `libs/` = tout le reste. | `apps/api/src/router.rs`, `libs/core/src/lib.rs` |
+| Un seul crate domaine (`core`) découpé en `domain/` → `application/` → `infrastructure/`, un sous-dossier par bounded context dans chaque couche. | `libs/core/src/domain/card/mod.rs`, `libs/core/src/application/card.rs`, `libs/core/src/infrastructure/card/postgres.rs` |
+| Handlers HTTP dans des crates `handlers-<zone>`, un fichier par opération. `libs/handlers` porte `AppState` et `ApiError`. | `libs/handlers-cards/src/get_card.rs`, `libs/handlers/src/state.rs`, `libs/handlers/src/errors.rs` |
+| Crate `events` : trait `DomainEvent`, enveloppe persistée, catalogue. Il ne dépend pas de `core`. | `libs/events/src/lib.rs`, `libs/events/Cargo.toml` |
+| Crate `macros` : `#[transactional]` et `#[repository]`. | `libs/macros/src/lib.rs` |
+| Crate `args` : config clap partagée. | `libs/args/src/lib.rs` |
+| Ajouter un module = éditer un registre, jamais un `match` (membres du workspace, routeur, tags OpenAPI). | `Cargo.toml:2`, `apps/api/src/router.rs`, `apps/api/src/openapi.rs:559` |
 
 Direction des dépendances : `apps → handlers-* → core → {common, events, auth, authz}`. Le domaine n'importe rien de l'infrastructure.
 
@@ -31,9 +28,9 @@ libs/core/src/
   infrastructure/<contexte>/postgres/{model.rs, repository.rs}
 ```
 
-- **Ports** : traits définis dans `domain/<contexte>/ports.rs`. Exemple : M `libs/core/src/domain/customer/ports.rs:7`, A `libs/autharie-domain/src/deployments/ports.rs:162`.
-- **Services de domaine** : structs génériques sur leurs ports, sans I/O directe. Exemple : A `libs/autharie-domain/src/deployments/service.rs:110` (`DeploymentServiceImpl<D, U, DP, O, CP, P>`).
-- **Couche application** (décision D1, comme mestier) : une struct `MatosUseCase` (sur le modèle de `MestierUseCase`, M `libs/core/src/application/mod.rs:133`). Chaque use case est une méthode `#[transactional(repo1, repo2, authz, emitter)]` : la macro ouvre la transaction, injecte les repositories nommés, puis commit. La méthode instancie le service de domaine avec ces repositories et lui délègue. Aucune règle métier dans cette couche.
+- **Ports** : traits définis dans `domain/<contexte>/ports.rs`. Exemple : `libs/core/src/domain/card/ports.rs:7` (`CardRepository`), `libs/core/src/domain/authorization/ports.rs:6` (`Authorizer`).
+- **Services de domaine** : structs génériques sur leurs ports, sans I/O directe. Exemple : `libs/core/src/domain/card/service.rs:68` (`CardService<'a, C, M, T, E, A>`).
+- **Couche application** (décision D1) : une struct `MatosUseCase` (`libs/core/src/application/mod.rs:87`). Chaque use case est une méthode `#[transactional(repo1, repo2, authz, emitter)]` : la macro ouvre la transaction, injecte les repositories nommés, puis commit. La méthode instancie le service de domaine avec ces repositories et lui délègue. Aucune règle métier dans cette couche. Exemple : `libs/core/src/application/card.rs:28` (`create_card`).
 
 ```rust
 impl MatosUseCase {
@@ -46,23 +43,23 @@ impl MatosUseCase {
 }
 ```
 
-- `acting_as(user_id)` renvoie une vue de la struct applicative dont les événements sont attribués à l'utilisateur (M `application/mod.rs`).
-- **Handlers** : extraient, vérifient l'appartenance, appellent `state.usecase.<méthode>()`, convertissent en réponse. Forme type (M `libs/handlers-organization/src/get_one.rs`) :
+- `acting_as(user_id)` renvoie une vue de la struct applicative dont les événements sont attribués à l'utilisateur. Exemple : —.
+- **Handlers** : extraient, vérifient l'appartenance, appellent `state.usecase.<méthode>()`, convertissent en réponse. Forme type : `libs/handlers-cards/src/get_card.rs:15` :
 
 ```rust
 #[utoipa::path(get, path = "/api/v1/...", tag = super::TAG, responses(...), security(("bearer_auth" = [])))]
 pub async fn handler(
     XPath { id }: XPath,
     State(state): State<AppState>,
-    Extension(identity): Extension<Identity>,
-) -> Result<Response<XResponse>, ApiError> { ... }
+    Extension(caller): Extension<Caller>,
+) -> Result<Json<XResponse>, ApiError> { ... }
 ```
 
-- Tout ce qui est request-scoped reste hors de la struct applicative : elle vit longtemps et elle est clonée à chaque requête. M `CLAUDE.md` signale une fuite d'événements entre organisations causée par ce type d'erreur.
+- Tout ce qui est request-scoped reste hors de la struct applicative : elle vit longtemps et elle est clonée à chaque requête (voir le commentaire de `libs/core/src/application/mod.rs:86`).
 
 ## 3. Async dans les traits
 
-**Confirmé dans les deux repos** : `fn ... -> impl Future<Output = ...> + Send`, et `async fn` dans les `impl`.
+`fn ... -> impl Future<Output = ...> + Send` dans les traits, et `async fn` dans les `impl`.
 
 ```rust
 pub trait XRepository: Send {
@@ -73,140 +70,134 @@ impl<'tx> XRepository for PgXRepository<'tx> {
 }
 ```
 
-M : `async-trait` n'est jamais utilisé directement. A : il apparaît seulement dans `autharie-operator-core` et `genesis-core`, à la frontière avec des API tierces. **Règle : pas de `async-trait`.**
+Exemple : `libs/core/src/domain/card/ports.rs:7` et `libs/core/src/infrastructure/card/postgres.rs:18`. **Règle : pas de `async-trait`.**
 
 ## 4. Dispatch
 
-**Confirmé** : dispatch statique.
-- Services génériques sur leurs ports (A `service.rs:110`, M `apps/mcp-gateway/src/app.rs:81` `V: TokenVerifier, P: PolicyDecisionPoint, X: TokenExchanger`).
-- Alias de type concrets à l'assemblage (M `libs/core/src/application/mod.rs:72-79`, par exemple `MestierAuthorizer = LocalPolicyEngine`).
-- `dyn` toléré seulement en bordure d'infrastructure quand il n'y a pas d'autre choix (A `herald-core/.../otlp_receiver.rs:33`).
+Dispatch statique.
+- Services génériques sur leurs ports : `libs/core/src/domain/card/service.rs:68`.
+- Alias de type concrets à l'assemblage : `libs/core/src/application/mod.rs:83` (`MatosAuthorizer = AuditedAuthorizer<PolicyEngine>`).
+- `dyn` toléré seulement en bordure d'infrastructure quand il n'y a pas d'autre choix : `libs/core/src/infrastructure/authorization/fake_server.rs:26`.
 
 ## 5. Erreurs
 
-| Règle | Source |
+| Règle | Exemple |
 |---|---|
-| `thiserror` 2 dans les libs. | M + A |
-| Un `CoreError` partagé : `NotFound`, `Conflict(String)`, `Forbidden { reason }`, `Database(String)`, `Internal(String)`. | M `libs/common/src/lib.rs:67`, A `libs/autharie-domain/src/lib.rs:108` |
-| `ApiError` dans la couche HTTP, `impl IntoResponse`, corps JSON `{ code, message, status, details? }`, `From<CoreError> for ApiError`. | M `libs/handlers/src/errors.rs:192`, A `libs/autharie-api/src/errors.rs:170` |
-| Erreurs SQL mappées par une fonction unique (`map_sqlx_error`). | M `infrastructure/postgres/error.rs` |
-| `anyhow` **seulement dans les binaires** (`apps/*/src/main.rs` et leurs modules), jamais dans `libs/` : les libs sont 100 % `thiserror` (décision D5). Les deux repos utilisent `Box<dyn Error>` à cet endroit. | Décision D5 |
+| `thiserror` 2 dans les libs. | `Cargo.toml:87` |
+| Un `CoreError` partagé : `NotFound`, `Conflict(String)`, `Forbidden { reason }`, `Database(String)`, `Internal(String)`. | `libs/common/src/lib.rs:7` |
+| `ApiError` dans la couche HTTP, `impl IntoResponse`, corps JSON `{ code, message, status, details? }`, `From<CoreError> for ApiError`. | `libs/handlers/src/errors.rs:13`, `libs/handlers/src/errors.rs:125`, `libs/handlers/src/errors.rs:153` |
+| Erreurs SQL mappées par une fonction unique (`map_sqlx_error`). | `libs/core/src/infrastructure/postgres/mod.rs:40` |
+| `anyhow` **seulement dans les binaires** (`apps/*/src/main.rs` et leurs modules), jamais dans `libs/` : les libs sont 100 % `thiserror` (décision D5). | `apps/api/Cargo.toml`, `apps/api/src/router.rs:1` |
 
 ## 6. Conversions et types
 
-- IDs en newtypes : `struct CustomerId(pub Uuid)` (M `domain/customer/mod.rs:15`), `RoleId(pub Uuid)` (A).
-- Value objects validés avec un champ privé et `TryFrom<String>` : A `libs/autharie-domain/src/cells/realm_name.rs:14,32`.
-- Lignes DB : struct `*Row` privée côté infrastructure, convertie vers le domaine.
-  - M : `TryFrom<XRow> for X` ou `From` (22 `TryFrom`, 28 `From` sous `infrastructure/`).
-  - A : méthode inhérente `row.into_role()`.
-  - On suit M avec `TryFrom` (D7).
-- UUID v7 pour les identifiants ordonnés (M `libs/common/src/lib.rs`, compteur monotone).
+- IDs en newtypes, générés par une macro : `id!(CardId)` (`libs/common/src/lib.rs:94`).
+- Value objects validés avec un champ privé et `TryFrom<String>` : `libs/core/src/domain/card/mod.rs:84` (`CardTitle`), `libs/core/src/domain/organization/mod.rs:38` (`OrganizationSlug`).
+- Lignes DB : struct `*Row` privée côté infrastructure, convertie vers le domaine par `TryFrom<XRow> for X` (D7) : `libs/core/src/infrastructure/organization/postgres/model.rs:15`.
+- UUID v7 pour les identifiants ordonnés : `libs/common/src/lib.rs:64` (`Uuid::now_v7`).
 
 ## 7. Base de données
 
-| Règle | Source |
+| Règle | Exemple |
 |---|---|
-| sqlx 0.8.6, Postgres, `runtime-tokio`, `tls-rustls`. | M + A |
-| `query!` / `query_as!` par défaut (M environ 600 sites, A environ 144). Requêtes runtime seulement pour le SQL dynamique (filtres, tris). | M + A |
-| Mode offline : `.sqlx/` versionné, `SQLX_OFFLINE=true` en CI, `cargo sqlx prepare --workspace -- --all-targets` après chaque nouvelle requête. | M `CLAUDE.md`, A `AGENTS.md` |
-| Migrations `YYYYMMDDHHMMSS_snake_name.{up,down}.sql`, réversibles, `down` testé. | M `migrations/` (174), A `libs/autharie-core/migrations/` (92) |
-| Repository = struct `PgXRepository<'tx>` qui emprunte une `SharedTx<'tx>`, annotée `#[repository(domain = X, backend = Postgres)]`. | M `infrastructure/customer/postgres/repository.rs:14`, A `libs/autharie-persistence/src/lib.rs:38` |
-| `#[transactional(...)]` ouvre la transaction, injecte les repositories nommés, commit. | M `libs/macros`, A `libs/autharie-macros/src/lib.rs:108` |
-| Les événements de domaine sont persistés dans la transaction, avant le commit : un événement existe si et seulement si sa transaction a commité. | M `CLAUDE.md` (`with_tx_emitting`) |
-| Multi-tenant : chaque requête est filtrée par l'organisation. | M `CLAUDE.md` |
+| sqlx 0.8.6, Postgres, `runtime-tokio`, `tls-rustls`. | `Cargo.toml:86` |
+| `query!` / `query_as!` par défaut. Requêtes runtime seulement pour le SQL dynamique (filtres, tris). | `libs/core/src/infrastructure/card/postgres.rs:48` |
+| Mode offline : `.sqlx/` versionné, `SQLX_OFFLINE=true` en CI, `cargo sqlx prepare --workspace -- --all-targets` après chaque nouvelle requête. | `.github/workflows/ci.yaml:98` |
+| Migrations `YYYYMMDDHHMMSS_snake_name.{up,down}.sql`, réversibles, `down` testé. | `migrations/20261016000001_create_organizations.up.sql`, `migrations/20261016000001_create_organizations.down.sql`, `.github/workflows/ci.yaml:93` |
+| Repository = struct `PgXRepository<'tx>` qui emprunte une `SharedTx<'tx>`, annotée `#[repository(domain = X, backend = Postgres)]`. | `libs/core/src/infrastructure/card/postgres.rs:17` |
+| `#[transactional(...)]` ouvre la transaction, injecte les repositories nommés, commit. | `libs/macros/src/lib.rs:57`, `libs/core/src/application/card.rs:28` |
+| Les événements de domaine sont persistés dans la transaction, avant le commit : un événement existe si et seulement si sa transaction a commité. | `libs/core/src/infrastructure/postgres/mod.rs:11` (`with_tx_emitting`), `libs/core/src/infrastructure/event/emitter.rs` |
+| Multi-tenant : chaque requête est filtrée par l'organisation. | `libs/core/src/infrastructure/card/postgres.rs:107` |
 
 ## 8. HTTP, auth, authz
 
-- axum 0.8, `axum-extra` `TypedPath` pour les chemins (M `libs/handlers-organization/src/lib.rs:3`, A `get_deployment.rs:33`).
-- utoipa 5, un `#[utoipa::path]` par handler, Scalar et Swagger UI, `operation_id` en camelCase.
-- Auth : JWT FerrisKey vérifié via JWKS `{issuer}/protocol/openid-connect/certs`, `jsonwebtoken` 10 avec `aws_lc_rs` (A `ferriskey_repository.rs:100`, M `libs/auth`). `Identity` injectée en `Extension`.
-- **FerrisKey n'est pas Keycloak : ne jamais modéliser son API sur celle de Keycloak** (M `CLAUDE.md`).
-- Authz :
-  - M : port de forme AuthZEN (`libs/authz/src/domain/ports.rs:13`), moteur local `LocalPolicyEngine`, client `AuthzenPdp` dans `apps/mcp-gateway/src/pdp.rs:73`.
-  - A : bits de permission (`AuthariePolicy::require`).
-  - Pour Matos, Matos vise le PDP AuthZEN de FerrisKey : on suit la forme M.
-- MCP : `rmcp` (`#[tool_router]`, `#[tool]`), transport streamable HTTP, challenge `WWW-Authenticate: Bearer` et `resource_metadata` RFC 9728 (M `apps/mcp-server/src/app.rs:53`, `apps/mcp-gateway/src/app.rs:107`).
+- axum 0.8, `axum-extra` `TypedPath` pour les chemins : `Cargo.toml:55`, `libs/handlers-cards/src/get_card.rs:9`.
+- utoipa 5, un `#[utoipa::path]` par handler, Scalar, `operation_id` en camelCase : `libs/handlers-cards/src/get_card.rs:15` (`getCard`), `apps/api/src/router.rs:174`.
+- Auth : JWT FerrisKey vérifié via les clés JWKS annoncées par `{issuer}/.well-known/openid-configuration`, `jsonwebtoken` 10 avec `aws_lc_rs` : `libs/auth/src/infrastructure/ferriskey.rs`, `Cargo.toml:68`. L'appelant est injecté en `Extension<Caller>` : `libs/handlers/src/auth.rs:21`.
+- **FerrisKey n'est pas Keycloak : ne jamais modéliser son API sur celle de Keycloak.** Exemple : —.
+- Authz : port de forme AuthZEN (`libs/core/src/domain/authorization/ports.rs:6`), moteur local `PolicyEngine` (`libs/core/src/infrastructure/authorization/engine.rs`), client AuthZEN (`libs/core/src/infrastructure/authorization/authzen.rs`). Matos vise le PDP AuthZEN de FerrisKey.
+- MCP : `rmcp` (`#[tool_router]`, `#[tool]`), transport streamable HTTP, challenge `WWW-Authenticate: Bearer` et `resource_metadata` RFC 9728 : `Cargo.toml:81`, `apps/mcp-kanban/src/tools.rs`, `apps/mcp-kanban/src/auth.rs:67`.
 
 ## 9. Config et observabilité
 
-- clap 4 `derive` + `env`, dans un crate `args` ; `.env` chargé par `dotenvy` (M `libs/args/src/server.rs:82`, A `libs/autharie-api/src/args.rs:14`).
-- `tracing` + `tracing-subscriber` (env-filter, json). M exporte traces, métriques et logs en OTLP (`apps/api/src/logger.rs:19-90`), activé par `ACTIVE_OBSERVABILITY`. A n'a pas de SDK OpenTelemetry. **On suit M**, puisque OTel est requis dès le premier jalon.
+- clap 4 `derive` + `env`, dans un crate `args` ; `.env` chargé par `dotenvy` : `Cargo.toml:61`, `libs/args/src/lib.rs`, `apps/api/src/main.rs:81`.
+- `tracing` + `tracing-subscriber` (env-filter, json). Traces et métriques exportées en OTLP quand `OTLP_ENDPOINT` est défini, puisque OTel est requis dès le premier jalon : `libs/telemetry/src/lib.rs`, `libs/args/src/lib.rs:377`, `apps/api/src/main.rs:83`.
 
 ## 10. Tests
 
-| Niveau | Règle | Source |
+| Niveau | Règle | Exemple |
 |---|---|---|
-| Unitaire | `mod tests` inline, sur le domaine. Mocks `#[cfg_attr(any(test, feature = "mock"), mockall::automock)]` sur les ports. | M `ports.rs:6`, A `reachability_history.rs:152` |
-| Intégration DB | Contre un vrai Postgres, sans testcontainers ni `sqlx::test`. Mécanisme d'activation divergent : voir D4. | M + A |
-| BDD | cucumber 0.23 ; features `.feature` dans `tests/features*/`, runner `tests/<nom>_bdd/main.rs`. | M `libs/core/tests/role_bdd`, A `libs/autharie-e2e/tests/bdd.rs` |
-| Propriétés | proptest (A `libs/autharie-e2e/tests/properties.rs`). | A |
-| Bench | divan (codspeed). | M `libs/auth/benches` |
+| Unitaire | `mod tests` inline, sur le domaine. Mocks `#[cfg_attr(any(test, feature = "mock"), mockall::automock)]` sur les ports. | `libs/core/src/domain/card/ports.rs:6`, `libs/core/src/domain/card/service.rs:390` |
+| Intégration DB | Contre un vrai Postgres, sans testcontainers ni `sqlx::test`. Activation : voir D4. | `libs/core/tests/card_details.rs:26` |
+| BDD | cucumber 0.23 ; features `.feature` dans `tests/features*/`, runner `tests/<nom>_bdd/main.rs`. | — |
+| Propriétés | proptest. | — |
+| Bench | divan (codspeed). | — |
 
 ## 11. Lint et format
 
-- Pas de `rustfmt.toml`, `clippy.toml` ni `[workspace.lints]` dans les deux repos : rustfmt et clippy par défaut.
-- CI : `cargo fmt --all -- --check` et `cargo clippy --workspace --all-targets --locked -- -D warnings`.
-- `unwrap` / `expect` ne sont interdits nulle part (A en compte plus de 1 600 hors tests). Matos les interdit : voir D8.
+- rustfmt par défaut (pas de `rustfmt.toml`), clippy configuré par `[workspace.lints]` et `clippy.toml` : `Cargo.toml:148`, `clippy.toml`.
+- CI : `cargo fmt --all -- --check` et `cargo clippy --workspace --all-targets --locked -- -D warnings` : `.github/workflows/ci.yaml:43`, `.github/workflows/ci.yaml:45`.
+- `unwrap` / `expect` sont interdits (décision D8) : `Cargo.toml:148`.
 
 ## 12. CI (GitHub Actions)
 
-M `.github/workflows/docker.yaml`, le plus complet :
-- toolchain épinglée (`dtolnay/rust-toolchain@1.95.0`), `Swatinem/rust-cache` ;
-- jobs en matrice `fmt`, `clippy`, `test` ;
-- job `integration` avec un service Postgres, `sqlx-cli 0.8.6`, `sqlx migrate run`, `--test-threads=1` ;
-- job `webapp` : `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm test` ;
-- build d'images multi-arch vers `ghcr.io/matos-ai/<app>`.
+`.github/workflows/ci.yaml` :
+- toolchain épinglée, `Swatinem/rust-cache` : `rust-toolchain.toml`, `.github/workflows/ci.yaml:31`, `.github/workflows/ci.yaml:38` ;
+- jobs en matrice `fmt`, `clippy`, `test` : `.github/workflows/ci.yaml:23` ;
+- job `integration` avec un service Postgres, `sqlx-cli 0.8.6`, migrations up/down/up, `--test-threads=1` : `.github/workflows/ci.yaml:50` ;
+- job front : `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm test` : `.github/workflows/ci.yaml:120` ;
+- build d'images vers `ghcr.io/matos-ai/matos` : `.github/workflows/images.yaml:42`.
 
-A ajoute un job `generated-client-is-current` : il régénère le client OpenAPI du front et échoue s'il y a un diff. **À reprendre.**
+Un job `generated-client-is-current` régénère le client OpenAPI du front et échoue s'il y a un diff. Exemple : —.
 
 ## 13. Dev local et conteneurs
 
-- `docker-compose` à la racine, `.env` / `.env.example`.
-- FerrisKey en local : images `ghcr.io/ferriskey/ferriskey-api` (+ job de migrations) et `ferriskey-webapp` (A `docker-compose.yaml:136-177`).
-- Dockerfile racine multi-stage : `rust:<version>` + `cargo-chef` + `sqlx-cli`, runtime `debian:bookworm-slim` en utilisateur non-root ; front buildé en `node:24-alpine`, servi par `nginx:1.28-alpine`.
+- `docker-compose` à la racine, `.env` / `.env.example` : `docker-compose.yml`, `.env.example`.
+- FerrisKey en local : images `ghcr.io/ferriskey/ferriskey-api` (+ job de migrations) et `ferriskey-webapp` : `docker-compose.yml:46`.
+- Dockerfile racine multi-stage : `cargo-chef` (`Dockerfile:3`), `sqlx-cli` (`Dockerfile:49`), runtime distroless en utilisateur non-root (`Dockerfile:52`) ; front buildé en `node:24-alpine` (`Dockerfile:84`), servi par `nginx:1.28-alpine` (`Dockerfile:92`).
 
 ## 14. Front
 
-| Sujet | Règle commune | Source |
+| Sujet | Règle | Exemple |
 |---|---|---|
-| Base | React 19, TypeScript strict (`noUnusedLocals`, `noUnusedParameters`, `verbatimModuleSyntax`), Vite, pnpm 9.15.0. | M + A |
-| Données | TanStack Query. Client **généré** par `typed-openapi` depuis l'OpenAPI de l'API (`src/api/api.client.ts`, `api.tanstack.ts`), jamais édité à la main. | M `package.json:13`, A `scripts/generate-api-client.sh` |
-| Fetch | `src/api/api.fetch.ts` : injecte `Authorization: Bearer`, lève une erreur typée (`status`, `code`, `message`) si la réponse n'est pas 2xx. A retente seulement sur 408, 429 et 5xx. | M + A |
-| Config runtime | `/config.json` servi par nginx, rempli au démarrage du conteneur (`envsubst` ou `sed`) : une image pour tous les environnements. | M `docker-entrypoint.sh`, A idem |
-| OIDC | `oidc-client-ts` + `react-oidc-context`. `automaticSilentRenew: false`, renouvellement maison sous `navigator.locks` : un seul onglet renouvelle, car FerrisKey fait tourner les refresh tokens et révoque toute la famille en cas de rejeu. `WebStorageStateStore(localStorage)`. Garde d'auth sur le layout authentifié. | M `src/lib/oidc.ts`, A `src/lib/auth/session.ts` |
-| UI | Tailwind v4 en mode CSS-first (pas de `tailwind.config`), shadcn/ui (Radix, CVA), `lucide-react`, `cn()` = clsx + tailwind-merge, dark mode par classe (`@custom-variant dark`), tokens dans `:root` et `.dark`. | M `src/styles.css`, A `src/index.css` |
-| Découpage | Chaque page = `feature/` (données, état, effets) + `ui/` (présentationnel : pas de hooks, pas de fetch, tout passe par les props). | M `CLAUDE.md`, A `AGENTS.md` |
-| Nommage | Fichiers en kebab-case, composants en PascalCase, `interface Props`. | M + A |
-| Tests | Vitest, tests colocalisés `*.test.ts(x)`. | M + A |
-| CI front | `install --frozen-lockfile`, lint, test, build. | M + A |
+| Base | React 19, TypeScript strict (`noUnusedLocals`, `noUnusedParameters`, `verbatimModuleSyntax`), Vite, pnpm 9.15.0. | `apps/console/package.json:64`, `apps/console/tsconfig.json:16` |
+| Données | TanStack Query. Client **généré** par `typed-openapi` depuis l'OpenAPI de l'API (`src/api/api.client.ts`, `api.tanstack.ts`), jamais édité à la main. | `apps/console/package.json:13`, `apps/console/src/api/api.client.ts`, `apps/console/src/api/api.tanstack.ts` |
+| Fetch | `src/api/api.fetch.ts` : injecte `Authorization: Bearer`, lève une erreur typée (`status`, `code`, `message`) si la réponse n'est pas 2xx. | `apps/console/src/api/api.fetch.ts:35` |
+| Config runtime | `/config.json` servi par nginx, rempli au démarrage du conteneur (`envsubst`) : une image pour tous les environnements. | `apps/console/docker-entrypoint.sh:12` |
+| OIDC | `oidc-client-ts` + `react-oidc-context`. `automaticSilentRenew: false`, renouvellement maison sous `navigator.locks` : un seul onglet renouvelle, car FerrisKey fait tourner les refresh tokens et révoque toute la famille en cas de rejeu. `WebStorageStateStore(localStorage)`. Garde d'auth sur le layout authentifié. | `apps/console/src/lib/oidc.ts:24`, `apps/console/src/lib/oidc.ts:32` |
+| UI | Tailwind v4 en mode CSS-first (pas de `tailwind.config`), shadcn/ui (Radix, CVA), `lucide-react`, `cn()` = clsx + tailwind-merge, dark mode par classe (`@custom-variant dark`), tokens dans `:root` et `.dark`. | `apps/console/src/styles.css:4`, `apps/console/components.json` |
+| Découpage | Chaque page = `feature/` (données, état, effets) + `ui/` (présentationnel : pas de hooks, pas de fetch, tout passe par les props). | `apps/console/src/domain/clients/feature`, `apps/console/src/domain/clients/ui` |
+| Nommage | Fichiers en kebab-case, composants en PascalCase, `interface Props`. | `apps/console/src/lib/agent-name.ts` |
+| Tests | Vitest, tests colocalisés `*.test.ts(x)`. | `apps/console/src/lib/format.test.ts` |
+| CI front | `install --frozen-lockfile`, lint, test, build. | `.github/workflows/ci.yaml:120` |
 
-Les points de divergence front (routing, store, lint, dossiers, tests de composants) sont listés en D9 à D12.
+Les choix front (routing, store, lint, dossiers, tests de composants) sont listés en D9 à D13.
 
 ## 15. Git
 
-- Les deux repos utilisent `type(scope): sujet (#PR)` (par exemple `feat(maintenance): ...`).
+- Les commits suivent `type(scope): sujet (#PR)` (par exemple `feat(metrics): ...`).
 - Matos impose `<type>(<subject>): <verbe><message>`.
 - Aucun outil d'IA n'apparaît comme auteur ni co-auteur : pas de ligne `Co-Authored-By`.
 
 ---
 
-## Décisions (divergences entre les repos)
+## Décisions
 
-Toutes validées le 2026-10-16 : la recommandation de la colonne de droite s'applique.
+Toutes validées le 2026-10-16.
 
-| # | Sujet | mestier | autharie | Recommandation |
-|---|---|---|---|---|
-| D1 | Couche use-case | Oui : `MestierUseCase`, `#[transactional]` | Oui : `AutharieService` | ✅ **Tranché** : comme mestier. |
-| D2 | Découpage du domaine | Un crate `core` avec `domain/application/infrastructure` | Crates séparés `-domain`, `-core`, `-postgres`, `-persistence` | M pour le domaine et Postgres. Les adapters lourds (Rig, LanceDB, Iggy, DataFusion) vont dans des crates dédiés : Rig reste confiné et le temps de compilation baisse. |
-| D3 | Dépendances | `[workspace.dependencies]` | Versions par crate | M. |
-| D4 | Tests DB | `#[ignore]`, lancés avec `-- --ignored` | Skip si `DATABASE_URL` est absent, échec si `REQUIRE_DATABASE_URL=1` (CI) ; `cargo nextest` | A : un test ignoré par erreur reste visible en CI. |
-| D5 | `anyhow` | Absent (`Box<dyn Error>`) | Absent | ✅ **Tranché** : `anyhow` dans les binaires, `thiserror` partout dans les libs. |
-| D6 | Préfixe des crates | Sans préfixe (`core`, `auth`), sauf `mestier-core` | `autharie-*` | Préfixe `matos-*` sur les noms de package, chemins de dossier courts (`libs/core`). |
-| D7 | Row → domaine | `TryFrom` / `From` | `into_x()` | `TryFrom`. |
-| D8 | `unwrap` / `expect` | Non interdits | Non interdits | `[workspace.lints.clippy]` : `unwrap_used = "deny"`, `expect_used = "deny"`, avec `allow-unwrap-in-tests` dans `clippy.toml`. |
-| D9 | Routing front | TanStack Router basé sur les fichiers (`routes/`, notation à points), TanStack Start en mode SPA | TanStack Router basé sur le code (`router.tsx`) | M : routes typées générées, fichiers de route minces. |
-| D10 | État global front | `@tanstack/store` | `zustand` | M : une dépendance de moins, même famille que le reste. |
-| D11 | Lint et format front | Biome (tabs, quotes simples, sans `;`) | ESLint flat + Prettier (2 espaces) | M : un seul outil, plus rapide. |
-| D12 | Dossiers front | `pages/<domaine>/{feature,ui}`, `hooks/use-*.ts` | `domain/<domaine>/{services,hooks,types,pages/{feature,ui}}` | A : tout un domaine dans un seul dossier, mieux adapté aux domaines Matos (runs, cartes, agents). |
-| D13 | Tests de composants | jsdom + Testing Library | Aucun | M. |
-| D14 | Toolchain Rust | Épinglée `1.95.0` | `stable` | ✅ Épinglée à `1.97.1` dans `rust-toolchain.toml` (version installée en local). |
+| # | Sujet | Décision |
+|---|---|---|
+| D1 | Couche use-case | ✅ **Tranché** : une struct `MatosUseCase` dont chaque use case est une méthode `#[transactional]`. |
+| D2 | Découpage du domaine | Un crate `core` avec `domain/application/infrastructure`. Les adapters lourds (Rig, LanceDB, Iggy, DataFusion) vont dans des crates dédiés : Rig reste confiné et le temps de compilation baisse. |
+| D3 | Dépendances | `[workspace.dependencies]`. |
+| D4 | Tests DB | Skip si `DATABASE_URL` est absent, échec si `REQUIRE_DATABASE_URL=1` (CI) : un test ignoré par erreur reste visible en CI. |
+| D5 | `anyhow` | ✅ **Tranché** : `anyhow` dans les binaires, `thiserror` partout dans les libs. |
+| D6 | Préfixe des crates | Préfixe `matos-*` sur les noms de package, chemins de dossier courts (`libs/core`). |
+| D7 | Row → domaine | `TryFrom`. |
+| D8 | `unwrap` / `expect` | `[workspace.lints.clippy]` : `unwrap_used = "deny"`, `expect_used = "deny"`, avec `allow-unwrap-in-tests` dans `clippy.toml`. |
+| D9 | Routing front | TanStack Router basé sur les fichiers (`routes/`, notation à points) : routes typées générées, fichiers de route minces. |
+| D10 | État global front | `@tanstack/store` : une dépendance de moins, même famille que le reste. |
+| D11 | Lint et format front | Biome : un seul outil, plus rapide. |
+| D12 | Dossiers front | `domain/<domaine>/{feature,ui,hooks}` : tout un domaine dans un seul dossier, mieux adapté aux domaines Matos (runs, cartes, agents). |
+| D13 | Tests de composants | jsdom + Testing Library. |
+| D14 | Toolchain Rust | ✅ Épinglée à `1.97.1` dans `rust-toolchain.toml` (version installée en local). |

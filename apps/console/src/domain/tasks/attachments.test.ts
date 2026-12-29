@@ -27,7 +27,7 @@ describe('uploadErrorMessage', () => {
 	it('lists the accepted formats for an unsupported type', () => {
 		const error = new ApiRequestError(415, 'attachment_type_unsupported', 'x')
 		expect(uploadErrorMessage(error, undefined)).toBe(
-			'Format non pris en charge : PDF, PNG, JPEG ou WebP.',
+			'Format non pris en charge : PDF, PNG, JPEG, WebP, MP3, M4A, WAV, OGG, AAC, MP4 ou WebM.',
 		)
 	})
 

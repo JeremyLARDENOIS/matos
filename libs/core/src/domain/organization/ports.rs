@@ -1,6 +1,6 @@
 use matos_common::{AgentId, CoreError, OrganizationId};
 
-use super::{Organization, OrganizationSlug};
+use super::{Organization, OrganizationSlug, currency::OrganizationCurrency};
 
 #[cfg_attr(any(test, feature = "mock"), mockall::automock)]
 pub trait OrganizationRepository: Send {
@@ -8,6 +8,12 @@ pub trait OrganizationRepository: Send {
         &mut self,
         issuer_url: &str,
     ) -> impl Future<Output = Result<Option<Organization>, CoreError>> + Send;
+
+    /// The issuer URLs of every organization, or of the one with `slug`.
+    fn issuers(
+        &mut self,
+        slug: Option<OrganizationSlug>,
+    ) -> impl Future<Output = Result<Vec<String>, CoreError>> + Send;
 
     /// The organization of `issuer_url`, created with `slug` and `name` when
     /// none exists yet. An existing one is returned unchanged.
@@ -44,5 +50,16 @@ pub trait OrganizationRepository: Send {
         &mut self,
         id: OrganizationId,
         max_bytes: u64,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    fn currency(
+        &mut self,
+        id: OrganizationId,
+    ) -> impl Future<Output = Result<OrganizationCurrency, CoreError>> + Send;
+
+    fn set_currency(
+        &mut self,
+        id: OrganizationId,
+        currency: &OrganizationCurrency,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
 }

@@ -9,10 +9,13 @@ import { CHIEF, LEGAL } from '#/test-utils/team-agents'
 
 const EXTRA = [
 	'/agents/$agentId/{-$tab}',
+	'/agents/nouveau',
 	'/audit/{-$tab}',
+	'/routines/nouvelle',
 	'/tasks',
 	'/tasks/$taskId',
 	'/tasks/nouvelle',
+	'/transcripts/nouveau',
 ]
 
 const NOW = Date.now()
@@ -73,7 +76,11 @@ const FULL = {
 	},
 	'GET /api/v1/runs': {
 		items: [
-			run('r3', { status: 'failed', failure: 'timeout du build' }),
+			run('r3', {
+				status: 'failed',
+				failure: 'timeout du build',
+				agent: { id: 'a-dev', name: 'Exécutant' },
+			}),
 			run('r4'),
 		],
 		total: 42,
@@ -98,10 +105,58 @@ const FULL = {
 			card('c4', 'done', 'Livrer le site', 40),
 		],
 	},
-	'GET /api/v1/approvals': { items: [], pending: 3 },
-	'GET /api/v1/inbox': { items: [], total: 12, unread: 4 },
+	'GET /api/v1/approvals': {
+		items: [
+			{ id: 'ap1', title: 'Ouvrir la PR de MAT-138' },
+			{ id: 'ap2', title: 'Fusionner la PR #418' },
+		],
+		pending: 3,
+	},
 	'GET /api/v1/team/agents': { items: [CHIEF, LEGAL] },
+	'GET /api/v1/analytics/costs/agents': {
+		from: ago(60),
+		to: ago(0),
+		rows: [
+			{
+				agent_id: 'a-legal',
+				name: LEGAL.name,
+				cost_micros: 8_100_000,
+				input_tokens: 0,
+				output_tokens: 0,
+				runs: 4,
+			},
+		],
+		total: { cost_micros: 8_100_000, input_tokens: 0, output_tokens: 0 },
+	},
+	'GET /api/v1/projects': { items: [] },
+	'GET /api/v1/audit/summary': {
+		approvals_decided: 12,
+		approvals_rejected: 3,
+		approvals_pending_created: 20,
+		runs_total: 40,
+		runs_read_only: 10,
+	},
 }
+
+const EMPTY = {
+	'GET /api/v1/runs/active': { items: [] },
+	'GET /api/v1/runs': { items: [], total: 0 },
+	'GET /api/v1/analytics/costs': {
+		rows: [],
+		total: { input_tokens: 0, output_tokens: 0, cost_micros: 0 },
+	},
+	'GET /api/v1/cards': { items: [] },
+	'GET /api/v1/approvals': { items: [], pending: 0 },
+	'GET /api/v1/team/agents': { items: [] },
+	'GET /api/v1/analytics/costs/agents': {
+		from: ago(60),
+		to: ago(0),
+		rows: [],
+		total: { cost_micros: 0, input_tokens: 0, output_tokens: 0 },
+	},
+}
+
+const TITLE = 'Proposer. Valider. Tracer.'
 
 afterEach(() => {
 	vi.unstubAllGlobals()
@@ -109,100 +164,161 @@ afterEach(() => {
 })
 
 async function renderDashboard(routes: Parameters<typeof mockApi>[0]) {
-	const fetchMock = mockApi(routes)
-	await renderAtPath(withQueryClient(<DashboardPage />), '/', EXTRA)
-	await screen.findByRole('heading', { name: 'Tableau de bord' })
-	return fetchMock
+	mockApi(routes)
+	const view = await renderAtPath(
+		withQueryClient(<DashboardPage />),
+		'/',
+		EXTRA,
+	)
+	await screen.findByRole('heading', { level: 1, name: TITLE })
+	return view
 }
 
+const section = (name: string) =>
+	screen
+		.getByRole('heading', { level: 2, name })
+		.closest('section') as HTMLElement
+
+const hrefOf = (name: string | RegExp, within_: HTMLElement = document.body) =>
+	within(within_).getByRole('link', { name }).getAttribute('href')
+
 describe('DashboardPage', () => {
-	it('computes the header and the tiles from the API', async () => {
+	it('sums up who works and what waits for a decision', async () => {
 		await renderDashboard(FULL)
 		expect(
-			await screen.findByText('2 agents · 2 exécutions actives'),
+			await screen.findByText(
+				'1 agent au travail · 1 tâche attend ta validation.',
+			),
 		).toBeTruthy()
-		const tile = (label: string) =>
-			screen.getByText(label).closest('a') as HTMLElement
-		await waitFor(() => {
-			expect(within(tile('Agents')).getByText('2')).toBeTruthy()
-		})
-		expect(within(tile('Agents')).getByText('1 en cours')).toBeTruthy()
-		expect(within(tile('Tâches en cours')).getByText('1')).toBeTruthy()
-		expect(within(tile('Tâches en cours')).getByText('2 ouvertes')).toBeTruthy()
-		expect(within(tile('À valider')).getByText('1')).toBeTruthy()
-		expect(within(tile('Dépense sur 14 jours')).getByText(/2,50/)).toBeTruthy()
-		expect(
-			within(tile('Dépense sur 14 jours')).getByText(/2 k jetons/),
-		).toBeTruthy()
-		expect(
-			within(tile('Exécutions actives')).getByText('1 en file'),
-		).toBeTruthy()
-		expect(within(tile('Approbations')).getByText('3')).toBeTruthy()
-		expect(within(tile('Non lus')).getByText('4')).toBeTruthy()
-		expect(tile('Approbations').getAttribute('href')).toBe('/approvals')
-		expect(tile('Non lus').getAttribute('href')).toBe('/inbox/non-lus')
+		expect(screen.getByText('Temps réel')).toBeTruthy()
 	})
 
-	it('renders the live runs and links the card of a run', async () => {
+	it('opens the composer for a new task', async () => {
 		await renderDashboard(FULL)
-		expect(await screen.findByText('Revue de code')).toBeTruthy()
-		expect(screen.getByText('Étape 1/3 · il y a 5 min')).toBeTruthy()
-		expect(screen.getByText('Exécution en cours')).toBeTruthy()
-		const link = screen.getByText('Revue de code').closest('a')
-		expect(link?.getAttribute('href')).toBe('/tasks/c-aaa')
+		const form = screen.getByRole('form', { name: 'Nouvelle tâche' })
 		expect(
-			screen.getByRole('link', { name: '42 exécutions au total' }),
+			within(form).getByRole('textbox', {
+				name: 'Que veux-tu confier à ton équipe ?',
+			}),
 		).toBeTruthy()
 	})
 
-	it('draws the charts from the daily costs', async () => {
+	it('offers four starting points', async () => {
 		await renderDashboard(FULL)
-		for (const title of [
-			'Activité des exécutions',
-			'Jetons par jour',
-			'Coût par jour',
-		]) {
+		const start = section('Commencer')
+		expect(hrefOf(/Déposer un transcript/, start)).toBe('/transcripts/nouveau')
+		expect(hrefOf(/Lancer un chantier/, start)).toBe('/worksites')
+		expect(hrefOf(/Créer une routine/, start)).toBe('/routines/nouvelle')
+		expect(hrefOf(/Recruter un agent/, start)).toBe('/agents/nouveau')
+	})
+
+	it('lists proposed tasks, failed runs and pending approvals', async () => {
+		await renderDashboard(FULL)
+		expect(await screen.findByText('1 tâche proposée à valider')).toBeTruthy()
+		const todo = section('À traiter')
+		expect(within(todo).getByText('Idée de refonte')).toBeTruthy()
+		expect(within(todo).getByText('1 exécution récente en échec')).toBeTruthy()
+		expect(within(todo).getByText('Exécutant · timeout du build')).toBeTruthy()
+		expect(within(todo).getByText('3 approbations en attente')).toBeTruthy()
+		expect(
+			within(todo).getByText('Ouvrir la PR de MAT-138 · Fusionner la PR #418'),
+		).toBeTruthy()
+		expect(hrefOf('Voir les tâches', todo)?.startsWith('/tasks')).toBe(true)
+		expect(hrefOf('Voir les exécutions', todo)).toBe('/audit/runs')
+		expect(hrefOf('Décider', todo)).toBe('/approvals')
+	})
+
+	it('shows the activity figures and switches the measure', async () => {
+		await renderDashboard(FULL)
+		const activity = section('Activité')
+		await waitFor(() =>
 			expect(
-				await screen.findByRole('img', { name: `${title}, 14 derniers jours` }),
-			).toBeTruthy()
-		}
-	})
-
-	it('lists what needs attention, recent activity and recent tasks', async () => {
-		await renderDashboard(FULL)
-		expect(await screen.findByText('timeout du build')).toBeTruthy()
-		expect(screen.getByText('1 exécution récente en échec')).toBeTruthy()
-		expect(screen.getByText('1 tâche proposée à valider')).toBeTruthy()
-		expect(screen.getByText('Run r3 · en échec')).toBeTruthy()
-		const link = await screen.findByRole('link', { name: /Corriger le SEO/ })
-		expect(link.getAttribute('href')).toBe('/tasks/c1')
-		expect(within(link).getByText('il y a 10 min')).toBeTruthy()
-		expect(screen.getByText('Livrer le site')).toBeTruthy()
-	})
-
-	it('shows empty states instead of numbers without data', async () => {
-		await renderDashboard({
-			'GET /api/v1/runs/active': { items: [] },
-			'GET /api/v1/runs': { items: [], total: 0 },
-			'GET /api/v1/analytics/costs': {
-				rows: [],
-				total: { input_tokens: 0, output_tokens: 0, cost_micros: 0 },
-			},
-			'GET /api/v1/cards': { items: [] },
-			'GET /api/v1/approvals': { items: [], pending: 0 },
-			'GET /api/v1/inbox': { items: [], total: 0, unread: 0 },
-			'GET /api/v1/team/agents': { items: [] },
-		})
-		expect(
-			await screen.findByText("Aucun agent en cours d'exécution."),
-		).toBeTruthy()
-		expect(screen.getAllByText('Aucune activité sur la période')).toHaveLength(
-			3,
+				within(activity).getByText('6 exécutions, 6 au plus haut le', {
+					exact: false,
+				}),
+			).toBeTruthy(),
 		)
-		expect(screen.getByText('Rien à traiter pour le moment.')).toBeTruthy()
-		expect(screen.getByText('Aucune exécution pour le moment.')).toBeTruthy()
-		expect(screen.getByText('Aucune tâche pour le moment.')).toBeTruthy()
-		expect(screen.queryByRole('img')).toBeNull()
+		expect(within(activity).getByText('1 en cours, 1 à faire')).toBeTruthy()
+		expect(within(activity).getByText('2 en cours')).toBeTruthy()
+		expect(within(activity).getByText(/2,50/)).toBeTruthy()
+		expect(within(activity).getByText('2 k jetons')).toBeTruthy()
+		expect(
+			within(activity).getByRole('img', {
+				name: 'Exécutions par jour sur 14 jours',
+			}),
+		).toBeTruthy()
+		expect(within(activity).getByText("Aujourd'hui")).toBeTruthy()
+
+		await userEvent.click(within(activity).getByRole('tab', { name: 'Jetons' }))
+		expect(
+			within(activity).getByRole('img', {
+				name: 'Jetons par jour sur 14 jours',
+			}),
+		).toBeTruthy()
+		expect(
+			within(activity).getByText('2 k jetons, dont 75 % en entrée'),
+		).toBeTruthy()
+
+		await userEvent.keyboard('{ArrowRight}')
+		expect(
+			within(activity)
+				.getByRole('tab', { name: 'Coût' })
+				.getAttribute('aria-selected'),
+		).toBe('true')
+		expect(
+			within(activity).getByRole('img', {
+				name: 'Coût par jour en dollars sur 14 jours',
+			}),
+		).toBeTruthy()
+	})
+
+	it('shows the team with state, model and spend', async () => {
+		await renderDashboard(FULL)
+		const team = section('Équipe')
+		const legal = await within(team).findByRole('link', {
+			name: /Veille légale/,
+		})
+		expect(legal.getAttribute('href')).toBe('/agents/a-legal')
+		expect(within(legal).getByText('Au travail')).toBeTruthy()
+		expect(within(legal).getByText('Claude Sonnet 5.5')).toBeTruthy()
+		await waitFor(() => expect(within(legal).getByText(/8,10/)).toBeTruthy())
+		const chief = within(team).getByRole('link', { name: /Chief of Staff/ })
+		expect(within(chief).getByText('Disponible')).toBeTruthy()
+		expect(within(chief).getByText('CEO · attend une mission')).toBeTruthy()
+	})
+
+	it('sums up the guardrails and links the audit log', async () => {
+		await renderDashboard(FULL)
+		const footer = screen.getByRole('contentinfo')
+		await waitFor(() =>
+			expect(within(footer).getByText('décisions')).toBeTruthy(),
+		)
+		expect(within(footer).getByText('12')).toBeTruthy()
+		expect(within(footer).getByText('écritures refusées')).toBeTruthy()
+		expect(within(footer).getByText('3')).toBeTruthy()
+		expect(within(footer).getByText('10 / 40')).toBeTruthy()
+		expect(
+			within(footer).getByText(/exécutions en lecture seule \(25/),
+		).toBeTruthy()
+		expect(within(footer).getByText('Garde-fous · 14 jours')).toBeTruthy()
+		expect(hrefOf("Journal d'audit", footer)).toBe('/audit')
+	})
+
+	it('shows empty states without data', async () => {
+		await renderDashboard(EMPTY)
+		expect(
+			await screen.findByText("Rien n'attend ta décision pour le moment."),
+		).toBeTruthy()
+		expect(screen.getByText('Aucune activité sur la période.')).toBeTruthy()
+		expect(
+			screen.getByText("Aucun agent dans l'équipe pour le moment."),
+		).toBeTruthy()
+		expect(
+			screen.getByText(
+				"Aucun agent au travail · aucune tâche n'attend ta validation.",
+			),
+		).toBeTruthy()
+		expect(screen.queryByRole('img', { name: /par jour/ })).toBeNull()
 	})
 
 	it('shows errors without inventing figures', async () => {
@@ -210,69 +326,27 @@ describe('DashboardPage', () => {
 			status: 500,
 			body: { code: 'x', message: 'x', status: 500 },
 		}
-		await renderDashboard({
-			'GET /api/v1/runs/active': failure,
-			'GET /api/v1/runs': failure,
-			'GET /api/v1/analytics/costs': failure,
-			'GET /api/v1/cards': failure,
-			'GET /api/v1/approvals': failure,
-			'GET /api/v1/inbox': failure,
-			'GET /api/v1/team/agents': failure,
-		})
+		await renderDashboard(
+			Object.fromEntries(Object.keys(EMPTY).map((key) => [key, failure])),
+		)
 		expect(
-			await screen.findByText('Impossible de charger les exécutions en cours.'),
+			await screen.findByText(
+				'Impossible de charger ce qui attend une décision.',
+			),
 		).toBeTruthy()
-		expect(screen.getAllByText('Données indisponibles')).toHaveLength(3)
-		for (const label of ['Agents', 'Approbations', 'Non lus']) {
-			const tile = screen.getByText(label, { selector: 'span' }).closest('a')
-			expect(within(tile as HTMLElement).getByText('–')).toBeTruthy()
-		}
+		expect(screen.getByText("Impossible de charger l'activité.")).toBeTruthy()
+		expect(screen.getByText("Impossible de charger l'équipe.")).toBeTruthy()
+		expect(screen.getByText('Temps réel interrompu')).toBeTruthy()
+		const activity = section('Activité')
+		expect(within(activity).getAllByText('–').length).toBe(4)
 	})
 
 	it('shows a loading state before the responses', async () => {
 		mockApi(FULL)
 		vi.stubGlobal('fetch', () => new Promise(() => {}))
 		await renderAtPath(withQueryClient(<DashboardPage />), '/', EXTRA)
-		await screen.findByRole('heading', { name: 'Tableau de bord' })
+		await screen.findByRole('heading', { level: 1, name: TITLE })
 		expect(screen.getAllByText('Chargement…').length).toBeGreaterThan(0)
 		expect(screen.queryByText('0')).toBeNull()
-	})
-
-	it('links to the pages and to the costs tab', async () => {
-		await renderDashboard(FULL)
-		await screen.findByText('Revue de code')
-		const hrefs = screen.getAllByRole('link').map((l) => l.getAttribute('href'))
-		expect(hrefs).toContain('/agents')
-		expect(hrefs).toContain('/audit/couts')
-		expect(hrefs).toContain('/audit/runs')
-		expect(
-			screen
-				.getByRole('link', { name: "Journal d'audit" })
-				.getAttribute('href'),
-		).toBe('/audit')
-	})
-
-	it('links the task tiles to the task list', async () => {
-		await renderDashboard(FULL)
-		for (const label of ['Tâches en cours', 'À valider']) {
-			const a = screen.getByText(label).closest('a')
-			expect(a?.getAttribute('href')?.startsWith('/tasks')).toBe(true)
-		}
-	})
-
-	it('opens the new task chat page', async () => {
-		mockApi(FULL)
-		const { router } = await renderAtPath(
-			withQueryClient(<DashboardPage />),
-			'/',
-			EXTRA,
-		)
-		await screen.findByRole('heading', { name: 'Tableau de bord' })
-		await userEvent.click(
-			screen.getByRole('button', { name: 'Nouvelle tâche' }),
-		)
-		await waitFor(() =>
-			expect(router.state.location.pathname).toBe('/tasks/nouvelle'),
-		)
 	})
 })

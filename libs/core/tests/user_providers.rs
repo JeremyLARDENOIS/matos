@@ -7,10 +7,11 @@ use matos_core::{
         agent::SecretToken,
         authorization::Subject,
         provider::{
-            ProviderAccess, ProviderKind,
+            KeyPriority, ProviderAccess, ProviderKind,
+            keys::{AddKey, KeyOwner},
             ports::{CatalogModel, ModelCatalog},
         },
-        user_provider::service::PutUserProvider,
+        user_provider::service::{PutPreferences, PutUserProvider},
     },
     infrastructure::{crypto::SecretCipher, postgres},
 };
@@ -117,7 +118,13 @@ async fn a_key_is_sealed_at_rest_and_opens_only_for_its_owner() {
         .unwrap();
     assert_eq!(opened.len(), 1);
     assert_eq!(opened[0].secret.expose(), SECRET);
-    assert!(opened[0].is_default);
+    assert!(
+        usecase
+            .user_preferences_of(organization_id, "alice")
+            .await
+            .unwrap()[0]
+            .is_default
+    );
 
     sqlx::query("UPDATE user_provider_credentials SET subject = 'bob' WHERE organization_id = $1")
         .bind(organization_id.0)
@@ -155,7 +162,7 @@ async fn each_user_and_organization_has_its_own_connections() {
     let alice = subject(acme, "alice", None);
     let bob = subject(acme, "bob", None);
     let outsider = subject(other, "alice", None);
-    usecase
+    let key = usecase
         .put_user_provider(command(alice.clone(), ProviderKind::Anthropic, None))
         .await
         .unwrap();
@@ -176,13 +183,13 @@ async fn each_user_and_organization_has_its_own_connections() {
     );
     assert!(matches!(
         usecase
-            .delete_user_provider(bob.clone(), ProviderKind::Anthropic)
+            .delete_provider_key(bob.clone(), KeyOwner::Member, key.id)
             .await,
         Err(CoreError::NotFound)
     ));
     assert!(matches!(
         usecase
-            .test_user_provider(outsider, ProviderKind::Anthropic, &Recording)
+            .test_provider_key(outsider, KeyOwner::Member, key.id, &Recording)
             .await,
         Err(CoreError::NotFound)
     ));
@@ -201,12 +208,12 @@ async fn each_user_and_organization_has_its_own_connections() {
             .len(),
         1
     );
-    assert_eq!(
+    assert!(
         usecase
-            .test_user_provider(alice, ProviderKind::Anthropic, &Recording)
+            .test_provider_key(alice, KeyOwner::Member, key.id, &Recording)
             .await
-            .unwrap(),
-        Ok(())
+            .unwrap()
+            .is_ok()
     );
 }
 
@@ -216,7 +223,7 @@ async fn an_agent_acting_for_the_user_cannot_touch_their_connections() {
     let organization_id = organization(&pool).await;
     let usecase = usecase(&pool, 7);
     let human = subject(organization_id, "alice", None);
-    usecase
+    let key = usecase
         .put_user_provider(command(human.clone(), ProviderKind::Anthropic, None))
         .await
         .unwrap();
@@ -234,13 +241,13 @@ async fn an_agent_acting_for_the_user_cannot_touch_their_connections() {
     ));
     assert!(matches!(
         usecase
-            .delete_user_provider(agent.clone(), ProviderKind::Anthropic)
+            .delete_provider_key(agent.clone(), KeyOwner::Member, key.id)
             .await,
         Err(CoreError::Forbidden { .. })
     ));
     assert!(matches!(
         usecase
-            .test_user_provider(agent, ProviderKind::Anthropic, &Recording)
+            .test_provider_key(agent, KeyOwner::Member, key.id, &Recording)
             .await,
         Err(CoreError::Forbidden { .. })
     ));
@@ -253,21 +260,25 @@ async fn exactly_one_connection_is_the_default_and_a_delete_promotes_another() {
     let organization_id = organization(&pool).await;
     let usecase = usecase(&pool, 7);
     let alice = subject(organization_id, "alice", None);
+    let mut mistral_key = None;
     for (kind, default) in [
         (ProviderKind::Anthropic, None),
         (ProviderKind::Mistral, None),
         (ProviderKind::OpenAiCompatible, Some(true)),
     ] {
-        usecase
+        let key = usecase
             .put_user_provider(command(alice.clone(), kind, default))
             .await
             .unwrap();
+        if kind == ProviderKind::Mistral {
+            mistral_key = Some(key.id);
+        }
     }
-    let defaults = |listed: &[matos_core::domain::user_provider::UserProviderSummary]| {
+    let defaults = |listed: &[matos_core::domain::user_provider::UserProviderGroup]| {
         listed
             .iter()
-            .filter(|summary| summary.is_default)
-            .map(|summary| summary.kind)
+            .filter(|entry| entry.preference.as_ref().is_some_and(|p| p.is_default))
+            .map(|entry| entry.group.kind)
             .collect::<Vec<_>>()
     };
     let listed = usecase.list_user_providers(alice.clone()).await.unwrap();
@@ -281,7 +292,7 @@ async fn exactly_one_connection_is_the_default_and_a_delete_promotes_another() {
     assert_eq!(defaults(&listed), [ProviderKind::Mistral]);
 
     usecase
-        .delete_user_provider(alice.clone(), ProviderKind::Mistral)
+        .delete_provider_key(alice.clone(), KeyOwner::Member, mistral_key.unwrap())
         .await
         .unwrap();
     let listed = usecase.list_user_providers(alice.clone()).await.unwrap();
@@ -289,7 +300,7 @@ async fn exactly_one_connection_is_the_default_and_a_delete_promotes_another() {
     assert_eq!(defaults(&listed).len(), 1);
 
     let second_default = sqlx::query(
-        "UPDATE user_provider_credentials SET is_default = TRUE WHERE organization_id = $1 AND subject = 'alice'",
+        "UPDATE user_provider_preferences SET is_default = TRUE WHERE organization_id = $1 AND subject = 'alice'",
     )
     .bind(organization_id.0)
     .execute(&pool)
@@ -317,8 +328,16 @@ async fn a_partial_update_keeps_the_sealed_key_and_its_binding() {
     partial.default_model = "another-model".into();
     let summary = usecase.put_user_provider(partial).await.unwrap();
     assert_eq!(summary.preview, "…a1b2");
-    assert_eq!(summary.default_model, "another-model");
-    assert!(summary.is_default);
+    let preferences = usecase
+        .user_preferences_of(organization_id, "alice")
+        .await
+        .unwrap();
+    let mistral = preferences
+        .iter()
+        .find(|preference| preference.kind == ProviderKind::Mistral)
+        .unwrap();
+    assert_eq!(mistral.default_model, "another-model");
+    assert!(mistral.is_default);
 
     let opened = usecase
         .user_credentials_of(organization_id, "alice")
@@ -328,7 +347,9 @@ async fn a_partial_update_keeps_the_sealed_key_and_its_binding() {
     for credential in &opened {
         assert_eq!(credential.secret.expose(), SECRET);
         assert_eq!(
-            credential.is_default,
+            preferences
+                .iter()
+                .any(|preference| preference.is_default && preference.kind == credential.kind),
             credential.kind == ProviderKind::Mistral
         );
     }
@@ -348,4 +369,77 @@ async fn a_partial_update_keeps_the_sealed_key_and_its_binding() {
         usecase.put_user_provider(missing).await,
         Err(CoreError::Invalid(_))
     ));
+}
+
+#[tokio::test]
+async fn a_member_adds_two_keys_of_a_provider_and_deleting_the_last_one_drops_the_preference() {
+    let Some(pool) = pool().await else { return };
+    let organization_id = organization(&pool).await;
+    let usecase = usecase(&pool, 7);
+    let alice = subject(organization_id, "alice", None);
+    let add = |label: &str, secret: &str, priority: i64| AddKey {
+        subject: alice.clone(),
+        owner: KeyOwner::Member,
+        kind: ProviderKind::Anthropic,
+        label: label.into(),
+        secret: SecretToken::new(secret),
+        base_url: None,
+        priority: KeyPriority::try_from(priority).unwrap(),
+    };
+    let first = usecase
+        .add_provider_key(add("a", "sk-ant-aaaa-1111", 5))
+        .await
+        .unwrap();
+    let second = usecase
+        .add_provider_key(add("b", "sk-ant-bbbb-2222", 1))
+        .await
+        .unwrap();
+    usecase
+        .put_user_provider_preferences(PutPreferences {
+            subject: alice.clone(),
+            kind: ProviderKind::Anthropic,
+            default_model: "claude-sonnet-5-5".into(),
+            is_default: None,
+        })
+        .await
+        .unwrap();
+
+    let listed = usecase.list_user_providers(alice.clone()).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(
+        listed[0]
+            .group
+            .keys
+            .iter()
+            .map(|key| key.id)
+            .collect::<Vec<_>>(),
+        vec![second.id, first.id]
+    );
+    let preference = listed[0].preference.as_ref().unwrap();
+    assert_eq!(preference.default_model, "claude-sonnet-5-5");
+    assert!(preference.is_default);
+
+    usecase
+        .delete_provider_key(alice.clone(), KeyOwner::Member, first.id)
+        .await
+        .unwrap();
+    assert!(
+        !usecase
+            .user_preferences_of(organization_id, "alice")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    usecase
+        .delete_provider_key(alice.clone(), KeyOwner::Member, second.id)
+        .await
+        .unwrap();
+    assert!(
+        usecase
+            .user_preferences_of(organization_id, "alice")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(usecase.list_user_providers(alice).await.unwrap().is_empty());
 }

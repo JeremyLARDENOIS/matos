@@ -1,3 +1,9 @@
+mod health;
+mod http;
+
+pub use health::serve_health;
+pub use http::{HttpMetrics, http_metrics};
+
 use matos_args::{LogArgs, ObservabilityArgs};
 use std::collections::HashMap;
 
@@ -5,8 +11,13 @@ use opentelemetry::{
     propagation::TextMapPropagator,
     trace::{TraceContextExt, TracerProvider},
 };
-use opentelemetry_otlp::{SpanExporter, WithExportConfig};
-use opentelemetry_sdk::{Resource, propagation::TraceContextPropagator, trace::SdkTracerProvider};
+use opentelemetry_otlp::{MetricExporter, SpanExporter, WithExportConfig};
+use opentelemetry_sdk::{
+    Resource,
+    metrics::{PeriodicReader, SdkMeterProvider},
+    propagation::TraceContextPropagator,
+    trace::SdkTracerProvider,
+};
 use thiserror::Error;
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 use tracing_subscriber::{
@@ -30,11 +41,15 @@ pub enum TelemetryError {
 #[derive(Default)]
 pub struct TelemetryGuard {
     tracer_provider: Option<SdkTracerProvider>,
+    meter_provider: Option<SdkMeterProvider>,
 }
 
 impl Drop for TelemetryGuard {
     fn drop(&mut self) {
         if let Some(provider) = self.tracer_provider.take() {
+            let _ = provider.shutdown();
+        }
+        if let Some(provider) = self.meter_provider.take() {
             let _ = provider.shutdown();
         }
     }
@@ -68,9 +83,19 @@ pub fn init(
         .with_endpoint(endpoint)
         .build()
         .map_err(|err| TelemetryError::Exporter(err.to_string()))?;
+    let resource = Resource::builder().with_service_name(service_name).build();
     let provider = SdkTracerProvider::builder()
-        .with_resource(Resource::builder().with_service_name(service_name).build())
+        .with_resource(resource.clone())
         .with_batch_exporter(exporter)
+        .build();
+    let metric_exporter = MetricExporter::builder()
+        .with_tonic()
+        .with_endpoint(endpoint)
+        .build()
+        .map_err(|err| TelemetryError::Exporter(err.to_string()))?;
+    let meter_provider = SdkMeterProvider::builder()
+        .with_resource(resource)
+        .with_reader(PeriodicReader::builder(metric_exporter).build())
         .build();
     let tracer = provider.tracer(service_name);
 
@@ -81,14 +106,17 @@ pub fn init(
         .try_init()
         .map_err(|err| TelemetryError::AlreadyInstalled(err.to_string()))?;
 
+    opentelemetry::global::set_meter_provider(meter_provider.clone());
+
     tracing::info!(
         service = service_name,
         otlp_endpoint = endpoint,
-        "exporting spans via OTLP/gRPC"
+        "exporting spans and metrics via OTLP/gRPC"
     );
 
     Ok(TelemetryGuard {
         tracer_provider: Some(provider),
+        meter_provider: Some(meter_provider),
     })
 }
 
@@ -158,6 +186,13 @@ pub fn adopt_traceparent(span: &tracing::Span, traceparent: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn without_an_endpoint_no_provider_is_installed() {
+        let guard = TelemetryGuard::default();
+        assert!(guard.tracer_provider.is_none());
+        assert!(guard.meter_provider.is_none());
+    }
 
     #[test]
     fn without_a_recorded_trace_there_is_nothing_to_propagate() {

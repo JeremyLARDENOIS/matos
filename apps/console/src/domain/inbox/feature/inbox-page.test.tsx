@@ -50,7 +50,7 @@ async function open(tab: InboxTab, routes: MockRoutes = BASE) {
 	await renderAtPath(
 		withQueryClient(<InboxPage tab={tab} />),
 		tab === 'tous' ? '/inbox' : `/inbox/${tab}`,
-		['/inbox/{-$tab}', '/tasks/$taskId'],
+		['/inbox/{-$tab}', '/tasks/$taskId', '/audit/{-$tab}'],
 	)
 	await screen.findByRole('heading', { name: 'Boîte de réception' })
 	return fetchMock
@@ -62,6 +62,14 @@ const calls = (fetchMock: ReturnType<typeof mockApi>, path: string) =>
 		.filter(({ url }) => url.pathname === path)
 
 describe('InboxPage', () => {
+	it('renders the filters as a segmented control', async () => {
+		await open('tous')
+		const nav = await screen.findByRole('navigation', {
+			name: 'Filtres de la boîte de réception',
+		})
+		expect(nav.className).toContain('bg-secondary')
+	})
+
 	it('lists the items from the API with the counters', async () => {
 		await open('tous')
 		expect(await screen.findByText('67 éléments · 2 non lus')).toBeTruthy()
@@ -83,6 +91,25 @@ describe('InboxPage', () => {
 		expect(
 			screen.getByRole('link', { name: /Élément i2/ }).getAttribute('href'),
 		).toBe('/approvals')
+	})
+
+	it('renders a budget alert and links it to the budgets tab', async () => {
+		await open('tous', {
+			...BASE,
+			'GET /api/v1/inbox': {
+				...INBOX,
+				items: [
+					item('i9', {
+						kind: 'budget',
+						title: 'Budget à 80 %',
+						link: '/audit/budgets',
+					}),
+				],
+			},
+		})
+		const link = await screen.findByRole('link', { name: /Budget à 80 %/ })
+		expect(within(link).getByText('Budget')).toBeTruthy()
+		expect(link.getAttribute('href')).toBe('/audit/budgets')
 	})
 
 	it('asks only for unread items on the non-lus tab', async () => {

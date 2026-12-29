@@ -27,6 +27,7 @@ use matos_core::{
             CrewAgent,
             service::{CreateAgent, UpdateAgent},
         },
+        execution::{ExecutorModel, harness::Harness},
         mcp::{
             CodeExchange, Discovery, RefreshExchange, TokenSet, ports::McpOAuth,
             service::CreateConnector,
@@ -105,7 +106,8 @@ type Exchanges = Arc<Mutex<Vec<HashMap<String, String>>>>;
 async fn identity_provider() -> (String, Exchanges) {
     let exchanges = Exchanges::default();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let issuer = format!("http://{}/realms/acme", listener.local_addr().unwrap());
+    let realm = format!("acme-{}", Uuid::now_v7().simple());
+    let issuer = format!("http://{}/realms/{realm}", listener.local_addr().unwrap());
     let discovered = json!({
         "issuer": issuer,
         "token_endpoint": format!("{issuer}/protocol/openid-connect/token"),
@@ -113,11 +115,11 @@ async fn identity_provider() -> (String, Exchanges) {
     let recorded = exchanges.clone();
     let app = axum::Router::new()
         .route(
-            "/realms/acme/.well-known/openid-configuration",
+            &format!("/realms/{realm}/.well-known/openid-configuration"),
             axum::routing::get(move || async move { axum::Json(discovered) }),
         )
         .route(
-            "/realms/acme/protocol/openid-connect/token",
+            &format!("/realms/{realm}/protocol/openid-connect/token"),
             axum::routing::post(
                 move |axum::Form(form): axum::Form<HashMap<String, String>>| async move {
                     recorded.lock().unwrap().push(form);
@@ -210,13 +212,21 @@ async fn fixture_as(actor: Option<&str>) -> Option<Fixture> {
                 act: None,
             }),
             roles: vec![],
+            scopes: vec![],
+            expires_at: None,
         },
         organization: organization.clone(),
         token: SecretToken::new("user-token"),
     };
-    let app = matos_handlers_cards::router(github)
-        .layer(Extension(caller))
-        .with_state(state);
+    let app = matos_handlers_cards::router(
+        github,
+        matos_handlers_cards::routing::TaskRouting::new(
+            matos_core::domain::routing::ports::MockTaskRouter::new(),
+            matos_core::domain::budget::prices::PriceBook::new(Vec::new()),
+        ),
+    )
+    .layer(Extension(caller))
+    .with_state(state);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await });
@@ -287,7 +297,10 @@ impl Fixture {
         let agent = self
             .usecase
             .create_crew_agent(
-                self.subject(),
+                Subject {
+                    is_admin: true,
+                    ..self.subject()
+                },
                 CreateAgent {
                     slug: slug.into(),
                     name: slug.into(),
@@ -467,7 +480,7 @@ async fn an_agent_whose_identity_is_not_active_is_a_409_and_exchanges_nothing() 
         refused["message"]
             .as_str()
             .unwrap()
-            .contains("identité FerrisKey")
+            .contains("FerrisKey identity")
     );
     assert!(fixture.exchanges.lock().unwrap().is_empty());
     assert_eq!(fixture.runs(card.id).await, 0);
@@ -538,7 +551,10 @@ async fn an_archived_agent_is_a_422() {
     fixture
         .usecase
         .update_crew_agent(
-            fixture.subject(),
+            Subject {
+                is_admin: true,
+                ..fixture.subject()
+            },
             agent.id,
             UpdateAgent {
                 archived: Some(true),
@@ -675,7 +691,7 @@ async fn without_a_provider_of_the_callers_or_the_organizations_the_run_is_a_409
     assert_eq!(code, "no_provider");
     assert_eq!(
         message,
-        "Aucun fournisseur LLM connecté : ajoutez votre clé dans Paramètres > Fournisseurs"
+        "no LLM provider is connected: add a key in the provider settings"
     );
     assert_eq!(fixture.runs(card.id).await, 0);
 
@@ -694,30 +710,6 @@ impl Fixture {
             .await
             .unwrap();
         (response.status().as_u16(), response.json().await.unwrap())
-    }
-
-    async fn agent_with_repositories(&self, slug: &str, repositories: &[&str]) -> CrewAgent {
-        let agent = self
-            .usecase
-            .create_crew_agent(
-                self.subject(),
-                CreateAgent {
-                    slug: slug.into(),
-                    name: slug.into(),
-                    role: String::new(),
-                    description: String::new(),
-                    model: String::new(),
-                    hue: 0,
-                    reports_to: None,
-                    instructions: "Tu aides.".into(),
-                    connector_grants: vec![],
-                    repository_grants: repositories.iter().map(|r| (*r).to_owned()).collect(),
-                },
-            )
-            .await
-            .unwrap();
-        activate_identity(&self.pool, &SecretCipher::new(&[2u8; 32]).unwrap(), &agent).await;
-        agent
     }
 }
 
@@ -787,26 +779,6 @@ async fn a_refused_start_keeps_the_card_and_says_why() {
     assert_eq!(created["agent_run"]["skipped"], "not_connected");
     let card_id: Uuid = created["id"].as_str().unwrap().parse().unwrap();
     assert_eq!(fixture.runs(CardId(card_id)).await, 0);
-}
-
-#[tokio::test]
-async fn an_agent_with_several_repositories_starts_without_one_when_none_is_named() {
-    let Some(fixture) = fixture().await else {
-        return;
-    };
-    let agent = fixture
-        .agent_with_repositories("ferris", &["acme/web", "acme/api"])
-        .await;
-
-    let (status, created) = fixture
-        .post(
-            "/api/v1/cards",
-            json!({"title": "Auditer", "assignee_agent_id": agent.id.0}),
-        )
-        .await;
-
-    assert_eq!(status, 201);
-    assert_ne!(created["agent_run"]["skipped"], "choose_repository");
 }
 
 #[tokio::test]
@@ -1080,4 +1052,399 @@ async fn activate_identity(pool: &PgPool, secrets: &SecretCipher, agent: &CrewAg
     })
     .await
     .unwrap();
+}
+
+async fn limit_autonomy(fixture: &Fixture, agent: &CrewAgent, autonomy: &str) {
+    fixture
+        .usecase
+        .update_crew_agent(
+            Subject {
+                is_admin: true,
+                ..fixture.subject()
+            },
+            agent.id,
+            matos_core::domain::crew::service::UpdateAgent {
+                config: Some(json!({"autonomy": autonomy})),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn spec_env_7_an_agent_capped_to_ask_never_receives_allow_writes() {
+    let Some(fixture) = fixture().await else {
+        return;
+    };
+    fixture.connector("mestier", true).await;
+    let agent = fixture.agent("darnold", &["mestier"]).await;
+    limit_autonomy(&fixture, &agent, "ask").await;
+    let card = fixture.card(Some(&agent)).await;
+
+    let refused = fixture
+        .run(
+            card.id,
+            json!({"expected_version": card.version, "allow_writes": true}),
+        )
+        .await;
+    assert_eq!(refused.status(), 403);
+    assert_eq!(fixture.runs(card.id).await, 0);
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM authorization_decisions WHERE organization_id = $1 \
+         AND action = 'agent.run' AND NOT allowed",
+    )
+    .bind(fixture.organization.id.0)
+    .fetch_one(&fixture.pool)
+    .await
+    .unwrap();
+    assert_eq!(audited, 1);
+
+    let started = fixture.run(card.id, body(&card)).await;
+    assert_eq!(started.status(), 202);
+    assert_eq!(fixture.runs(card.id).await, 1);
+}
+
+#[tokio::test]
+async fn an_agent_capped_to_read_only_starts_read_only_runs_and_refuses_writes() {
+    let Some(fixture) = fixture().await else {
+        return;
+    };
+    fixture.connector("mestier", true).await;
+    let agent = fixture.agent("darnold", &["mestier"]).await;
+    limit_autonomy(&fixture, &agent, "read_only").await;
+    let card = fixture.card(Some(&agent)).await;
+
+    let refused = fixture
+        .run(
+            card.id,
+            json!({"expected_version": card.version, "allow_writes": true}),
+        )
+        .await;
+    let started = fixture.run(card.id, body(&card)).await;
+
+    assert_eq!(refused.status(), 403);
+    assert_eq!(started.status(), 202);
+}
+
+#[tokio::test]
+async fn an_agent_left_at_auto_still_receives_allow_writes() {
+    let Some(fixture) = fixture().await else {
+        return;
+    };
+    fixture.connector("mestier", true).await;
+    let agent = fixture.agent("darnold", &["mestier"]).await;
+    limit_autonomy(&fixture, &agent, "auto").await;
+    let card = fixture.card(Some(&agent)).await;
+
+    let started = fixture
+        .run(
+            card.id,
+            json!({"expected_version": card.version, "allow_writes": true}),
+        )
+        .await;
+
+    assert_eq!(started.status(), 202);
+}
+
+impl Fixture {
+    async fn openai(&self) {
+        self.usecase
+            .put_user_provider(PutUserProvider {
+                subject: self.subject(),
+                kind: ProviderKind::OpenAi,
+                secret: Some(SecretToken::new("sk-openai-test-1234")),
+                base_url: None,
+                default_model: "gpt-6.1-sol".into(),
+                is_default: None,
+            })
+            .await
+            .unwrap();
+    }
+
+    async fn generalist(&self) -> CrewAgent {
+        let generalist = self
+            .usecase
+            .ensure_generalist(self.organization.id)
+            .await
+            .unwrap();
+        activate_identity(
+            &self.pool,
+            &SecretCipher::new(&[2u8; 32]).unwrap(),
+            &generalist,
+        )
+        .await;
+        generalist
+    }
+
+    async fn create_card(&self, body: Value) -> reqwest::Response {
+        reqwest::Client::new()
+            .post(format!("{}/api/v1/cards", self.base))
+            .json(&body)
+            .send()
+            .await
+            .unwrap()
+    }
+
+    async fn cards(&self) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM cards WHERE organization_id = $1")
+            .bind(self.organization.id.0)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    async fn task_model(&self, run_id: Uuid) -> (Uuid, Option<String>, Option<String>) {
+        sqlx::query_as("SELECT agent_id, provider, model FROM agent_tasks WHERE run_id = $1")
+            .bind(run_id)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_task_without_a_specialized_agent_runs_on_the_generalist_with_the_codex_harness() {
+    let Some(fixture) = fixture().await else {
+        return;
+    };
+    fixture.openai().await;
+    let generalist = fixture.generalist().await;
+
+    let response = fixture
+        .create_card(json!({"title": "Résumer le ticket", "model": "gpt-6.1-sol"}))
+        .await;
+
+    assert_eq!(response.status(), 201);
+    let created: Value = response.json().await.unwrap();
+    assert_eq!(created["agent_run"]["model"], "gpt-6.1-sol");
+    let run_id: Uuid = created["agent_run"]["run_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{created}"))
+        .parse()
+        .unwrap();
+    let (agent_id, provider, model) = fixture.task_model(run_id).await;
+    assert_eq!(agent_id, generalist.id.0);
+    assert_eq!(provider.as_deref(), Some("openai"));
+    let model = model.unwrap();
+    assert_eq!(model, "gpt-6.1-sol");
+    assert_eq!(
+        ExecutorModel::try_from(model).unwrap().harness(),
+        Harness::Codex
+    );
+}
+
+#[tokio::test]
+async fn a_run_model_replaces_the_model_of_any_agent_for_that_run_only() {
+    let Some(fixture) = fixture().await else {
+        return;
+    };
+    fixture.openai().await;
+    let agent = fixture.agent("darnold", &[]).await;
+    let card = fixture.card(Some(&agent)).await;
+
+    let response = fixture
+        .run(
+            card.id,
+            json!({"expected_version": card.version, "model": "gpt-6-luna"}),
+        )
+        .await;
+
+    assert_eq!(response.status(), 202);
+    let started: Value = response.json().await.unwrap();
+    assert_eq!(started["model"], "gpt-6-luna");
+    let run_id: Uuid = started["run_id"].as_str().unwrap().parse().unwrap();
+    let (agent_id, provider, model) = fixture.task_model(run_id).await;
+    assert_eq!(agent_id, agent.id.0);
+    assert_eq!(provider.as_deref(), Some("openai"));
+    assert_eq!(model.as_deref(), Some("gpt-6-luna"));
+    let unchanged = fixture
+        .usecase
+        .get_crew_agent(fixture.subject(), agent.id)
+        .await
+        .unwrap();
+    assert_eq!(unchanged.model, "");
+}
+
+#[tokio::test]
+async fn a_model_no_connected_provider_serves_is_a_422_and_starts_nothing() {
+    let Some(fixture) = fixture().await else {
+        return;
+    };
+    fixture.generalist().await;
+    let agent = fixture.agent("darnold", &[]).await;
+    let card = fixture.card(Some(&agent)).await;
+    let before = fixture.cards().await;
+
+    for model in ["gpt-6.1-sol", "gpt-4o"] {
+        let (status, code, _) = failure(
+            fixture
+                .create_card(json!({"title": "Résumer le ticket", "model": model}))
+                .await,
+        )
+        .await;
+        assert_eq!(
+            (status, code.as_str()),
+            (422, "model_not_available"),
+            "{model}"
+        );
+
+        let (status, code, _) = failure(
+            fixture
+                .run(
+                    card.id,
+                    json!({"expected_version": card.version, "model": model}),
+                )
+                .await,
+        )
+        .await;
+        assert_eq!(
+            (status, code.as_str()),
+            (422, "model_not_available"),
+            "{model}"
+        );
+    }
+
+    assert_eq!(fixture.cards().await, before);
+    assert_eq!(fixture.runs(card.id).await, 0);
+    let runs: i64 = sqlx::query_scalar("SELECT count(*) FROM runs WHERE organization_id = $1")
+        .bind(fixture.organization.id.0)
+        .fetch_one(&fixture.pool)
+        .await
+        .unwrap();
+    assert_eq!(runs, 0);
+}
+
+impl Fixture {
+    async fn patch(&self, card_id: &str, body: Value) -> (u16, Value) {
+        let response = reqwest::Client::new()
+            .patch(format!("{}/api/v1/cards/{card_id}", self.base))
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        (response.status().as_u16(), response.json().await.unwrap())
+    }
+
+    async fn version(&self, card_id: &str) -> i32 {
+        sqlx::query_scalar("SELECT version FROM cards WHERE id = $1::uuid")
+            .bind(card_id)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    async fn reply(&self, card_id: &str) -> Option<String> {
+        let (status, posted) = self
+            .post(
+                &format!("/api/v1/cards/{card_id}/comments"),
+                json!({"body": "Continue", "interrupt": true}),
+            )
+            .await;
+        assert_eq!(status, 201, "{posted}");
+        let run_id = posted["agent_run"]["run_id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{posted}"))
+            .parse()
+            .unwrap();
+        self.task_model(run_id).await.2
+    }
+}
+
+#[tokio::test]
+async fn the_model_of_a_task_serves_every_reply_until_a_member_goes_back_to_the_agents() {
+    let Some(fixture) = fixture().await else {
+        return;
+    };
+    fixture.openai().await;
+    let generalist = fixture.generalist().await;
+    let created: Value = fixture
+        .create_card(json!({"title": "Résumer le ticket", "model": "gpt-6.1-sol"}))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let card = created["id"].as_str().unwrap();
+    assert_eq!(created["model"], "gpt-6.1-sol");
+
+    assert_eq!(fixture.reply(card).await.as_deref(), Some("gpt-6.1-sol"));
+
+    let version = fixture.version(card).await;
+    let (status, patched) = fixture
+        .patch(
+            card,
+            json!({"expected_version": version, "model": "gpt-6-luna"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{patched}");
+    assert_eq!(patched["model"], "gpt-6-luna");
+    assert_eq!(patched["assignee_agent_id"], generalist.id.0.to_string());
+    assert_eq!(fixture.reply(card).await.as_deref(), Some("gpt-6-luna"));
+
+    let version = fixture.version(card).await;
+    let (status, patched) = fixture
+        .patch(card, json!({"expected_version": version, "model": null}))
+        .await;
+    assert_eq!(status, 200, "{patched}");
+    assert_eq!(patched["model"], Value::Null);
+    assert_ne!(fixture.reply(card).await.as_deref(), Some("gpt-6-luna"));
+}
+
+#[tokio::test]
+async fn another_agent_does_not_inherit_the_model_of_the_task_unless_it_is_given_with_it() {
+    let Some(fixture) = fixture().await else {
+        return;
+    };
+    fixture.openai().await;
+    fixture.generalist().await;
+    let first = fixture.agent("darnold", &[]).await;
+    let second = fixture.agent("garrick", &[]).await;
+    let created: Value = fixture
+        .create_card(json!({"title": "Résumer le ticket", "model": "gpt-6.1-sol"}))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let card = created["id"].as_str().unwrap();
+
+    let version = fixture.version(card).await;
+    let (status, patched) = fixture
+        .patch(
+            card,
+            json!({"expected_version": version, "assignee_agent_id": first.id, "model": "gpt-6-luna"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{patched}");
+    assert_eq!(patched["model"], "gpt-6-luna");
+
+    let version = fixture.version(card).await;
+    let (status, patched) = fixture
+        .patch(
+            card,
+            json!({"expected_version": version, "assignee_agent_id": second.id}),
+        )
+        .await;
+    assert_eq!(status, 200, "{patched}");
+    assert_eq!(patched["model"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_task_model_no_connected_provider_serves_is_a_422_and_changes_nothing() {
+    let Some(fixture) = fixture().await else {
+        return;
+    };
+    let agent = fixture.agent("darnold", &[]).await;
+    let card = fixture.card(Some(&agent)).await;
+    let id = card.id.to_string();
+
+    let (status, refused) = fixture
+        .patch(
+            &id,
+            json!({"expected_version": card.version, "model": "gpt-6.1-sol"}),
+        )
+        .await;
+
+    assert_eq!(status, 422);
+    assert_eq!(refused["code"], "model_not_available", "{refused}");
+    assert_eq!(fixture.version(&id).await, card.version);
 }

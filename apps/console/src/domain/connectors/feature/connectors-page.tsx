@@ -26,8 +26,10 @@ interface Props {
 }
 
 export function ConnectorsPage({ tab, connectedId }: Props) {
-	const archived = parseConnectorTab(tab) === 'archives'
-	const query = useMcpConnectors(archived)
+	const current = parseConnectorTab(tab)
+	const installed = useMcpConnectors(false)
+	const archived = useMcpConnectors(true)
+	const query = current === 'archives' ? archived : installed
 	const create = useCreateMcpConnector()
 	const update = useUpdateMcpConnector()
 	const authorize = useAuthorizeMcpConnector()
@@ -59,6 +61,11 @@ export function ConnectorsPage({ tab, connectedId }: Props) {
 		<>
 			<ConnectorsView
 				connectors={connectors}
+				tab={current}
+				counts={{
+					installes: installed.data?.items.length,
+					archives: archived.data?.items.length,
+				}}
 				loading={query.isPending}
 				error={query.isError}
 				notice={notice}

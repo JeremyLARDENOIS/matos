@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT\n                (SELECT max(created_at) FROM runs\n                 WHERE organization_id = $1 AND card_id = $2) AS last_run_at,\n                (SELECT max(created_at) FROM card_comments\n                 WHERE organization_id = $1 AND card_id = $2 AND author_actor IS NULL)\n                    AS last_member_comment_at\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "last_run_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 1,
+        "name": "last_member_comment_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "cf17361100e5db4c7563f67e6442894849c25ea47d7fe59b198528715248a38d"
+}

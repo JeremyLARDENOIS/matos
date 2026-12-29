@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO user_provider_preferences\n                (organization_id, subject, kind, default_model, is_default)\n            VALUES ($1, $2, $3, $4, $5)\n            ON CONFLICT (organization_id, subject, kind) DO UPDATE\n            SET default_model = EXCLUDED.default_model, is_default = EXCLUDED.is_default\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4ad8addad402d68064206fc4f8f3c2d8b01fbcf1f50efcc207bb00cb76275d0d"
+}

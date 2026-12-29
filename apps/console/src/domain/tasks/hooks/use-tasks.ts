@@ -1,12 +1,19 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+	type QueryClient,
+	useMutation,
+	useQuery,
+	useQueryClient,
+} from '@tanstack/react-query'
 import { tanstackApi } from '#/api'
 import type { Schemas } from '#/api/api.client'
+import { useIdempotentMutation } from '#/api/idempotency'
 import { useAccessToken } from '#/domain/identity/hooks/use-access-token'
 import {
 	cardWriteFilters,
 	detailStructuralSharing,
 	invalidateCards,
 } from '#/domain/tasks/hooks/use-comment-thread'
+import { useLiveRefetchInterval } from '#/hooks/use-realtime'
 import { optimistic } from '#/lib/optimistic'
 
 export {
@@ -17,6 +24,7 @@ export {
 } from '#/domain/tasks/hooks/use-comment-thread'
 
 const LIST_ID = '/api/v1/cards'
+const CLIENTS_ID = '/api/v1/clients'
 
 function keyId(queryKey: readonly unknown[]): string | undefined {
 	const head = queryKey[0]
@@ -49,6 +57,7 @@ function mapCard(
 export function applyCardPatch(
 	card: Schemas.CardResponse,
 	body: Schemas.PatchCardRequest,
+	clientRef: (id: string) => Schemas.ClientRefResponse | null = () => null,
 ): Schemas.CardResponse {
 	const next = { ...card }
 	if (body.title != null) next.title = body.title
@@ -60,8 +69,10 @@ export function applyCardPatch(
 		next.acceptance_criteria = body.acceptance_criteria
 	}
 	if (body.assignee_agent_id !== undefined) {
+		if (body.assignee_agent_id !== card.assignee_agent_id) next.model = null
 		next.assignee_agent_id = body.assignee_agent_id
 	}
+	if (body.model !== undefined) next.model = body.model
 	if (body.assignee_subject !== undefined) {
 		next.assignee_subject = body.assignee_subject
 	}
@@ -70,6 +81,9 @@ export function applyCardPatch(
 	if (body.parent_id !== undefined) next.parent_id = body.parent_id
 	if (body.project_id === null) next.project = null
 	if (body.client_id === null) next.client = null
+	else if (body.client_id !== undefined) {
+		next.client = clientRef(body.client_id) ?? next.client
+	}
 	return next
 }
 
@@ -78,6 +92,16 @@ export function useCards() {
 	return useQuery({
 		...tanstackApi.get('/api/v1/cards', { query: {} }).queryOptions,
 		enabled: Boolean(accessToken),
+	})
+}
+
+export function useLiveCards() {
+	const accessToken = useAccessToken()
+	const refetchInterval = useLiveRefetchInterval()
+	return useQuery({
+		...tanstackApi.get('/api/v1/cards', { query: {} }).queryOptions,
+		enabled: Boolean(accessToken),
+		refetchInterval,
 	})
 }
 
@@ -94,7 +118,7 @@ export function useCard(cardId: string) {
 
 export function useCreateCard() {
 	const client = useQueryClient()
-	return useMutation({
+	return useIdempotentMutation({
 		...tanstackApi.mutation('post', '/api/v1/cards').mutationOptions,
 		onSuccess: () => invalidateCards(client),
 	})
@@ -112,23 +136,80 @@ export function useDeleteCard() {
 	})
 }
 
+function cachedClient(
+	client: QueryClient,
+	id: string,
+): Schemas.ClientRefResponse | null {
+	for (const [, data] of client.getQueriesData<Schemas.ClientListResponse>({
+		predicate: (query) => keyId(query.queryKey) === CLIENTS_ID,
+	})) {
+		const found = data?.items?.find((item) => item.client.id === id)
+		if (found) return { id, name: found.client.name }
+	}
+	return null
+}
+
+const CARD_UPDATE_SCOPE = 'card-update'
+
 export function useUpdateCard() {
 	const client = useQueryClient()
 	const base = tanstackApi.mutation(
 		'patch',
 		'/api/v1/cards/{card_id}',
 	).mutationOptions
+	const updates = optimistic<Parameters<typeof base.mutationFn>[0]>(client, {
+		filters: (vars) => cardWriteFilters(vars.path.card_id),
+		update: (data, vars, key) =>
+			mapCard(data, key, vars.path.card_id, (card) =>
+				applyCardPatch(card, vars.body, (id) => cachedClient(client, id)),
+			),
+		invalidate: invalidateCards,
+	})
 	return useMutation({
 		...base,
-		...optimistic<Parameters<typeof base.mutationFn>[0]>(client, {
-			filters: (vars) => cardWriteFilters(vars.path.card_id),
-			update: (data, vars, key) =>
-				mapCard(data, key, vars.path.card_id, (card) =>
-					applyCardPatch(card, vars.body),
-				),
-			invalidate: invalidateCards,
-		}),
+		...updates,
+		scope: { id: CARD_UPDATE_SCOPE },
+		mutationFn: (vars) =>
+			base.mutationFn({
+				...vars,
+				body: {
+					...vars.body,
+					expected_version:
+						cachedVersion(client, vars.path.card_id) ??
+						vars.body.expected_version,
+				},
+			}),
+		onSuccess: (card, vars) =>
+			setCachedVersion(client, vars.path.card_id, card.version),
 	})
+}
+
+function cachedVersion(
+	client: QueryClient,
+	cardId: string,
+): number | undefined {
+	let version: number | undefined
+	for (const [key, data] of client.getQueriesData(cardWriteFilters(cardId))) {
+		mapCard(data, key, cardId, (card) => {
+			version = Math.max(version ?? card.version, card.version)
+			return card
+		})
+	}
+	return version
+}
+
+function setCachedVersion(
+	client: QueryClient,
+	cardId: string,
+	version: number,
+) {
+	for (const [key] of client.getQueriesData(cardWriteFilters(cardId))) {
+		client.setQueryData(key, (data: unknown) =>
+			data === undefined
+				? data
+				: mapCard(data, key, cardId, (card) => ({ ...card, version })),
+		)
+	}
 }
 
 export function useMoveCard() {

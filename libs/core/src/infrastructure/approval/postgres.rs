@@ -1,12 +1,16 @@
 use chrono::{DateTime, Utc};
-use matos_common::{AgentId, ApprovalId, CardId, CoreError, OrganizationId, RunId};
+use matos_common::{
+    AgentId, ApprovalEnvelopeId, ApprovalId, CardId, CoreError, OrganizationId, RunId,
+};
 use matos_macros::repository;
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
     domain::approval::{
-        Approval, ApprovalKind, ApprovalStatus, ToolGrant, ports::ApprovalRepository,
+        Approval, ApprovalKind, ApprovalStatus, ToolGrant,
+        envelope::{ApprovalEnvelope, EnvelopeLimits, ToolPattern},
+        ports::ApprovalRepository,
     },
     infrastructure::postgres::{SharedTx, map_sqlx_error},
 };
@@ -32,9 +36,9 @@ impl ApprovalRepository for PgApprovalRepository<'_> {
             INSERT INTO approvals (
                 id, organization_id, kind, title, detail, requested_by_agent_id, card_id, run_id,
                 status, decided_by, decided_at, decision_note, created_at, arguments_hash,
-                resumed_run_id
+                resumed_run_id, expires_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
             "#,
             approval.id.0,
             approval.organization_id.0,
@@ -51,6 +55,7 @@ impl ApprovalRepository for PgApprovalRepository<'_> {
             approval.created_at,
             approval.arguments_hash,
             approval.resumed_run_id.map(|id| id.0),
+            approval.expires_at,
         )
         .execute(&mut ***tx)
         .await
@@ -69,7 +74,7 @@ impl ApprovalRepository for PgApprovalRepository<'_> {
             r#"
             SELECT id, organization_id, kind, title, detail, requested_by_agent_id, card_id,
                    run_id, status, decided_by, decided_at, decision_note, created_at,
-                   arguments_hash, resumed_run_id
+                   arguments_hash, resumed_run_id, expires_at
             FROM approvals
             WHERE organization_id = $1 AND id = $2
             "#,
@@ -96,7 +101,7 @@ impl ApprovalRepository for PgApprovalRepository<'_> {
             r#"
             SELECT id, organization_id, kind, title, detail, requested_by_agent_id, card_id,
                    run_id, status, decided_by, decided_at, decision_note, created_at,
-                   arguments_hash, resumed_run_id
+                   arguments_hash, resumed_run_id, expires_at
             FROM approvals
             WHERE organization_id = $1 AND card_id = $2 AND status = 'pending'
               AND kind = 'tool_call' AND detail ->> 'tool' = $3 AND arguments_hash = $4
@@ -147,7 +152,7 @@ impl ApprovalRepository for PgApprovalRepository<'_> {
             r#"
             SELECT id, organization_id, kind, title, detail, requested_by_agent_id, card_id,
                    run_id, status, decided_by, decided_at, decision_note, created_at,
-                   arguments_hash, resumed_run_id
+                   arguments_hash, resumed_run_id, expires_at
             FROM approvals
             WHERE organization_id = $1 AND resumed_run_id = $2 AND kind = 'repository_change'
               AND status = 'approved'
@@ -297,7 +302,7 @@ impl ApprovalRepository for PgApprovalRepository<'_> {
             r#"
             SELECT id, organization_id, kind, title, detail, requested_by_agent_id, card_id,
                    run_id, status, decided_by, decided_at, decision_note, created_at,
-                   arguments_hash, resumed_run_id
+                   arguments_hash, resumed_run_id, expires_at
             FROM approvals
             WHERE organization_id = $1 AND ($2::text IS NULL OR status = $2)
             ORDER BY created_at DESC, id DESC
@@ -329,6 +334,198 @@ impl ApprovalRepository for PgApprovalRepository<'_> {
         .await
         .map_err(map_sqlx_error)
     }
+
+    async fn insert_envelope(&mut self, envelope: &ApprovalEnvelope) -> Result<(), CoreError> {
+        let mut tx = self.tx.lock().await;
+        let tools: Vec<String> = envelope
+            .tools
+            .iter()
+            .map(|tool| tool.as_str().to_owned())
+            .collect();
+        sqlx::query!(
+            r#"
+            INSERT INTO approval_envelopes (
+                id, organization_id, agent_id, member, tools, max_calls, used_calls, expires_at,
+                created_by, created_at, revoked_at, revoked_by
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+            "#,
+            envelope.id.0,
+            envelope.organization_id.0,
+            envelope.agent_id.0,
+            envelope.member,
+            &tools,
+            envelope.limits.max_calls(),
+            envelope.used_calls,
+            envelope.limits.expires_at(),
+            envelope.created_by,
+            envelope.created_at,
+            envelope.revoked_at,
+            envelope.revoked_by,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map(|_| ())
+        .map_err(map_sqlx_error)
+    }
+
+    async fn find_envelope(
+        &mut self,
+        organization_id: OrganizationId,
+        id: ApprovalEnvelopeId,
+    ) -> Result<Option<ApprovalEnvelope>, CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query_as!(
+            EnvelopeRow,
+            r#"
+            SELECT id, organization_id, agent_id, member, tools, max_calls, used_calls, expires_at,
+                   created_by, created_at, revoked_at, revoked_by
+            FROM approval_envelopes
+            WHERE organization_id = $1 AND id = $2
+            "#,
+            organization_id.0,
+            id.0,
+        )
+        .fetch_optional(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?
+        .map(ApprovalEnvelope::try_from)
+        .transpose()
+    }
+
+    async fn list_envelopes(
+        &mut self,
+        organization_id: OrganizationId,
+        include_inactive: bool,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<ApprovalEnvelope>, CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query_as!(
+            EnvelopeRow,
+            r#"
+            SELECT id, organization_id, agent_id, member, tools, max_calls, used_calls, expires_at,
+                   created_by, created_at, revoked_at, revoked_by
+            FROM approval_envelopes
+            WHERE organization_id = $1
+              AND ($2 OR (revoked_at IS NULL AND expires_at > $3 AND used_calls < max_calls))
+            ORDER BY created_at DESC, id DESC
+            LIMIT $4
+            "#,
+            organization_id.0,
+            include_inactive,
+            now,
+            LIST_LIMIT,
+        )
+        .fetch_all(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?
+        .into_iter()
+        .map(ApprovalEnvelope::try_from)
+        .collect()
+    }
+
+    async fn covering_envelopes(
+        &mut self,
+        organization_id: OrganizationId,
+        agent_id: AgentId,
+        member: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<ApprovalEnvelope>, CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query_as!(
+            EnvelopeRow,
+            r#"
+            SELECT id, organization_id, agent_id, member, tools, max_calls, used_calls, expires_at,
+                   created_by, created_at, revoked_at, revoked_by
+            FROM approval_envelopes
+            WHERE organization_id = $1 AND agent_id = $2 AND member = $3
+              AND revoked_at IS NULL AND expires_at > $4 AND used_calls < max_calls
+            ORDER BY expires_at, id
+            "#,
+            organization_id.0,
+            agent_id.0,
+            member,
+            now,
+        )
+        .fetch_all(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?
+        .into_iter()
+        .map(ApprovalEnvelope::try_from)
+        .collect()
+    }
+
+    async fn consume_envelope(
+        &mut self,
+        organization_id: OrganizationId,
+        id: ApprovalEnvelopeId,
+        now: DateTime<Utc>,
+    ) -> Result<bool, CoreError> {
+        let mut tx = self.tx.lock().await;
+        let spent = sqlx::query_scalar!(
+            r#"
+            UPDATE approval_envelopes
+            SET used_calls = used_calls + 1
+            WHERE organization_id = $1 AND id = $2
+              AND used_calls < max_calls AND revoked_at IS NULL AND expires_at > $3
+            RETURNING used_calls
+            "#,
+            organization_id.0,
+            id.0,
+            now,
+        )
+        .fetch_optional(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(spent.is_some())
+    }
+
+    async fn revoke_envelope(
+        &mut self,
+        organization_id: OrganizationId,
+        id: ApprovalEnvelopeId,
+        by: &str,
+        now: DateTime<Utc>,
+    ) -> Result<bool, CoreError> {
+        let mut tx = self.tx.lock().await;
+        let updated = sqlx::query!(
+            r#"
+            UPDATE approval_envelopes
+            SET revoked_at = $3, revoked_by = $4
+            WHERE organization_id = $1 AND id = $2 AND revoked_at IS NULL
+            "#,
+            organization_id.0,
+            id.0,
+            now,
+            by,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(updated.rows_affected() == 1)
+    }
+
+    async fn expire_due(&mut self, now: DateTime<Utc>) -> Result<Vec<Approval>, CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query_as!(
+            ApprovalRow,
+            r#"
+            UPDATE approvals
+            SET status = 'expired'
+            WHERE status = 'pending' AND expires_at <= $1
+            RETURNING id, organization_id, kind, title, detail, requested_by_agent_id, card_id,
+                      run_id, status, decided_by, decided_at, decision_note, created_at,
+                      arguments_hash, resumed_run_id, expires_at
+            "#,
+            now,
+        )
+        .fetch_all(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?
+        .into_iter()
+        .map(Approval::try_from)
+        .collect()
+    }
 }
 
 struct ApprovalRow {
@@ -347,6 +544,7 @@ struct ApprovalRow {
     created_at: DateTime<Utc>,
     arguments_hash: Option<String>,
     resumed_run_id: Option<Uuid>,
+    expires_at: DateTime<Utc>,
 }
 
 impl TryFrom<ApprovalRow> for Approval {
@@ -371,6 +569,53 @@ impl TryFrom<ApprovalRow> for Approval {
             created_at: row.created_at,
             arguments_hash: row.arguments_hash,
             resumed_run_id: row.resumed_run_id.map(RunId),
+            expires_at: row.expires_at,
+        })
+    }
+}
+
+struct EnvelopeRow {
+    id: Uuid,
+    organization_id: Uuid,
+    agent_id: Uuid,
+    member: String,
+    tools: Vec<String>,
+    max_calls: i32,
+    used_calls: i32,
+    expires_at: DateTime<Utc>,
+    created_by: String,
+    created_at: DateTime<Utc>,
+    revoked_at: Option<DateTime<Utc>>,
+    revoked_by: Option<String>,
+}
+
+impl TryFrom<EnvelopeRow> for ApprovalEnvelope {
+    type Error = CoreError;
+
+    fn try_from(row: EnvelopeRow) -> Result<Self, Self::Error> {
+        let stored = |error: CoreError| {
+            CoreError::Internal(format!("stored approval envelope {}: {error}", row.id))
+        };
+        let limits = EnvelopeLimits::try_new(row.max_calls, row.expires_at, row.created_at)
+            .map_err(stored)?;
+        let tools = row
+            .tools
+            .iter()
+            .map(|tool| ToolPattern::try_from(tool.clone()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(stored)?;
+        Ok(Self {
+            id: ApprovalEnvelopeId(row.id),
+            organization_id: OrganizationId(row.organization_id),
+            agent_id: AgentId(row.agent_id),
+            member: row.member,
+            tools,
+            limits,
+            used_calls: row.used_calls,
+            created_by: row.created_by,
+            created_at: row.created_at,
+            revoked_at: row.revoked_at,
+            revoked_by: row.revoked_by,
         })
     }
 }

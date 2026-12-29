@@ -1,6 +1,6 @@
 use axum::{Extension, Json, extract::State};
 use matos_common::AgentId;
-use matos_core::domain::crew::service::UpdateAgent;
+use matos_core::domain::crew::{CrewError, service::UpdateAgent};
 use matos_handlers::{ApiError, AppState, Caller, Patch};
 use serde::Deserialize;
 use serde_json::Value;
@@ -49,7 +49,7 @@ pub struct UpdateTeamAgentRequest {
         (status = 401, description = "Missing or invalid token", body = matos_handlers::errors::ApiErrorResponse),
         (status = 403, description = "The policy refused the change; agents may not manage the registry", body = matos_handlers::errors::ApiErrorResponse),
         (status = 404, description = "No such agent in the caller's organization", body = matos_handlers::errors::ApiErrorResponse),
-        (status = 409, description = "An agent of that slug exists", body = matos_handlers::errors::ApiErrorResponse),
+        (status = 409, description = "An agent of that slug exists, or generalist_required: the Généraliste cannot be archived", body = matos_handlers::errors::ApiErrorResponse),
         (status = 422, description = "Nothing to update, an invalid field, a manager that is not an agent of the organization, or a reporting loop", body = matos_handlers::errors::ApiErrorResponse),
     ),
     security(("bearer_auth" = []))
@@ -83,6 +83,17 @@ pub async fn handler(
                 change_summary: request.change_summary,
             },
         )
-        .await?;
+        .await
+        .map_err(api_error)?;
     Ok(Json(agent.into()))
+}
+
+fn api_error(error: CrewError) -> ApiError {
+    match error {
+        CrewError::Core(error) => error.into(),
+        CrewError::Refused(refusal) => ApiError::ConflictCode {
+            code: refusal.code(),
+            message: refusal.to_string(),
+        },
+    }
 }

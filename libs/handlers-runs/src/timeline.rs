@@ -78,6 +78,65 @@ pub struct ExecutionResponse {
     #[serde(default)]
     pub dropped_tool_calls: u64,
     pub error: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub issue_context: Option<IssueContextResponse>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub triage: Option<TriageResponse>,
+}
+
+fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum IssueContextResponse {
+    Available {
+        issues: Vec<IssueSummaryResponse>,
+        left_out: u64,
+        #[serde(default)]
+        capped: bool,
+    },
+    Unavailable {
+        reason: String,
+    },
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct IssueSummaryResponse {
+    pub number: u64,
+    pub title: String,
+    pub html_url: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct TriageResponse {
+    pub entries: Vec<TriageEntryResponse>,
+    pub refused: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct TriageEntryResponse {
+    pub issue: u64,
+    pub title: String,
+    pub html_url: String,
+    pub rank: u32,
+    pub reason: String,
+    pub size: TriageSizeResponse,
+    pub depends_on: Vec<u64>,
+    pub questions: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub enum TriageSizeResponse {
+    S,
+    M,
+    L,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -232,6 +291,7 @@ pub async fn handler(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -266,5 +326,166 @@ mod tests {
         );
         assert_eq!(execution.dropped_tool_calls, 3);
         assert!(!execution.no_changes);
+    }
+
+    fn triage_json() -> serde_json::Value {
+        serde_json::json!({
+            "entries": [{
+                "issue": 12,
+                "title": "Fix save",
+                "html_url": "https://github.com/acme/web/issues/12",
+                "rank": 1,
+                "reason": "bloquant",
+                "size": "M",
+                "depends_on": [14],
+                "questions": ["Quel navigateur ?"]
+            }],
+            "refused": ["#99 : issue absente du contexte du run"]
+        })
+    }
+
+    #[test]
+    fn an_output_with_triage_and_issue_context_reads_both() {
+        let output = serde_json::json!({
+            "summary": "ok",
+            "issue_context": {
+                "status": "available",
+                "issues": [{
+                    "number": 12,
+                    "title": "Fix save",
+                    "html_url": "https://github.com/acme/web/issues/12"
+                }],
+                "left_out": 2
+            },
+            "triage": triage_json()
+        });
+
+        let execution: ExecutionResponse = serde_json::from_value(output).unwrap();
+
+        let Some(IssueContextResponse::Available {
+            issues, left_out, ..
+        }) = execution.issue_context
+        else {
+            panic!("expected an available issue context");
+        };
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].number, 12);
+        assert_eq!(left_out, 2);
+        let triage = execution.triage.unwrap();
+        assert_eq!(triage.entries[0].rank, 1);
+        assert!(matches!(triage.entries[0].size, TriageSizeResponse::M));
+        assert_eq!(triage.entries[0].depends_on, [14]);
+        assert_eq!(triage.entries[0].questions, ["Quel navigateur ?"]);
+        assert_eq!(triage.refused.len(), 1);
+    }
+
+    #[test]
+    fn an_output_without_the_keys_gives_none() {
+        for output in [
+            serde_json::json!({"summary": "ok"}),
+            serde_json::json!({"summary": "ok", "issue_context": null, "triage": null}),
+        ] {
+            let execution: ExecutionResponse = serde_json::from_value(output).unwrap();
+
+            assert!(execution.issue_context.is_none());
+            assert!(execution.triage.is_none());
+        }
+    }
+
+    #[test]
+    fn an_unavailable_issue_context_reads_with_its_reason() {
+        let output = serde_json::json!({
+            "issue_context": {"status": "unavailable", "reason": "missing_permission"}
+        });
+
+        let execution: ExecutionResponse = serde_json::from_value(output).unwrap();
+
+        let Some(IssueContextResponse::Unavailable { reason }) = execution.issue_context else {
+            panic!("expected an unavailable issue context");
+        };
+        assert_eq!(reason, "missing_permission");
+    }
+
+    #[test]
+    fn a_malformed_triage_or_context_gives_none_and_keeps_the_rest() {
+        let output = serde_json::json!({
+            "summary": "ok",
+            "branch": "matos/abc",
+            "issue_context": {"status": "weird"},
+            "triage": {"entries": "nope"}
+        });
+
+        let execution: ExecutionResponse = serde_json::from_value(output).unwrap();
+
+        assert!(execution.triage.is_none());
+        assert!(execution.issue_context.is_none());
+        assert_eq!(execution.summary.as_deref(), Some("ok"));
+        assert_eq!(execution.branch.as_deref(), Some("matos/abc"));
+    }
+
+    #[test]
+    fn the_core_serialization_reads_into_the_response_types() {
+        use matos_core::domain::execution::{
+            issue_context::{IssueContextProblem, IssueContextState, IssueSummary},
+            triage::{Triage, TriageEntry, TriageSize},
+        };
+
+        let triage = Triage {
+            entries: vec![TriageEntry {
+                issue: 12,
+                title: "Fix save".to_owned(),
+                html_url: "https://github.com/acme/web/issues/12".to_owned(),
+                rank: 1,
+                reason: "bloquant".to_owned(),
+                size: TriageSize::L,
+                depends_on: vec![14],
+                questions: vec!["Quel navigateur ?".to_owned()],
+            }],
+            refused: vec!["#99 : issue absente du contexte du run".to_owned()],
+        };
+        let available = IssueContextState::Available {
+            issues: vec![IssueSummary {
+                number: 12,
+                title: "Fix save".to_owned(),
+                html_url: "https://github.com/acme/web/issues/12".to_owned(),
+            }],
+            left_out: 3,
+            capped: true,
+        };
+        let unavailable = IssueContextState::Unavailable {
+            reason: IssueContextProblem::Unreachable,
+        };
+
+        let from_triage: ExecutionResponse = serde_json::from_value(
+            serde_json::json!({"triage": serde_json::to_value(&triage).unwrap()}),
+        )
+        .unwrap();
+        let from_available: ExecutionResponse = serde_json::from_value(
+            serde_json::json!({"issue_context": serde_json::to_value(&available).unwrap()}),
+        )
+        .unwrap();
+        let from_unavailable: ExecutionResponse = serde_json::from_value(
+            serde_json::json!({"issue_context": serde_json::to_value(&unavailable).unwrap()}),
+        )
+        .unwrap();
+
+        let read = from_triage.triage.unwrap();
+        assert_eq!(read.entries[0].issue, 12);
+        assert!(matches!(read.entries[0].size, TriageSizeResponse::L));
+        assert_eq!(read.entries[0].depends_on, [14]);
+        assert_eq!(read.refused, triage.refused);
+        assert!(matches!(
+            from_available.issue_context,
+            Some(IssueContextResponse::Available {
+                left_out: 3,
+                capped: true,
+                ..
+            })
+        ));
+        let Some(IssueContextResponse::Unavailable { reason }) = from_unavailable.issue_context
+        else {
+            panic!("expected an unavailable issue context");
+        };
+        assert_eq!(reason, "unreachable");
     }
 }

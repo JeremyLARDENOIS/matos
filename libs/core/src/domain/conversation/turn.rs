@@ -6,7 +6,9 @@ use super::{
 };
 use crate::domain::{
     agent::{SecretToken, Usage},
-    provider::ModelTarget,
+    attachment::Attachment,
+    integration::intervention::ToolAnswer,
+    provider::{KeyRefusal, ModelTarget, NoTarget},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +47,9 @@ impl Default for TurnLimits {
 pub struct TurnRequest {
     pub target: ModelTarget,
     pub history: Vec<ChatMessage>,
+    /// `owner/name` the member chose for the conversation; empty without a choice.
+    pub repositories: Vec<String>,
+    pub documents: Vec<Attachment>,
     pub mcp_token: SecretToken,
     pub traceparent: Option<String>,
     pub limits: TurnLimits,
@@ -114,12 +119,7 @@ pub trait TurnSink: Send + Sync {
 pub trait LocalTools: Send + Sync {
     fn definitions(&self) -> Vec<ToolSpec>;
 
-    /// The text the model reads back, or the reason the call failed.
-    fn call(
-        &self,
-        name: &str,
-        arguments: &Value,
-    ) -> impl Future<Output = Result<String, String>> + Send;
+    fn call(&self, name: &str, arguments: &Value) -> impl Future<Output = ToolAnswer> + Send;
 }
 
 pub trait CaptainRuntime: Send + Sync {
@@ -140,8 +140,19 @@ pub enum TurnError {
     Full,
     #[error("no model can serve the Captain for this organization")]
     NotConfigured,
+    #[error("{}", .0.message())]
+    Refused(KeyRefusal),
     #[error(transparent)]
     Core(#[from] CoreError),
+}
+
+impl From<NoTarget> for TurnError {
+    fn from(missing: NoTarget) -> Self {
+        match missing {
+            NoTarget::NotConfigured => Self::NotConfigured,
+            NoTarget::Refused(refusal) => Self::Refused(refusal),
+        }
+    }
 }
 
 #[cfg(test)]

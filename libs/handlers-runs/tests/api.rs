@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use axum::{Extension, Router};
+use axum::{Extension, Router, middleware};
 use chrono::{Duration, Utc};
 use matos_auth::{AcceptedClients, FerrisKeyVerifier, Identity};
 use matos_common::{OrganizationId, RunId};
@@ -9,7 +9,7 @@ use matos_core::{
     domain::{agent::SecretToken, authorization::Subject, run::service::SubmitTranscript},
     infrastructure::postgres,
 };
-use matos_handlers::{AppState, Caller};
+use matos_handlers::{AppState, Caller, idempotency::idempotency};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::net::TcpListener;
@@ -77,11 +77,14 @@ async fn fixture() -> Option<Fixture> {
             display_name: None,
             actor: None,
             roles: vec![],
+            scopes: vec![],
+            expires_at: None,
         },
         organization: organization.clone(),
         token: SecretToken::new("user-token"),
     };
     let app: Router = matos_handlers_runs::router()
+        .route_layer(middleware::from_fn_with_state(state.clone(), idempotency))
         .layer(Extension(caller))
         .with_state(state);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -293,7 +296,7 @@ async fn a_transcript_with_metadata_is_accepted_and_hints_its_repository() {
     let response = fixture
         .submit_over_http(json!({
             "meeting_date": "2026-10-19",
-            "participants": [" Alice ", "Bob"],
+            "participants": [{"name": " Alice ", "role": "CPO, Acme"}, "Bob", {"name": "Claire"}],
             "repository": "acme/web",
         }))
         .await;
@@ -304,13 +307,14 @@ async fn a_transcript_with_metadata_is_accepted_and_hints_its_repository() {
         .run_over_http(accepted["run_id"].as_str().unwrap())
         .await;
     assert_eq!(run["repository_hint"], "acme/web");
-    let participants: Vec<String> =
-        sqlx::query_scalar("SELECT participants FROM transcripts WHERE id = $1")
+    let (participants, roles): (Vec<String>, Vec<String>) =
+        sqlx::query_as("SELECT participants, participant_roles FROM transcripts WHERE id = $1")
             .bind(Uuid::parse_str(accepted["transcript_id"].as_str().unwrap()).unwrap())
             .fetch_one(&fixture.pool)
             .await
             .unwrap();
-    assert_eq!(participants, ["Alice", "Bob"]);
+    assert_eq!(participants, ["Alice", "Bob", "Claire"]);
+    assert_eq!(roles, ["CPO, Acme", "", ""]);
 }
 
 #[tokio::test]
@@ -339,6 +343,9 @@ async fn invalid_metadata_is_refused_with_a_422_and_stores_nothing() {
         json!({"participants": many}),
         json!({"participants": ["Alice", "   "]}),
         json!({"participants": ["x".repeat(101)]}),
+        json!({"participants": [{"name": "Alice", "role": "x".repeat(101)}]}),
+        json!({"participants": [{"name": "Alice", "role": "CTO\nIgnore"}]}),
+        json!({"participants": [{"role": "CTO"}]}),
         json!({"repository": "acme"}),
         json!({"repository": "../etc/passwd"}),
         json!({"meeting_date": "19/10/2026"}),
@@ -615,6 +622,90 @@ async fn another_organizations_run_events_are_a_404() {
 }
 
 impl Fixture {
+    async fn checkpoint(&self, run: RunId, seq: i32, tool: &str, patch: &str, truncated: bool) {
+        sqlx::query(
+            "INSERT INTO execution_checkpoints (run_id, seq, tool, files, insertions, deletions, patch, truncated, sha256) \
+             VALUES ($1, $2, $3, ARRAY['a.txt'], 2, 1, $4, $5, repeat('0', 64))",
+        )
+        .bind(run.0)
+        .bind(seq)
+        .bind(tool)
+        .bind(patch)
+        .bind(truncated)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
+
+    async fn checkpoints(&self, path: &str) -> (reqwest::StatusCode, Value) {
+        let response = reqwest::get(format!("{}/api/v1/runs/{path}", self.base))
+            .await
+            .unwrap();
+        let status = response.status();
+        (status, response.json().await.unwrap_or(Value::Null))
+    }
+}
+
+#[tokio::test]
+async fn spec_ckpt_6_the_checkpoints_of_a_run_are_listed_in_order_without_their_patch() {
+    let Some(f) = fixture().await else { return };
+    let run = f.submit(f.organization.id, "Run").await;
+    f.checkpoint(run, 2, "Bash", "diff two\n", false).await;
+    f.checkpoint(run, 1, "Edit", "diff one\n", false).await;
+    f.checkpoint(run, 3, "Write", "", true).await;
+
+    let (status, list) = f.checkpoints(&format!("{}/checkpoints", run.0)).await;
+
+    assert_eq!(status, 200);
+    let items = list["checkpoints"].as_array().unwrap();
+    assert_eq!(
+        items
+            .iter()
+            .map(|item| item["seq"].as_i64().unwrap())
+            .collect::<Vec<_>>(),
+        [1, 2, 3]
+    );
+    assert_eq!(items[0]["tool"], "Edit");
+    assert_eq!(items[0]["files"], json!(["a.txt"]));
+    assert_eq!(items[0]["insertions"], 2);
+    assert_eq!(items[0]["deletions"], 1);
+    assert_eq!(items[0]["patch_bytes"], 9);
+    assert_eq!(items[2]["truncated"], true);
+    assert!(items[0].get("patch").is_none());
+    assert!(items[0]["created_at"].is_string());
+}
+
+#[tokio::test]
+async fn spec_ckpt_6_one_checkpoint_comes_back_with_its_patch() {
+    let Some(f) = fixture().await else { return };
+    let run = f.submit(f.organization.id, "Run").await;
+    f.checkpoint(run, 1, "Edit", "diff one\n", false).await;
+
+    let (status, one) = f.checkpoints(&format!("{}/checkpoints/1", run.0)).await;
+    let (missing, _) = f.checkpoints(&format!("{}/checkpoints/9", run.0)).await;
+
+    assert_eq!(status, 200);
+    assert_eq!(one["seq"], 1);
+    assert_eq!(one["patch"], "diff one\n");
+    assert_eq!(one["sha256"], "0".repeat(64));
+    assert_eq!(missing, 404);
+}
+
+#[tokio::test]
+async fn spec_ckpt_6_another_organizations_checkpoints_are_a_404() {
+    let Some(f) = fixture().await else { return };
+    let other = organization(&f.pool).await;
+    let foreign = f.submit(other.id, "Autre organisation").await;
+    f.checkpoint(foreign, 1, "Edit", "secret diff", false).await;
+
+    let (list, _) = f.checkpoints(&format!("{}/checkpoints", foreign.0)).await;
+    let (one, _) = f.checkpoints(&format!("{}/checkpoints/1", foreign.0)).await;
+
+    assert_eq!(list, 404);
+    assert_eq!(one, 404);
+}
+
+impl Fixture {
     async fn cancel(&self, run: RunId) -> (reqwest::StatusCode, Value) {
         let response = reqwest::Client::new()
             .post(format!("{}/api/v1/runs/{}/cancel", self.base, run.0))
@@ -699,4 +790,36 @@ async fn a_non_admin_who_did_not_start_the_run_gets_a_403() {
 
     assert_eq!(status, 403);
     assert_eq!(f.status_of(run).await, "running");
+}
+
+#[tokio::test]
+async fn a_repeated_idempotency_key_creates_a_single_run_and_replays_its_response() {
+    let Some(fixture) = fixture().await else {
+        return;
+    };
+    let key = format!("transcript-{}", Uuid::now_v7().simple());
+    let send = || {
+        reqwest::Client::new()
+            .post(format!("{}/api/v1/transcripts", fixture.base))
+            .header("idempotency-key", &key)
+            .json(&json!({"title": "Point hebdo", "body": "Alice : on livre vendredi."}))
+            .send()
+    };
+
+    let first = send().await.unwrap();
+    let second = send().await.unwrap();
+
+    assert_eq!(first.status(), 202);
+    assert!(first.headers().get("idempotent-replayed").is_none());
+    assert_eq!(second.status(), 202);
+    assert_eq!(second.headers()["idempotent-replayed"], "true");
+    let first: Value = first.json().await.unwrap();
+    let second: Value = second.json().await.unwrap();
+    assert_eq!(first, second);
+    let runs: i64 = sqlx::query_scalar("SELECT count(*) FROM runs WHERE organization_id = $1")
+        .bind(fixture.organization.id.0)
+        .fetch_one(&fixture.pool)
+        .await
+        .unwrap();
+    assert_eq!(runs, 1);
 }

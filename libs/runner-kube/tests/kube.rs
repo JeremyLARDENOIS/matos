@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use std::time::Duration;
+use std::{num::NonZeroU16, time::Duration};
 
 use k8s_openapi::api::{
     batch::v1::Job,
@@ -18,7 +18,7 @@ use matos_core::domain::{
         TaskLine, TaskMarker, TaskOutcome, TaskSpec, ports::TaskRunner,
     },
 };
-use matos_runner_kube::{KubeRunnerConfig, KubeTaskRunner, job_name};
+use matos_runner_kube::{CacheConfig, KubeRunnerConfig, KubeTaskRunner, job_name};
 use tokio::sync::mpsc;
 
 const SCRIPT: &str = r#"echo '{"type":"matos","event":"cloned"}'; echo '{"type":"assistant","n":1}'; echo not json; echo '{"type":"matos","event":"no_changes"}'"#;
@@ -35,6 +35,7 @@ fn spec(deadline: Duration) -> TaskSpec {
         branch: "change/test-000000".into(),
         prompt: "test".into(),
         model: ExecutorModel::default(),
+        effort: None,
         max_turns: 1,
         deadline,
         mode: ExecutionMode::Change,
@@ -45,17 +46,27 @@ fn spec(deadline: Duration) -> TaskSpec {
             fallback_message: "test".into(),
         },
         push_guard: PushGuard::default(),
+        commands: matos_core::domain::execution::RepositoryCommands::default(),
         companions: Vec::new(),
         extra_repositories: Vec::new(),
         attachments: Vec::new(),
+        issue_context: None,
     }
 }
 
 async fn runner(script: &str) -> (KubeTaskRunner, Client, String) {
+    runner_with_cache(script, None).await
+}
+
+async fn runner_with_cache(
+    script: &str,
+    cache: Option<CacheConfig>,
+) -> (KubeTaskRunner, Client, String) {
     let client = Client::try_default().await.unwrap();
     let mut config = KubeRunnerConfig::new("busybox:1.37", "http://10.0.0.1:4130");
     config.namespace = std::env::var("KUBE_TEST_NAMESPACE").unwrap_or(config.namespace);
     config.command = Some(vec!["sh".into(), "-c".into(), script.into()]);
+    config.cache = cache;
     let namespaces: Api<Namespace> = Api::all(client.clone());
     let namespace = Namespace {
         metadata: ObjectMeta {
@@ -157,5 +168,25 @@ async fn a_failing_task_reports_its_exit_code() {
         matches!(&outcome, TaskOutcome::Failed { reason } if reason.contains("code 3")),
         "{outcome:?}"
     );
+    runner.delete(spec.run_id).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_cache_that_cannot_bind_does_not_stop_the_run() {
+    if !enabled() {
+        return;
+    }
+    let cache = CacheConfig {
+        storage_class: "matos-test-missing".into(),
+        size: "1Gi".into(),
+        slots: NonZeroU16::new(2).unwrap(),
+        bind_timeout: Duration::from_secs(2),
+    };
+    let (runner, _, _) = runner_with_cache(SCRIPT, Some(cache)).await;
+    let spec = spec(Duration::from_secs(120));
+    runner.start(&spec).await.unwrap();
+    let (sender, _receiver) = mpsc::channel(16);
+    let outcome = runner.follow(spec.run_id, sender).await.unwrap();
+    assert_eq!(outcome, TaskOutcome::Succeeded);
     runner.delete(spec.run_id).await.unwrap();
 }

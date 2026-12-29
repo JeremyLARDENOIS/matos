@@ -5,8 +5,10 @@ import { InlineAlert } from '#/components/layout/inline-alert'
 import { Notice, useNotice } from '#/components/layout/notice'
 import { Page } from '#/components/layout/page'
 import { PageHeader } from '#/components/layout/page-header'
+import { SectionTitle } from '#/components/layout/section-title'
 import { Button } from '#/components/ui/button'
 import { useTeamAgents } from '#/domain/agent-team/hooks/use-team-agents'
+import { Panel } from '#/domain/audit/ui/rows'
 import { useNow } from '#/domain/routines/feature/use-routine-context'
 import {
 	useLaunchRoutine,
@@ -100,8 +102,8 @@ export function RoutinesPage() {
 					</>
 				}
 			/>
-			<Notice message={notice} className="mb-3" />
-			<label className="mb-3 flex max-w-[360px] items-center gap-2 rounded-[6px] border bg-background px-[9px] py-1.5 focus-within:border-primary">
+			<Notice message={notice} />
+			<label className="mb-3 flex max-w-[360px] items-center gap-2 rounded-sm border bg-background px-[9px] py-1.5 focus-within:border-primary">
 				<Search aria-hidden="true" className="size-4 text-muted-foreground" />
 				<input
 					type="search"
@@ -128,35 +130,42 @@ export function RoutinesPage() {
 					Chargement des routines…
 				</output>
 			) : (
-				<div className="overflow-hidden rounded-lg border bg-card">
-					{visible.length === 0 ? (
-						<Empty
-							title={
-								query.trim()
-									? 'Aucune routine ne correspond'
-									: showArchived
-										? 'Aucune routine archivée'
-										: 'Aucune routine'
-							}
-						>
-							{query.trim() || showArchived ? null : (
-								<span className="inline-flex items-center gap-1.5">
-									<Repeat aria-hidden="true" className="size-4" />
-									Crée une routine pour confier un travail récurrent à un agent.
-								</span>
-							)}
-						</Empty>
-					) : (
-						<RoutinesTable
-							routines={visible}
-							agentOf={agentOf}
-							now={now}
-							busy={update.isPending || launch.isPending}
-							onLaunch={run}
-							onToggle={toggle}
-						/>
-					)}
-				</div>
+				<>
+					<SectionTitle
+						title={showArchived ? 'Archivées' : 'Actives'}
+						description="Un travail récurrent confié à un agent."
+					/>
+					<Panel>
+						{visible.length === 0 ? (
+							<Empty
+								title={
+									query.trim()
+										? 'Aucune routine ne correspond'
+										: showArchived
+											? 'Aucune routine archivée'
+											: 'Aucune routine'
+								}
+							>
+								{query.trim() || showArchived ? null : (
+									<span className="inline-flex items-center gap-1.5">
+										<Repeat aria-hidden="true" className="size-4" />
+										Crée une routine pour confier un travail récurrent à un
+										agent.
+									</span>
+								)}
+							</Empty>
+						) : (
+							<RoutinesTable
+								routines={visible}
+								agentOf={agentOf}
+								now={now}
+								busy={update.isPending || launch.isPending}
+								onLaunch={run}
+								onToggle={toggle}
+							/>
+						)}
+					</Panel>
+				</>
 			)}
 		</Page>
 	)

@@ -6,7 +6,7 @@ mod cedar;
 mod decisions;
 mod engine;
 #[cfg(test)]
-mod fake_server;
+pub(crate) mod fake_server;
 #[cfg(test)]
 mod provisioning_script;
 

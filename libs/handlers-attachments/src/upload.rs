@@ -34,7 +34,7 @@ pub struct UploadAttachmentRequest {
         (status = 401, description = "Missing or invalid token", body = matos_handlers::errors::ApiErrorResponse),
         (status = 403, description = "The policy refused the upload", body = matos_handlers::errors::ApiErrorResponse),
         (status = 413, description = "The file is over the organization's limit (code attachment_too_large)", body = matos_handlers::errors::ApiErrorResponse),
-        (status = 415, description = "The content is not a PDF, PNG, JPEG or WebP (code attachment_type_unsupported)", body = matos_handlers::errors::ApiErrorResponse),
+        (status = 415, description = "The content is not a PDF, PNG, JPEG, WebP, audio or video file (code attachment_type_unsupported)", body = matos_handlers::errors::ApiErrorResponse),
         (status = 422, description = "The multipart body is not a single part named file", body = matos_handlers::errors::ApiErrorResponse),
         (status = 503, description = "Attachment storage is not configured", body = matos_handlers::errors::ApiErrorResponse),
     ),

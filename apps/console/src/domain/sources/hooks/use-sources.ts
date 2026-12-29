@@ -2,11 +2,19 @@ import {
 	keepPreviousData,
 	type QueryClient,
 	useMutation,
+	useQueries,
 	useQuery,
 	useQueryClient,
 } from '@tanstack/react-query'
 import { tanstackApi } from '#/api'
+import { useIdempotentMutation } from '#/api/idempotency'
 import { useAccessToken } from '#/domain/identity/hooks/use-access-token'
+import {
+	LATEST_EVENTS,
+	latestEvents,
+	type Source,
+	sourcesWithLatestEvents,
+} from '#/domain/sources/model'
 
 export function invalidateSources(client: QueryClient) {
 	return client.invalidateQueries({
@@ -51,9 +59,35 @@ export function useSourceEvents(
 	})
 }
 
+/** Les derniers événements, toutes sources confondues : une requête par source récente. */
+export function useLatestSourceEvents(
+	sources: ReadonlyArray<Source>,
+	enabled = true,
+) {
+	const accessToken = useAccessToken()
+	const recent = sourcesWithLatestEvents(sources)
+	return useQueries({
+		queries: recent.map((source) => ({
+			...tanstackApi.get('/api/v1/sources/{source_id}/events', {
+				path: { source_id: source.id },
+				query: { limit: LATEST_EVENTS, offset: 0 },
+			}).queryOptions,
+			enabled: Boolean(accessToken) && enabled,
+		})),
+		combine: (results) => ({
+			events: latestEvents(results.map((r) => r.data?.items ?? [])),
+			isPending: results.some((r) => r.isPending),
+			isError: results.some((r) => r.isError),
+			refetch: () => {
+				for (const r of results) if (r.isError) void r.refetch()
+			},
+		}),
+	})
+}
+
 export function useCreateSource() {
 	const client = useQueryClient()
-	return useMutation({
+	return useIdempotentMutation({
 		...tanstackApi.mutation('post', '/api/v1/sources').mutationOptions,
 		onSuccess: () => invalidateSources(client),
 	})

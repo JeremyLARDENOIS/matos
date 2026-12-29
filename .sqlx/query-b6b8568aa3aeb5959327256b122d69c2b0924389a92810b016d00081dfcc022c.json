@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO routine_triggers (\n                id, organization_id, routine_id, kind, enabled, frequency, every_hours,\n                at_time, weekdays, cron, next_run_at, webhook_token_hash, webhook_token_hint,\n                github_config, created_at\n            )\n            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Bool",
+        "Text",
+        "Int2",
+        "Text",
+        "TextArray",
+        "Text",
+        "Timestamptz",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b6b8568aa3aeb5959327256b122d69c2b0924389a92810b016d00081dfcc022c"
+}

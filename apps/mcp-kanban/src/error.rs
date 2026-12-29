@@ -29,7 +29,10 @@ pub fn failure_message(error: &CoreError) -> Option<String> {
             Some(reason) => format!("forbidden: {reason}"),
             None => "forbidden: you are not allowed to do this".to_owned(),
         }),
-        CoreError::Database(_) | CoreError::Internal(_) => None,
+        CoreError::Database(_)
+        | CoreError::Internal(_)
+        | CoreError::BudgetSpent(_)
+        | CoreError::Unavailable { .. } => None,
     }
 }
 

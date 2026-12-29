@@ -9,7 +9,8 @@ use matos_common::{CardId, CoreError, OrganizationId, RunId};
 use matos_events::{
     DomainEvent, EventEnvelope,
     approval::ApprovalRequested,
-    card::{CardCommented, CardUpdated},
+    budget::BudgetAlerted,
+    card::{CardCommented, CardHandedBack, CardUpdated},
     inbox::InboxItemCreated,
     routine::RoutineRunSkipped,
     run::RunFinished,
@@ -75,6 +76,39 @@ pub fn run_finished(event: &RunFinished, run: &RunFacts) -> Option<Notification>
     })
 }
 
+/// Whoever manages a budget hears it crossed its alert threshold or its limit.
+pub fn budget_alerted(event: &BudgetAlerted) -> Vec<Notification> {
+    let holder = match event.agent_name.as_deref() {
+        Some(agent) => format!("de l'agent {agent}"),
+        None => "de l'organisation".to_owned(),
+    };
+    let (title, body) = if event.level >= 100 {
+        (
+            format!("Budget {holder} atteint"),
+            "Les runs concernés sont mis en pause tant qu'une dérogation n'est pas accordée"
+                .to_owned(),
+        )
+    } else {
+        (
+            format!("Budget {holder} à {} %", event.percent),
+            "Accordez une dérogation avant que les runs ne soient mis en pause".to_owned(),
+        )
+    };
+    event
+        .recipients
+        .iter()
+        .map(|recipient| Notification {
+            member_subject: recipient.clone(),
+            kind: InboxKind::Budget,
+            title: title.clone(),
+            body: body.clone(),
+            link: Some("/audit/budgets".into()),
+            card_id: None,
+            run_id: None,
+        })
+        .collect()
+}
+
 /// The new assignee hears of it, unless they assigned the card themselves.
 pub fn card_assigned(
     event: &CardUpdated,
@@ -123,6 +157,19 @@ pub fn agent_commented(
         card_id: Some(CardId(event.card_id)),
         run_id: event.run_id.map(RunId),
     })
+}
+
+/// The member hears a card's automatic relaunches are spent.
+pub fn card_handed_back(event: &CardHandedBack, card: &CardFacts) -> Notification {
+    Notification {
+        member_subject: event.member_subject.clone(),
+        kind: InboxKind::Card,
+        title: format!("À reprendre : « {} »", card.title),
+        body: event.reason.clone(),
+        link: Some(card_link(event.card_id)),
+        card_id: Some(CardId(event.card_id)),
+        run_id: None,
+    }
 }
 
 pub fn source_failed(event: &SourceEventProcessed, source: &OwnedFacts) -> Option<Notification> {
@@ -233,6 +280,14 @@ impl<'a, F: InboxFeed, E: EventEmitter> InboxProjection<'a, F, E> {
                 Some(event) => self.comment(organization_id, &event).await?,
                 None => None,
             },
+            CardHandedBack::KIND => match open::<CardHandedBack>(envelope) {
+                Some(event) => self
+                    .feed
+                    .card(organization_id, event.card_id)
+                    .await?
+                    .map(|card| card_handed_back(&event, &card)),
+                None => None,
+            },
             SourceEventProcessed::KIND => match open::<SourceEventProcessed>(envelope) {
                 Some(event) if event.status == "failed" => self
                     .feed
@@ -249,6 +304,11 @@ impl<'a, F: InboxFeed, E: EventEmitter> InboxProjection<'a, F, E> {
                     .and_then(|routine| routine_failed(&event, &routine)),
                 _ => None,
             },
+            BudgetAlerted::KIND => {
+                return Ok(open::<BudgetAlerted>(envelope)
+                    .map(|event| budget_alerted(&event))
+                    .unwrap_or_default());
+            }
             _ => None,
         };
         Ok(found.into_iter().collect())
@@ -361,6 +421,64 @@ mod tests {
             subject: subject.into(),
             actor: actor.map(str::to_owned),
         }
+    }
+
+    #[test]
+    fn a_card_handed_back_reaches_its_member_with_the_reason() {
+        let card_id = Uuid::now_v7();
+        let notification = card_handed_back(
+            &CardHandedBack {
+                card_id,
+                organization_id: Uuid::now_v7(),
+                member_subject: "user-2".into(),
+                reason: "Deux tentatives automatiques ont échoué, à toi de reprendre.".into(),
+            },
+            &card(),
+        );
+        assert_eq!(notification.member_subject, "user-2");
+        assert_eq!(notification.kind, InboxKind::Card);
+        assert_eq!(notification.title, "À reprendre : « Facture »");
+        assert_eq!(
+            notification.body,
+            "Deux tentatives automatiques ont échoué, à toi de reprendre."
+        );
+        assert_eq!(notification.link, Some(format!("/tasks/{card_id}")));
+        assert_eq!(notification.card_id, Some(CardId(card_id)));
+    }
+
+    #[test]
+    fn a_budget_alert_reaches_every_manager_with_a_link_to_the_budgets() {
+        let event = BudgetAlerted {
+            budget_id: Uuid::now_v7(),
+            organization_id: Uuid::now_v7(),
+            agent_id: None,
+            agent_name: Some("Iris".into()),
+            level: 80,
+            percent: 84,
+            spent_micros: 840_000,
+            limit_micros: 1_000_000,
+            recipients: vec!["admin-1".into(), "admin-2".into()],
+        };
+
+        let warned = budget_alerted(&event);
+        assert_eq!(
+            warned
+                .iter()
+                .map(|note| note.member_subject.as_str())
+                .collect::<Vec<_>>(),
+            ["admin-1", "admin-2"]
+        );
+        assert_eq!(warned[0].kind, InboxKind::Budget);
+        assert_eq!(warned[0].title, "Budget de l'agent Iris à 84 %");
+        assert_eq!(warned[0].link.as_deref(), Some("/audit/budgets"));
+
+        let spent = budget_alerted(&BudgetAlerted {
+            level: 100,
+            percent: 100,
+            agent_name: None,
+            ..event
+        });
+        assert_eq!(spent[0].title, "Budget de l'organisation atteint");
     }
 
     #[test]

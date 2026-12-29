@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT manager AS \"manager!\" FROM (\n                SELECT updated_by AS manager FROM budgets WHERE id = $1\n                UNION\n                SELECT granted_by FROM budget_overrides WHERE budget_id = $1\n            ) managers\n            ORDER BY manager\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "manager!",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "b3322c4810af9c2d6ea75072c0b639566fec865509fdeddca50edb7d0d9fd06d"
+}

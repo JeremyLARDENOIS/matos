@@ -11,6 +11,7 @@ import {
 	shiftMonth,
 } from '#/domain/metrics/calendar'
 import { PERIODS, type Period } from '#/domain/metrics/model'
+import { formatMonthTitleUtc, formatWeekdayYearUtc } from '#/lib/format'
 import { cn } from '#/lib/utils'
 
 interface Props {
@@ -30,18 +31,6 @@ const WEEKDAYS = [
 	{ id: 'sam', label: 'S' },
 	{ id: 'dim', label: 'D' },
 ]
-const MONTH_TITLE = new Intl.DateTimeFormat('fr-FR', {
-	month: 'long',
-	year: 'numeric',
-	timeZone: 'UTC',
-})
-const FULL_DAY = new Intl.DateTimeFormat('fr-FR', {
-	weekday: 'long',
-	day: 'numeric',
-	month: 'long',
-	year: 'numeric',
-	timeZone: 'UTC',
-})
 const PRESETS = PERIODS.filter((item) => item.value !== 'libre')
 
 const asDate = (day: string) => new Date(`${day}T00:00:00Z`)
@@ -62,7 +51,7 @@ function Month({
 	return (
 		<div className="w-[212px]">
 			<div className="mb-1 text-center text-xs font-semibold capitalize">
-				{MONTH_TITLE.format(asDate(month))}
+				{formatMonthTitleUtc(asDate(month))}
 			</div>
 			<div className="grid grid-cols-7 text-center text-[10.5px] text-faint">
 				{WEEKDAYS.map((weekday) => (
@@ -87,7 +76,7 @@ function Month({
 								key={cell.day}
 								type="button"
 								disabled={cell.day > today}
-								aria-label={FULL_DAY.format(asDate(cell.day))}
+								aria-label={formatWeekdayYearUtc(asDate(cell.day))}
 								aria-pressed={start || end}
 								onClick={() => onPick(cell.day)}
 								onMouseEnter={() => onHover(cell.day)}
@@ -158,6 +147,7 @@ export function RangePicker({ period, range, today, onChange }: Props) {
 			<PopoverPrimitive.Portal>
 				<PopoverPrimitive.Content
 					align="start"
+					aria-label="Choisir la période"
 					sideOffset={6}
 					className="z-50 flex max-w-[calc(100vw-16px)] flex-wrap gap-3 rounded-lg border bg-popover p-3 text-popover-foreground shadow-md"
 				>

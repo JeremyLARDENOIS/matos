@@ -49,7 +49,18 @@ describe('groupByStatus', () => {
 	it('never offers statuses without a column', () => {
 		expect(STATUS_ORDER).not.toContain('blocked')
 		expect(STATUS_ORDER).not.toContain('review')
-		expect(BOARD_STATUSES).toEqual(['progress', 'todo', 'backlog', 'done'])
+		expect(BOARD_STATUSES).toEqual(['backlog', 'progress', 'todo', 'done'])
+	})
+
+	it('names the groups as the decisions they wait on', () => {
+		const groups = groupByStatus([], { keepEmpty: true })
+		expect(groups.map((g) => g.label)).toEqual([
+			'À valider',
+			'En cours',
+			'À faire',
+			'Terminées',
+			'Rejetées',
+		])
 	})
 })
 

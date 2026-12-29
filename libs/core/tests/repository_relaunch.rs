@@ -132,7 +132,10 @@ async fn world(extras: bool) -> Option<World> {
         .unwrap();
     let agent = usecase
         .create_crew_agent(
-            member(organization_id, "user-1"),
+            Subject {
+                is_admin: true,
+                ..member(organization_id, "user-1")
+            },
             CreateAgent {
                 slug: "auditrice".into(),
                 name: "Auditrice".into(),
@@ -193,6 +196,7 @@ async fn world(extras: bool) -> Option<World> {
             StartAgentRun {
                 expected_version: card.version,
                 allow_writes: true,
+                model: None,
             },
             target,
         )

@@ -55,7 +55,7 @@ export function SkillDetailSheet({
 										href={skill.source}
 										target="_blank"
 										rel="noreferrer"
-										className="truncate text-xs text-primary hover:underline"
+										className="truncate text-xs text-primary-ink hover:underline"
 									>
 										{skill.source}
 									</a>
@@ -89,7 +89,7 @@ export function SkillDetailSheet({
 												<Link
 													to="/agents/$agentId/{-$tab}"
 													params={{ agentId: a.id, tab: 'skills' }}
-													className="rounded-md bg-secondary px-2 py-0.5 text-xs hover:text-primary"
+													className="rounded-md bg-secondary px-2 py-0.5 text-xs hover:text-primary-ink"
 												>
 													{shortName(a.name)}
 												</Link>

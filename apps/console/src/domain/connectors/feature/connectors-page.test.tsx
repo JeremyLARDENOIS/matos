@@ -79,11 +79,74 @@ describe('ConnectorsPage', () => {
 		expect(
 			within(cards[1] as HTMLElement).getByText('Non connecté'),
 		).toBeTruthy()
+		expect(screen.getByRole('link', { name: 'Installés · 2' })).toBeTruthy()
+		expect(screen.getByRole('link', { name: 'Archivés · 2' })).toBeTruthy()
+	})
+
+	it('asks to reconnect when the token expired', async () => {
+		const user = userEvent.setup()
+		const assign = vi.fn()
+		vi.stubGlobal('location', { ...window.location, assign })
+		await open({
+			'GET /api/v1/mcp-connectors': {
+				items: [
+					connector('teams', {
+						connected: true,
+						expires_at: '2020-01-01T00:00:00Z',
+					}),
+				],
+			},
+			'POST /api/v1/mcp-connectors/teams/authorize': {
+				authorization_url: 'https://idp.example.com/authorize?x=2',
+			},
+		})
+		const [card] = await screen.findAllByRole('article')
+		expect(within(card as HTMLElement).getByText('Jeton expiré')).toBeTruthy()
+		expect(within(card as HTMLElement).getByText(/Expiré le/)).toBeTruthy()
+		expect(
+			within(card as HTMLElement).queryByRole('button', { name: 'Tester' }),
+		).toBeNull()
+		await user.click(
+			within(card as HTMLElement).getByRole('button', { name: 'Reconnecter' }),
+		)
+		await waitFor(() =>
+			expect(assign).toHaveBeenCalledWith(
+				'https://idp.example.com/authorize?x=2',
+			),
+		)
+	})
+
+	it('restores an archived connector', async () => {
+		const user = userEvent.setup()
+		const archived = connector('slack', { archived: true })
+		const fetchMock = await open(
+			{
+				'GET /api/v1/mcp-connectors': { items: [archived] },
+				'PATCH /api/v1/mcp-connectors/slack': { ...archived, archived: false },
+			},
+			'archives',
+		)
+		const [card] = await screen.findAllByRole('article')
+		expect(within(card as HTMLElement).getByText('Archivé')).toBeTruthy()
+		expect(
+			within(card as HTMLElement).queryByRole('button', {
+				name: 'Se connecter',
+			}),
+		).toBeNull()
+		await user.click(
+			within(card as HTMLElement).getByRole('button', { name: 'Restaurer' }),
+		)
+		expect(await screen.findByText('Connecteur restauré')).toBeTruthy()
+		expect(calls(fetchMock, 'PATCH')[0]?.body).toEqual({ archived: false })
 	})
 
 	it('shows the empty state', async () => {
 		await open({ 'GET /api/v1/mcp-connectors': { items: [] } })
 		expect(await screen.findByText('Aucun connecteur')).toBeTruthy()
+		await userEvent.click(
+			screen.getByRole('button', { name: 'Ajouter un premier connecteur' }),
+		)
+		expect(await screen.findByRole('dialog')).toBeTruthy()
 	})
 
 	it('shows a load error', async () => {

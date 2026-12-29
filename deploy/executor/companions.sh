@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 COMPANION_WORKSPACE="${COMPANION_WORKSPACE:-/workspace}"
 COMPANION_TAB=$'\t'
 

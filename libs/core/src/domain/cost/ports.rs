@@ -1,6 +1,8 @@
 use matos_common::{AgentId, CardId, CoreError, OrganizationId, ProjectId};
 
-use super::{AgentRow, CostFilter, DaySpend, Period, ProjectAgentRow, TaskAgentRow, UserModelRow};
+use super::{
+    AgentRow, CardFlow, CostFilter, DaySpend, Period, ProjectAgentRow, TaskAgentRow, UserModelRow,
+};
 
 #[cfg_attr(any(test, feature = "mock"), mockall::automock)]
 pub trait CostRepository: Send {
@@ -41,6 +43,12 @@ pub trait CostRepository: Send {
         period: &Period,
         filter: &CostFilter,
     ) -> impl Future<Output = Result<Vec<DaySpend>, CoreError>> + Send;
+
+    fn card_flow(
+        &mut self,
+        organization_id: OrganizationId,
+        period: &Period,
+    ) -> impl Future<Output = Result<CardFlow, CoreError>> + Send;
 
     fn project_exists(
         &mut self,

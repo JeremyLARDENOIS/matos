@@ -1,14 +1,18 @@
 use axum::{
     extract::{Request, State},
-    http::{HeaderMap, header::AUTHORIZATION},
+    http::{HeaderMap, Method, header::AUTHORIZATION},
     middleware::Next,
     response::Response,
 };
 use matos_auth::{Identity, TokenVerifier, unverified_issuer};
-use matos_common::CoreError;
+use matos_common::{ApiTokenId, CoreError};
 use matos_core::{
     Organization,
-    domain::{agent::SecretToken, authorization::Subject},
+    domain::{
+        agent::SecretToken,
+        api_token::{ApiToken, ApiTokenSecret},
+        authorization::Subject,
+    },
 };
 
 use crate::{ApiError, AppState};
@@ -39,6 +43,16 @@ impl Caller {
             is_admin: self.identity.roles.iter().any(|role| role == ADMIN_ROLE),
         }
     }
+}
+
+/// The client id an API token caller's identity carries.
+pub const API_TOKEN_CLIENT: &str = "matos-api-token";
+
+/// Inserted next to the [`Caller`] when the request carries an API token
+/// rather than a FerrisKey JWT.
+#[derive(Debug, Clone, Copy)]
+pub struct ApiTokenAuth {
+    pub id: ApiTokenId,
 }
 
 /// The single user of an API running without sign-in (`AUTH_PROVIDER=none`):
@@ -73,6 +87,8 @@ impl LocalUser {
                 display_name: Some("Local".to_owned()),
                 actor: None,
                 roles: vec![ADMIN_ROLE.to_owned()],
+                scopes: vec![],
+                expires_at: None,
             },
             organization: self.organization.clone(),
             token: SecretToken::new(String::new()),
@@ -98,6 +114,25 @@ pub async fn authenticate(
     next: Next,
 ) -> Result<Response, ApiError> {
     let token = bearer_token(request.headers())?.to_owned();
+    if ApiTokenSecret::plausible(&token) {
+        let (token, organization) = state
+            .usecase
+            .authenticate_api_token(&token)
+            .await?
+            .ok_or_else(|| ApiError::Unauthorized("invalid or expired API token".into()))?;
+        if !token.scopes.allows_writes() && !is_safe(request.method()) {
+            return Err(ApiError::Forbidden(Some(
+                "the API token is limited to matos:read".into(),
+            )));
+        }
+        request
+            .extensions_mut()
+            .insert(ApiTokenAuth { id: token.id });
+        request
+            .extensions_mut()
+            .insert(api_token_caller(token, organization));
+        return Ok(next.run(request).await);
+    }
     let issuer = unverified_issuer(&token)?;
     let organization = state
         .usecase
@@ -118,6 +153,36 @@ pub async fn authenticate(
         token: SecretToken::new(token),
     });
     Ok(next.run(request).await)
+}
+
+fn is_safe(method: &Method) -> bool {
+    matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
+}
+
+/// The member who created the token, never an administrator: a token does not
+/// carry realm roles, and has no FerrisKey token to exchange for an agent's.
+fn api_token_caller(token: ApiToken, organization: Organization) -> Caller {
+    Caller {
+        identity: Identity {
+            subject: token.member_subject,
+            issuer: organization.issuer_url.clone(),
+            client_id: API_TOKEN_CLIENT.to_owned(),
+            username: None,
+            email: None,
+            display_name: Some(token.name.as_str().to_owned()),
+            actor: None,
+            roles: Vec::new(),
+            scopes: token
+                .scopes
+                .names()
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            expires_at: Some(token.expires_at),
+        },
+        organization,
+        token: SecretToken::new(String::new()),
+    }
 }
 
 fn bearer_token(headers: &HeaderMap) -> Result<&str, ApiError> {
@@ -151,6 +216,47 @@ mod tests {
         assert_eq!(subject.organization_id, organization.id);
         assert!(subject.is_admin);
         assert!(subject.actor.is_none());
+    }
+
+    #[test]
+    fn an_api_token_caller_is_its_member_without_roles_or_token() {
+        let organization = Organization {
+            id: matos_common::OrganizationId::new(),
+            slug: matos_core::OrganizationSlug::try_from("acme".to_owned()).unwrap(),
+            name: "Acme".into(),
+            issuer_url: "https://auth.example/realms/acme".into(),
+            created_at: chrono::Utc::now(),
+        };
+        let secret = ApiTokenSecret::generate().unwrap();
+        let token = ApiToken {
+            id: ApiTokenId::new(),
+            organization_id: organization.id,
+            member_subject: "alice".into(),
+            name: "ci".to_owned().try_into().unwrap(),
+            scopes: matos_core::domain::api_token::ApiTokenScopes::parse(&["matos:read"]).unwrap(),
+            token_hash: secret.hash(),
+            expires_at: chrono::Utc::now(),
+            created_at: chrono::Utc::now(),
+            revoked_at: None,
+        };
+        let caller = api_token_caller(token, organization.clone());
+        let subject = caller.subject();
+
+        assert_eq!(subject.id, "alice");
+        assert_eq!(subject.organization_id, organization.id);
+        assert!(!subject.is_admin);
+        assert!(subject.actor.is_none());
+        assert_eq!(caller.identity.issuer, organization.issuer_url);
+        assert!(caller.token.expose().is_empty());
+    }
+
+    #[test]
+    fn only_safe_methods_are_reads() {
+        assert!(is_safe(&Method::GET));
+        assert!(is_safe(&Method::HEAD));
+        assert!(!is_safe(&Method::POST));
+        assert!(!is_safe(&Method::DELETE));
+        assert!(!is_safe(&Method::PATCH));
     }
 
     #[test]

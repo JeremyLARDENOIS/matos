@@ -54,6 +54,10 @@ async fn organization(pool: &PgPool) -> Organization {
 }
 
 async fn fixture(actor: Option<&str>) -> Option<Fixture> {
+    fixture_with_roles(actor, &["matos-admin"]).await
+}
+
+async fn fixture_with_roles(actor: Option<&str>, roles: &[&str]) -> Option<Fixture> {
     let Some(url) = database_url() else {
         eprintln!("skipped: DATABASE_URL is unset");
         return None;
@@ -79,7 +83,9 @@ async fn fixture(actor: Option<&str>) -> Option<Fixture> {
                 client_id: Some(client_id.to_owned()),
                 act: None,
             }),
-            roles: vec![],
+            roles: roles.iter().map(|role| (*role).to_owned()).collect(),
+            scopes: vec![],
+            expires_at: None,
         },
         organization: organization.clone(),
         token: SecretToken::new("user-token"),
@@ -120,15 +126,36 @@ impl Fixture {
     async fn get(&self, path: &str) -> (StatusCode, Value) {
         self.call(Method::GET, path, None).await
     }
+
+    async fn put(&self, path: &str, body: Value) -> (StatusCode, Value) {
+        self.call(Method::PUT, path, Some(body)).await
+    }
 }
 
-fn slugs(list: &Value) -> Vec<&str> {
+fn specialized_slugs(list: &Value) -> Vec<&str> {
     list["items"]
         .as_array()
         .unwrap()
         .iter()
+        .filter(|item| item["generalist"] == false)
         .map(|item| item["slug"].as_str().unwrap())
         .collect()
+}
+
+#[tokio::test]
+async fn a_member_who_is_not_an_admin_reads_agents_and_cannot_create_one() {
+    let Some(fixture) = fixture_with_roles(None, &[]).await else {
+        return;
+    };
+
+    let (created, _) = fixture
+        .post("/api/v1/team/agents", json!({"slug": "dev", "name": "Dev"}))
+        .await;
+    let (listed, list) = fixture.get("/api/v1/team/agents").await;
+
+    assert_eq!(created, StatusCode::FORBIDDEN);
+    assert_eq!(listed, StatusCode::OK);
+    assert!(specialized_slugs(&list).is_empty());
 }
 
 #[tokio::test]
@@ -164,7 +191,7 @@ async fn an_agent_is_created_read_updated_and_archived() {
     let path = format!("/api/v1/team/agents/{}", created["id"].as_str().unwrap());
 
     let (_, list) = fixture.get("/api/v1/team/agents").await;
-    assert_eq!(slugs(&list), ["dev"]);
+    assert_eq!(specialized_slugs(&list), ["dev"]);
     let (status, detail) = fixture.get(&path).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(detail["instructions"], "Tu codes.");
@@ -190,9 +217,9 @@ async fn an_agent_is_created_read_updated_and_archived() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(archived["archived"], true);
     let (_, active) = fixture.get("/api/v1/team/agents").await;
-    assert!(slugs(&active).is_empty());
+    assert!(specialized_slugs(&active).is_empty());
     let (_, only_archived) = fixture.get("/api/v1/team/agents?archived=true").await;
-    assert_eq!(slugs(&only_archived), ["dev"]);
+    assert_eq!(specialized_slugs(&only_archived), ["dev"]);
     let (status, _) = fixture.call(Method::DELETE, &path, None).await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
 }
@@ -344,7 +371,7 @@ async fn invalid_input_a_duplicate_slug_and_an_empty_patch_are_refused() {
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let (_, list) = fixture.get("/api/v1/team/agents").await;
-    assert_eq!(slugs(&list), ["dev"]);
+    assert_eq!(specialized_slugs(&list), ["dev"]);
 }
 
 #[tokio::test]
@@ -372,7 +399,7 @@ async fn an_agent_of_another_organization_is_a_404_not_a_403() {
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let (_, list) = mine.get("/api/v1/team/agents").await;
-    assert!(slugs(&list).is_empty());
+    assert!(specialized_slugs(&list).is_empty());
     let (_, untouched) = theirs.get(&path).await;
     assert_eq!(untouched["name"], "Dev");
 }
@@ -539,4 +566,465 @@ async fn an_agent_caller_cannot_read_or_restore_the_history() {
         .post(&format!("{path}/revisions/1/restore"), json!({}))
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+fn generalists(list: &Value) -> Vec<&Value> {
+    list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["generalist"] == true)
+        .collect()
+}
+
+#[tokio::test]
+async fn archiving_the_generalist_is_a_409_generalist_required() {
+    let Some(fixture) = fixture(None).await else {
+        return;
+    };
+    let (_, list) = fixture.get("/api/v1/team/agents").await;
+    let id = generalists(&list)[0]["id"].as_str().unwrap().to_owned();
+    let path = format!("/api/v1/team/agents/{id}");
+
+    let (status, refused) = fixture.patch(&path, json!({"archived": true})).await;
+
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(refused["code"], "generalist_required");
+    let archived: bool = sqlx::query_scalar("SELECT archived FROM agents WHERE id = $1")
+        .bind(Uuid::parse_str(&id).unwrap())
+        .fetch_one(&fixture.pool)
+        .await
+        .unwrap();
+    assert!(!archived);
+    let (status, paused) = fixture
+        .patch(
+            &path,
+            json!({"paused": true, "instructions": "Tu réponds en anglais."}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(paused["paused"], true);
+    assert_eq!(paused["generalist"], true);
+}
+
+#[tokio::test]
+async fn the_agent_list_shows_one_generalist_however_often_it_is_read() {
+    let Some(fixture) = fixture(None).await else {
+        return;
+    };
+
+    let (status, first) = fixture.get("/api/v1/team/agents").await;
+    let (_, second) = fixture.get("/api/v1/team/agents").await;
+
+    assert_eq!(status, StatusCode::OK);
+    let found = generalists(&first);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0]["name"], "Généraliste");
+    assert_eq!(found[0]["slug"], "generaliste");
+    assert_eq!(found[0]["repository_grants"], json!([]));
+    assert_eq!(generalists(&second).len(), 1);
+    assert_eq!(found[0]["id"], generalists(&second)[0]["id"]);
+    let (_, archived) = fixture.get("/api/v1/team/agents?archived=true").await;
+    assert!(generalists(&archived).is_empty());
+}
+
+fn template_slugs(list: &Value) -> Vec<&str> {
+    list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["slug"].as_str().unwrap())
+        .collect()
+}
+
+const TEMPLATE_FIELDS: [&str; 8] = [
+    "description",
+    "hue",
+    "instructions",
+    "name",
+    "role",
+    "skills",
+    "slug",
+    "suggested_model",
+];
+
+#[tokio::test]
+async fn a_member_reads_the_six_templates_which_carry_no_grant_or_secret() {
+    let Some(fixture) = fixture_with_roles(None, &[]).await else {
+        return;
+    };
+
+    let (status, list) = fixture.get("/api/v1/team/agent-templates").await;
+
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(
+        template_slugs(&list),
+        [
+            "audit-tests",
+            "optimisation-memoire-rust",
+            "devops",
+            "securite",
+            "relecture-pr",
+            "documentation",
+        ]
+    );
+    for template in list["items"].as_array().unwrap() {
+        let mut fields: Vec<&str> = template
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        fields.sort_unstable();
+        assert_eq!(fields, TEMPLATE_FIELDS, "{template}");
+        assert!(!template["instructions"].as_str().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn an_agent_caller_cannot_read_the_templates() {
+    let Some(fixture) = fixture(Some("matos-agent-writer")).await else {
+        return;
+    };
+
+    let (status, _) = fixture.get("/api/v1/team/agent-templates").await;
+
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn an_agent_created_from_a_template_has_no_repository_or_connector_grant() {
+    let Some(fixture) = fixture(None).await else {
+        return;
+    };
+    let (_, list) = fixture.get("/api/v1/team/agent-templates").await;
+    let template = &list["items"][0];
+
+    let (status, created) = fixture
+        .post(
+            "/api/v1/team/agents",
+            json!({
+                "slug": template["slug"],
+                "name": template["name"],
+                "role": template["role"],
+                "description": template["description"],
+                "model": template["suggested_model"],
+                "hue": template["hue"],
+                "instructions": template["instructions"],
+                "connector_grants": [],
+            }),
+        )
+        .await;
+
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["instructions"], template["instructions"]);
+    assert_eq!(created["model"], template["suggested_model"]);
+    assert_eq!(created["repository_grants"], json!([]));
+    assert_eq!(created["connector_grants"], json!([]));
+}
+
+#[tokio::test]
+async fn a_member_reads_and_replaces_the_memory_of_an_agent() {
+    let Some(fixture) = fixture(None).await else {
+        return;
+    };
+    let (_, created) = fixture
+        .post("/api/v1/team/agents", json!({"slug": "dev", "name": "Dev"}))
+        .await;
+    let path = format!(
+        "/api/v1/team/agents/{}/memory",
+        created["id"].as_str().unwrap()
+    );
+
+    let (status, empty) = fixture.get(&path).await;
+    assert_eq!(status, StatusCode::OK, "{empty}");
+    assert_eq!(
+        empty,
+        json!({"content": "", "updated_by": null, "updated_at": null})
+    );
+
+    let (status, saved) = fixture
+        .put(&path, json!({"content": "# Notes\n- Tests : `make test`"}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["content"], "# Notes\n- Tests : `make test`");
+    assert_eq!(saved["updated_by"], "user-1");
+    assert!(saved["updated_at"].is_string());
+    let (_, read) = fixture.get(&path).await;
+    assert_eq!(read, saved);
+
+    let (status, _) = fixture
+        .put(&path, json!({"content": "a".repeat(8001)}))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = fixture
+        .put(&path, json!({"content": "- jeton ghp_abcdef"}))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (_, unchanged) = fixture.get(&path).await;
+    assert_eq!(unchanged, saved);
+
+    let (status, _) = fixture
+        .get(&format!("/api/v1/team/agents/{}/memory", Uuid::now_v7()))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_member_who_may_not_manage_agents_or_an_agent_cannot_edit_a_memory() {
+    let Some(member) = fixture_with_roles(None, &[]).await else {
+        return;
+    };
+    let Some(agent) = fixture(Some("matos-agent-writer")).await else {
+        return;
+    };
+    let mut paths = Vec::new();
+    for caller in [&member, &agent] {
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO agents (id, organization_id, slug, name, created_by, created_at, updated_at)
+             VALUES ($1, $2, 'dev', 'Dev', 'test', now(), now())",
+        )
+        .bind(id)
+        .bind(caller.organization.id.0)
+        .execute(&caller.pool)
+        .await
+        .unwrap();
+        paths.push((id, format!("/api/v1/team/agents/{id}/memory")));
+    }
+
+    let (status, _) = member.get(&paths[0].1).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = member.put(&paths[0].1, json!({"content": "- a"})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = agent.put(&paths[1].1, json!({"content": "- a"})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let stored: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM agent_memories WHERE agent_id = ANY($1)")
+            .bind(vec![paths[0].0, paths[1].0])
+            .fetch_one(&member.pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, 0);
+}
+
+async fn insert_skill(fixture: &Fixture, slug: &str, content: &str) {
+    sqlx::query(
+        "INSERT INTO skills (id, organization_id, slug, name, description, content, source, created_by, created_at, updated_at)
+         VALUES ($1, $2, $3, $3, '', $4, 'manual', 'user-1', now(), now())",
+    )
+    .bind(Uuid::now_v7())
+    .bind(fixture.organization.id.0)
+    .bind(slug)
+    .bind(content)
+    .execute(&fixture.pool)
+    .await
+    .unwrap();
+}
+
+async fn skill_count(fixture: &Fixture) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM skills WHERE organization_id = $1")
+        .bind(fixture.organization.id.0)
+        .fetch_one(&fixture.pool)
+        .await
+        .unwrap()
+}
+
+async fn exported_agent(fixture: &Fixture) -> Value {
+    insert_skill(fixture, "iam", "Repère le SSO.").await;
+    let (_, created) = fixture
+        .post(
+            "/api/v1/team/agents",
+            json!({
+                "slug": "leads",
+                "name": "Leads",
+                "role": "Qualification",
+                "model": "claude-haiku-5-5",
+                "hue": 210,
+                "instructions": "Tu tries.",
+                "connector_grants": ["odoo"],
+                "repository_grants": ["acme/web"],
+            }),
+        )
+        .await;
+    let path = format!("/api/v1/team/agents/{}", created["id"].as_str().unwrap());
+    let (status, updated) = fixture
+        .patch(
+            &path,
+            json!({
+                "skills": ["iam"],
+                "config": {
+                    "providerKey": "01a2b3a4-4e2b-73e8-af40-5df419228c4a",
+                    "webAccess": true,
+                    "autonomy": "auto",
+                },
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    let (status, file) = fixture.get(&format!("{path}/export")).await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    file
+}
+
+#[tokio::test]
+async fn an_agent_travels_to_another_organization_with_its_skills() {
+    let Some(source) = fixture(None).await else {
+        return;
+    };
+    let Some(target) = fixture(None).await else {
+        return;
+    };
+
+    let file = exported_agent(&source).await;
+    assert_eq!(
+        file,
+        json!({
+            "format": "matos.agent",
+            "version": 1,
+            "agent": {
+                "slug": "leads",
+                "name": "Leads",
+                "role": "Qualification",
+                "description": "",
+                "model": "claude-haiku-5-5",
+                "hue": 210,
+                "instructions": "Tu tries.",
+                "settings": {"autonomy": "auto", "webAccess": true},
+            },
+            "skills": [
+                {"slug": "iam", "name": "iam", "description": "", "content": "Repère le SSO."},
+            ],
+            "connectors": ["odoo"],
+            "repositories": ["acme/web"],
+        })
+    );
+
+    let (status, imported) = target.post("/api/v1/team/agents/import", file).await;
+    assert_eq!(status, StatusCode::CREATED, "{imported}");
+    assert_eq!(imported["slug"], "leads");
+    assert_eq!(imported["paused"], true);
+    assert_eq!(imported["connector_grants"], json!([]));
+    assert_eq!(imported["repository_grants"], json!([]));
+    assert_eq!(imported["skills"], json!(["iam"]));
+    assert_eq!(
+        imported["config"],
+        json!({"autonomy": "ask", "webAccess": true})
+    );
+    assert_eq!(skill_count(&target).await, 1);
+
+    let path = format!("/api/v1/team/agents/{}", imported["id"].as_str().unwrap());
+    let (_, identity) = target.get(&format!("{path}/identity")).await;
+    assert_eq!(identity["status"], "pending");
+    let (_, history) = target.get(&format!("{path}/revisions")).await;
+    assert_eq!(history["items"][0]["changed"], "Import");
+}
+
+#[tokio::test]
+async fn importing_beside_the_original_adds_a_copy_and_changes_nothing_else() {
+    let Some(fixture) = fixture(None).await else {
+        return;
+    };
+    let file = exported_agent(&fixture).await;
+
+    let (status, copy) = fixture.post("/api/v1/team/agents/import", file).await;
+
+    assert_eq!(status, StatusCode::CREATED, "{copy}");
+    assert_eq!(copy["slug"], "leads-2");
+    assert_eq!(copy["name"], "Leads (2)");
+    assert_eq!(skill_count(&fixture).await, 1);
+    let (_, list) = fixture.get("/api/v1/team/agents").await;
+    let original = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|agent| agent["slug"] == "leads")
+        .unwrap();
+    assert_eq!(original["connector_grants"], json!(["odoo"]));
+    assert_eq!(original["paused"], false);
+}
+
+#[tokio::test]
+async fn a_refused_import_leaves_no_skill_behind() {
+    let Some(fixture) = fixture(None).await else {
+        return;
+    };
+    let file = |version: u32, hue: i16, skill: &str| {
+        json!({
+            "format": "matos.agent",
+            "version": version,
+            "agent": {"slug": "leads", "name": "Leads", "hue": hue},
+            "skills": [
+                {"slug": "iam", "name": "iam", "content": "Repère le SSO."},
+                {"slug": skill, "name": "other"},
+            ],
+        })
+    };
+
+    for refused in [
+        file(2, 0, "ok"),
+        file(1, 900, "ok"),
+        file(1, 0, "Not A Slug"),
+        json!({"nodes": [], "connections": {}}),
+    ] {
+        let (status, body) = fixture.post("/api/v1/team/agents/import", refused).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+
+    assert_eq!(skill_count(&fixture).await, 0);
+    let (_, list) = fixture.get("/api/v1/team/agents").await;
+    assert!(specialized_slugs(&list).is_empty());
+}
+
+#[tokio::test]
+async fn a_file_over_two_megabytes_is_imported() {
+    let Some(fixture) = fixture(None).await else {
+        return;
+    };
+    let skills: Vec<Value> = (0..30)
+        .map(|n| json!({"slug": format!("s-{n}"), "name": "s", "content": "a".repeat(100_000)}))
+        .collect();
+
+    let (status, body) = fixture
+        .post(
+            "/api/v1/team/agents/import",
+            json!({
+                "format": "matos.agent",
+                "version": 1,
+                "agent": {"slug": "big", "name": "Big"},
+                "skills": skills,
+            }),
+        )
+        .await;
+
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(skill_count(&fixture).await, 30);
+}
+
+#[tokio::test]
+async fn a_member_exports_but_cannot_import_and_another_organization_exports_nothing() {
+    let Some(admin) = fixture(None).await else {
+        return;
+    };
+    let Some(member) = fixture_with_roles(None, &[]).await else {
+        return;
+    };
+    let file = exported_agent(&admin).await;
+    let (_, list) = admin.get("/api/v1/team/agents").await;
+    let id = list["items"][0]["id"].as_str().unwrap();
+
+    let (imported, _) = member.post("/api/v1/team/agents/import", file).await;
+    let (elsewhere, _) = member
+        .get(&format!("/api/v1/team/agents/{id}/export"))
+        .await;
+    let (_, own) = member.get("/api/v1/team/agents").await;
+    let own = own["items"][0]["id"].as_str().unwrap();
+    let (exported, _) = member
+        .get(&format!("/api/v1/team/agents/{own}/export"))
+        .await;
+
+    assert_eq!(imported, StatusCode::FORBIDDEN);
+    assert_eq!(elsewhere, StatusCode::NOT_FOUND);
+    assert_eq!(exported, StatusCode::OK);
+    assert_eq!(skill_count(&member).await, 0);
 }

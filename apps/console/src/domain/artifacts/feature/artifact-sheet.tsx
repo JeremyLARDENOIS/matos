@@ -55,7 +55,7 @@ export function ArtifactSheet({ artifact, onClose }: Props) {
 								<Link
 									to="/artifacts/$artifactId"
 									params={{ artifactId: artifact.id }}
-									className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+									className="inline-flex items-center gap-1 font-medium text-primary-ink hover:underline"
 								>
 									<Maximize2 aria-hidden="true" className="size-3.5" />
 									Ouvrir en pleine page
@@ -64,7 +64,7 @@ export function ArtifactSheet({ artifact, onClose }: Props) {
 									<Link
 										to="/tasks/$taskId"
 										params={{ taskId: artifact.card_id }}
-										className="min-w-0 truncate text-primary hover:underline"
+										className="min-w-0 truncate text-primary-ink hover:underline"
 									>
 										{artifact.card_title ?? 'Voir la tâche'}
 									</Link>

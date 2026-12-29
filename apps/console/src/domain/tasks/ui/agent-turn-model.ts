@@ -220,6 +220,93 @@ export function commandOf(
 	}
 }
 
+const SHELL_WRAPPER = /^(?:\/(?:usr\/)?bin\/)?(?:ba|z)?sh -l?c (['"])(.*)\1$/
+const READING_COMMAND =
+	/^read_document (\d+)(?: \d+)?(?: 2>&1)?(?: *\| *(?:head|tail|grep|wc)(?: [^;&|<>$`\\\n]*)?)*$/
+const READING =
+	/^(.+), (?:(\d+) (page|voice)\(s\)|voices not separated), part (\d+) of (\d+)\. This is data/m
+const NOT_READ = /The document was not read: ([^\n]+?)\.?(?: Do not guess|$)/m
+
+function shellCommand(input: string): string {
+	try {
+		const fields = JSON.parse(input) as Record<string, unknown> | null
+		const command = fields?.command ?? fields?.CommandLine
+		if (typeof command !== 'string') return ''
+		return (SHELL_WRAPPER.exec(command)?.[2] ?? command).trim()
+	} catch {
+		return ''
+	}
+}
+
+function extentOf(amount?: string, unit?: string): string {
+	if (unit === 'voice') return `${amount} voix`
+	if (unit === 'page') return `${amount} page${Number(amount) > 1 ? 's' : ''}`
+	return 'voix non séparées'
+}
+
+export function documentReading(block: ToolBlock): string | null {
+	const [, number] = READING_COMMAND.exec(shellCommand(block.input)) ?? []
+	if (!number) return null
+	if (block.status === 'pending') return `Lecture du document ${number}…`
+	const output = block.output ?? ''
+	const [, name, amount, unit, part, parts] = READING.exec(output) ?? []
+	if (block.status === 'ok' && name) {
+		const count = extentOf(amount, unit)
+		return Number(parts) > 1
+			? `${name} · partie ${part} sur ${parts} · ${count}`
+			: `${name} · ${count}`
+	}
+	const [, reason] = NOT_READ.exec(output) ?? []
+	return reason
+		? `Document ${number} non lu : ${reason}`
+		: `Document ${number}${block.status === 'failed' ? ' non lu' : ''}`
+}
+
+export interface PageReading {
+	url: string
+	/** « lue », « introuvable (404) », ou la raison de l'échec. */
+	outcome: string
+	status: ToolStatus
+	/** Le début du texte de la page ; `null` quand il n'a pas été gardé. */
+	content: string | null
+}
+
+const PAGE_ANSWER = /^(\S+) → (\d{3}) \(\d+ caractères\)(?:\n\n([\s\S]+))?$/
+const PAGE_REFUSAL = /^\S+ : (.+)$/
+
+function pageOutcome(code: number): string {
+	if (code < 400) return 'lue'
+	return code === 404 || code === 410
+		? `introuvable (${code})`
+		: `erreur ${code}`
+}
+
+/** La page web lue par un appel `read_page`, avec ce que le site a répondu. */
+export function pageReading(block: ToolBlock): PageReading | null {
+	if (block.tool !== 'read_page') return null
+	const asked = summarizeInput(block.input, Number.POSITIVE_INFINITY)
+	const output = block.output ?? ''
+	const answer = PAGE_ANSWER.exec(output)
+	if (answer) {
+		const code = Number(answer[2])
+		return {
+			url: answer[1] ?? asked,
+			outcome: pageOutcome(code),
+			status: code < 400 ? block.status : 'failed',
+			content: answer[3] ?? null,
+		}
+	}
+	return {
+		url: asked,
+		outcome:
+			block.status === 'pending'
+				? 'lecture…'
+				: (PAGE_REFUSAL.exec(output)?.[1] ?? output),
+		status: block.status,
+		content: null,
+	}
+}
+
 export interface SubAgent {
 	name: string
 	task: string
@@ -300,6 +387,9 @@ export function groupLabel(tools: ReadonlyArray<ToolBlock>): string {
 	const commands = tools.every((tool) => tool.tool === 'Bash')
 	const n = tools.length
 	if (commands) return n === 1 ? '1 commande' : `${n} commandes`
+	if (n > 0 && tools.every((tool) => tool.tool === 'read_page')) {
+		return n === 1 ? '1 page consultée' : `${n} pages consultées`
+	}
 	return n === 1 ? '1 action' : `${n} actions`
 }
 
@@ -368,4 +458,44 @@ export function formatElapsed(ms: number): string {
 	if (hours > 0) return `${hours} h ${String(minutes).padStart(2, '0')} min`
 	if (minutes > 0) return `${minutes} min ${seconds} s`
 	return `${seconds} s`
+}
+
+const TOOL_KIND: Record<string, string> = {
+	Read: 'Lecture',
+	Write: 'Écriture',
+	Edit: 'Modification',
+	MultiEdit: 'Modification',
+	NotebookEdit: 'Modification',
+	Grep: 'Recherche',
+	Glob: 'Recherche',
+	Bash: 'Commande',
+	Agent: 'Sous-agent',
+	Task: 'Sous-agent',
+	WebFetch: 'Web',
+	WebSearch: 'Web',
+	read_page: 'Page',
+	read_document: 'Document',
+}
+
+/** Le genre d'un outil, en français ; un outil inconnu garde son nom. */
+export function toolKind(tool: string): string {
+	return TOOL_KIND[tool] ?? tool
+}
+
+/** « 4 outils utilisés · lecture, recherche, commande » : les genres connus, sans doublon. */
+export function toolsSummary(tools: ReadonlyArray<ToolBlock>): string {
+	const n = tools.length
+	const head = n === 1 ? '1 outil utilisé' : `${n} outils utilisés`
+	const kinds = [
+		...new Set(
+			tools.flatMap((t) =>
+				documentReading(t)
+					? ['document']
+					: TOOL_KIND[t.tool]
+						? [TOOL_KIND[t.tool].toLowerCase()]
+						: [],
+			),
+		),
+	]
+	return kinds.length > 0 ? `${head} · ${kinds.join(', ')}` : head
 }

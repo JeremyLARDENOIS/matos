@@ -1,4 +1,5 @@
 pub mod cancel;
+pub mod checkpoints;
 pub mod close_session;
 pub mod events;
 pub mod get_run;
@@ -27,6 +28,8 @@ pub fn router() -> Router<AppState> {
         .typed_get(get_run::handler)
         .typed_get(timeline::handler)
         .typed_get(events::handler)
+        .typed_get(checkpoints::list_handler)
+        .typed_get(checkpoints::get_handler)
         .typed_post(cancel::handler)
         .typed_get(list_runners::handler)
         .typed_get(list_sessions::handler)

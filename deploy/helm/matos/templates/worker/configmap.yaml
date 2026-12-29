@@ -7,6 +7,7 @@ metadata:
     {{- include "matos.labels" (dict "root" . "component" "worker") | nindent 4 }}
 data:
   DATABASE_MAX_CONNECTIONS: {{ .Values.config.databaseMaxConnections | quote }}
+  HEALTH_PORT: {{ .Values.worker.healthPort | quote }}
   IGGY_ADDRESS: {{ .Values.config.iggy.address | quote }}
   IGGY_STREAM: {{ .Values.config.iggy.stream | quote }}
   IGGY_PARTITIONS: {{ .Values.config.iggy.partitions | quote }}
@@ -26,22 +27,30 @@ data:
   {{- with .Values.worker.consoleUrl }}
   CONSOLE_URL: {{ . | quote }}
   {{- end }}
+  {{- with .Values.worker.notifications.emailFrom }}
+  NOTIFY_EMAIL_FROM: {{ . | quote }}
+  {{- end }}
   {{- if .Values.executor.enabled }}
   EXECUTOR_NAMESPACE: {{ .Values.executor.namespace | quote }}
   EXECUTOR_IMAGE: {{ include "matos.image" (dict "root" . "component" "executor" "values" .Values.executor) | quote }}
-  {{- with .Values.executor.codexImage }}
-  EXECUTOR_CODEX_IMAGE: {{ . | quote }}
-  {{- end }}
-  {{- with .Values.executor.antigravityImage }}
-  EXECUTOR_ANTIGRAVITY_IMAGE: {{ . | quote }}
-  {{- end }}
-  {{- with .Values.executor.mistralVibeImage }}
-  EXECUTOR_MISTRAL_VIBE_IMAGE: {{ . | quote }}
-  {{- end }}
+  EXECUTOR_CODEX_IMAGE: {{ include "matos.harnessImage" (dict "root" . "component" "executor-codex" "override" .Values.executor.codexImage) | quote }}
+  EXECUTOR_ANTIGRAVITY_IMAGE: {{ include "matos.harnessImage" (dict "root" . "component" "executor-antigravity" "override" .Values.executor.antigravityImage) | quote }}
+  EXECUTOR_MISTRAL_VIBE_IMAGE: {{ include "matos.harnessImage" (dict "root" . "component" "executor-mistral-vibe" "override" .Values.executor.mistralVibeImage) | quote }}
   EXECUTOR_PROXY_URL: {{ include "matos.egressProxyUrl" . | quote }}
   EXECUTOR_MAX_TURNS: {{ .Values.executor.maxTurns | quote }}
   EXECUTOR_DEADLINE_SECS: {{ .Values.executor.deadlineSeconds | quote }}
   EXECUTOR_CONCURRENCY: {{ .Values.executor.concurrency | quote }}
+  EXECUTOR_CPU_LIMIT: {{ .Values.executor.limits.cpu | quote }}
+  EXECUTOR_MEMORY_LIMIT: {{ .Values.executor.limits.memory | quote }}
+  EXECUTOR_STORAGE_LIMIT: {{ .Values.executor.limits.ephemeralStorage | quote }}
+  EXECUTOR_WORKSPACE_SIZE: {{ .Values.executor.volumes.workspace | quote }}
+  EXECUTOR_TMP_SIZE: {{ .Values.executor.volumes.tmp | quote }}
+  {{- with .Values.executor.cache.storageClass }}
+  EXECUTOR_CACHE_STORAGE_CLASS: {{ . | quote }}
+  EXECUTOR_CACHE_SIZE: {{ $.Values.executor.cache.size | quote }}
+  EXECUTOR_CACHE_SLOTS: {{ $.Values.executor.cache.slots | quote }}
+  EXECUTOR_CACHE_BIND_TIMEOUT_SECS: {{ $.Values.executor.cache.bindTimeoutSeconds | quote }}
+  {{- end }}
   {{- end }}
   {{- include "matos.githubBases" . | nindent 2 }}
   INTEGRATIONS_ALLOW_INSECURE_HTTP: {{ .Values.config.integrations.allowInsecureHttp | quote }}

@@ -8,6 +8,11 @@ import {
 } from '@tanstack/react-query'
 import { tanstackApi } from '#/api'
 import type { Schemas } from '#/api/api.client'
+import {
+	idempotencyKeyOf,
+	useIdempotentMutation,
+	withIdempotencyKey,
+} from '#/api/idempotency'
 import { invalidateApprovals } from '#/domain/approvals/hooks/use-approvals'
 import { optimistic } from '#/lib/optimistic'
 
@@ -15,6 +20,7 @@ export type PendingComment = Schemas.CommentResponse & {
 	pending?: boolean
 	failed?: boolean
 	interrupt?: boolean
+	idempotencyKey?: string
 }
 
 const CARDS_ID = '/api/v1/cards'
@@ -204,7 +210,7 @@ interface CommentContext {
 export function useCommentCard() {
 	const client = useQueryClient()
 	const post = tanstackApi.mutation('post', '/api/v1/cards/{card_id}/comments')
-	return useMutation({
+	return useIdempotentMutation({
 		...post.mutationOptions,
 		onMutate: async (vars): Promise<CommentContext> => {
 			const tempId = tempIdentifier()
@@ -216,6 +222,7 @@ export function useCommentCard() {
 				created_at: new Date().toISOString(),
 				pending: true,
 				...(vars.body.interrupt ? { interrupt: true } : {}),
+				idempotencyKey: idempotencyKeyOf(vars),
 			}
 			await threadOptimistic<typeof vars>(client, vars.path.card_id, (c) => [
 				...c,
@@ -252,16 +259,21 @@ export function useRetryComment() {
 		mutationFn: ({ cardId, tempId }) => {
 			const entry = findComment(client, cardId, tempId)
 			if (!entry) throw new Error('comment_not_found')
-			return post.mutationOptions.mutationFn({
-				path: { card_id: cardId },
-				body: {
-					body: entry.body,
-					...(entry.interrupt ? { interrupt: true } : {}),
-					...((entry.attachments?.length ?? 0) > 0
-						? { attachment_ids: (entry.attachments ?? []).map((a) => a.id) }
-						: {}),
-				},
-			})
+			return post.mutationOptions.mutationFn(
+				withIdempotencyKey(
+					{
+						path: { card_id: cardId },
+						body: {
+							body: entry.body,
+							...(entry.interrupt ? { interrupt: true } : {}),
+							...((entry.attachments?.length ?? 0) > 0
+								? { attachment_ids: (entry.attachments ?? []).map((a) => a.id) }
+								: {}),
+						},
+					},
+					entry.idempotencyKey ?? crypto.randomUUID(),
+				),
+			)
 		},
 		onMutate: async (vars) => {
 			if (!findComment(client, vars.cardId, vars.tempId)?.failed) {

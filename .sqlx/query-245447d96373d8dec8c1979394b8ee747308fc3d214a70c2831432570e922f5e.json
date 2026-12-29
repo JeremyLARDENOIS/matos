@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT b.agent_id AS \"agent_id!\", budget_spend(b.organization_id, b.agent_id, $2) AS \"spent!\"\n            FROM budgets b\n            WHERE b.organization_id = $1 AND b.agent_id IS NOT NULL\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "agent_id!",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "spent!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      true,
+      null
+    ]
+  },
+  "hash": "245447d96373d8dec8c1979394b8ee747308fc3d214a70c2831432570e922f5e"
+}

@@ -2,7 +2,7 @@ import { Pencil } from 'lucide-react'
 import { useState } from 'react'
 
 const HEADING =
-	'm-0 min-w-0 flex-1 text-[22px] leading-snug font-semibold tracking-[-0.01em] text-balance'
+	'm-0 min-w-0 flex-1 text-[28px] leading-tight font-semibold tracking-[-0.035em] text-balance'
 
 interface Props {
 	title: string
@@ -33,7 +33,7 @@ export function EditableTitle({ title, pending = false, onSave }: Props) {
 					<span>{title}</span>
 					<Pencil
 						aria-hidden="true"
-						className="mt-2 size-3.5 shrink-0 text-muted-foreground opacity-0 group-hover/title:opacity-100 group-focus-visible/title:opacity-100"
+						className="mt-3 size-3.5 shrink-0 text-muted-foreground opacity-0 group-hover/title:opacity-100 group-focus-visible/title:opacity-100"
 					/>
 				</button>
 			</h1>
@@ -52,7 +52,7 @@ export function EditableTitle({ title, pending = false, onSave }: Props) {
 					if (event.key === 'Enter') event.currentTarget.blur()
 					if (event.key === 'Escape') setDraft(null)
 				}}
-				className="w-full rounded-md border border-primary bg-background px-1.5 text-[22px] leading-snug font-semibold outline-none"
+				className="w-full rounded-md border border-primary bg-background px-1.5 text-[28px] leading-tight font-semibold tracking-[-0.035em] outline-none"
 			/>
 		</h1>
 	)

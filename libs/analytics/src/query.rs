@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use arrow_array::{
     Array, ArrayRef, Float64Array, Int64Array, RecordBatch, StringArray, TimestampMicrosecondArray,
     UInt64Array,
@@ -41,16 +43,20 @@ impl DataFusionAnalytics {
         sql: &str,
         extra: Vec<ScalarValue>,
     ) -> Result<Vec<RecordBatch>, AnalyticsError> {
-        let directory = self.dataset.organization_dir(organization_id);
-        if !directory.is_dir() {
+        let store = self.dataset.store();
+        let listing = store
+            .list_with_delimiter(Some(&self.dataset.organization_path(organization_id)))
+            .await?;
+        if listing.objects.is_empty() && listing.common_prefixes.is_empty() {
             return Ok(Vec::new());
         }
         let schema = schema::schema();
         let context = SessionContext::new();
+        context.register_object_store(self.dataset.store_url()?.as_ref(), Arc::clone(store));
         context
             .register_parquet(
                 "raw",
-                directory.to_string_lossy().as_ref(),
+                &self.dataset.organization_url(organization_id),
                 ParquetReadOptions::default().schema(&schema),
             )
             .await?;
@@ -243,7 +249,7 @@ mod tests {
         }
 
         fn dataset(&self) -> Dataset {
-            Dataset::parse(self.0.to_str().unwrap()).unwrap()
+            Dataset::parse(self.0.to_str().unwrap(), None).unwrap()
         }
     }
 
@@ -342,7 +348,7 @@ mod tests {
         }
     }
 
-    fn seed(fixture: &Fixture) -> Vec<EventEnvelope> {
+    async fn seed(fixture: &Fixture) -> Vec<EventEnvelope> {
         let org = fixture.org;
         let (run_a, run_b) = (Uuid::now_v7(), Uuid::now_v7());
         let events = vec![
@@ -399,14 +405,14 @@ mod tests {
                 at(11, 9),
             ),
         ];
-        fixture.writer.write(&records(&events)).unwrap();
+        fixture.writer.write(&records(&events)).await.unwrap();
         events
     }
 
     #[tokio::test]
     async fn costs_by_agent_sum_the_steps() {
         let fixture = fixture();
-        seed(&fixture);
+        seed(&fixture).await;
 
         let rows = fixture
             .analytics
@@ -440,7 +446,7 @@ mod tests {
     #[tokio::test]
     async fn costs_by_user_join_the_queued_event() {
         let fixture = fixture();
-        seed(&fixture);
+        seed(&fixture).await;
 
         let rows = fixture
             .analytics
@@ -458,7 +464,7 @@ mod tests {
     #[tokio::test]
     async fn costs_by_model_and_by_day() {
         let fixture = fixture();
-        seed(&fixture);
+        seed(&fixture).await;
 
         let by_model = fixture
             .analytics
@@ -486,9 +492,9 @@ mod tests {
     #[tokio::test]
     async fn duplicated_events_count_once() {
         let fixture = fixture();
-        let events = seed(&fixture);
-        fixture.writer.write(&records(&events)).unwrap();
-        fixture.writer.write(&records(&events[2..3])).unwrap();
+        let events = seed(&fixture).await;
+        fixture.writer.write(&records(&events)).await.unwrap();
+        fixture.writer.write(&records(&events[2..3])).await.unwrap();
 
         let rows = fixture
             .analytics
@@ -503,7 +509,7 @@ mod tests {
     #[tokio::test]
     async fn the_window_bounds_the_steps() {
         let fixture = fixture();
-        seed(&fixture);
+        seed(&fixture).await;
 
         let rows = fixture
             .analytics
@@ -525,7 +531,7 @@ mod tests {
     #[tokio::test]
     async fn another_organization_sees_nothing() {
         let fixture = fixture();
-        seed(&fixture);
+        seed(&fixture).await;
         let other = Uuid::now_v7();
         let other_event = step(
             other,
@@ -538,7 +544,11 @@ mod tests {
             1,
             at(10, 9),
         );
-        fixture.writer.write(&records(&[other_event])).unwrap();
+        fixture
+            .writer
+            .write(&records(&[other_event]))
+            .await
+            .unwrap();
 
         let rows = fixture
             .analytics
@@ -566,7 +576,7 @@ mod tests {
     #[tokio::test]
     async fn agents_report_last_activity_and_windowed_totals() {
         let fixture = fixture();
-        seed(&fixture);
+        seed(&fixture).await;
         let old = step(
             fixture.org,
             Uuid::now_v7(),
@@ -578,7 +588,7 @@ mod tests {
             5,
             at(2, 9),
         );
-        fixture.writer.write(&records(&[old])).unwrap();
+        fixture.writer.write(&records(&[old])).await.unwrap();
 
         let rows = fixture
             .analytics
@@ -604,18 +614,171 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_writer_lays_out_hive_partitions() {
+    #[tokio::test]
+    async fn the_writer_lays_out_hive_partitions() {
         let fixture = fixture();
-        seed(&fixture);
-        let org_dir = fixture.scratch.dataset().organization_dir(fixture.org);
-        assert!(org_dir.join("date=2026-10-10").is_dir());
-        assert!(org_dir.join("date=2026-10-11").is_dir());
-        let files: Vec<_> = std::fs::read_dir(org_dir.join("date=2026-10-10"))
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        seed(&fixture).await;
+        let dataset = fixture.scratch.dataset();
+        let org_dir = dataset.organization_path(fixture.org);
+        let listing = dataset
+            .store()
+            .list_with_delimiter(Some(&org_dir))
+            .await
+            .unwrap();
+        let days: Vec<_> = listing
+            .common_prefixes
+            .iter()
+            .map(|p| p.parts().next_back().unwrap().as_ref().to_owned())
             .collect();
+        assert_eq!(days, vec!["date=2026-10-10", "date=2026-10-11"]);
+        let files = dataset
+            .store()
+            .list_with_delimiter(Some(&dataset.partition_path(
+                fixture.org,
+                chrono::NaiveDate::from_ymd_opt(2026, 10, 10).unwrap(),
+            )))
+            .await
+            .unwrap()
+            .objects;
         assert_eq!(files.len(), 1);
-        assert!(files[0].starts_with("part-") && files[0].ends_with(".parquet"));
+        let name = files[0].location.filename().unwrap();
+        assert!(name.starts_with("part-") && name.ends_with(".parquet"));
+        assert!(!name.starts_with('.'));
+    }
+
+    async fn summary(analytics: &DataFusionAnalytics, org: Uuid) -> Vec<Vec<CostRow>> {
+        let mut all = Vec::new();
+        for by in [
+            CostDimension::Agent,
+            CostDimension::User,
+            CostDimension::Model,
+            CostDimension::Day,
+        ] {
+            all.push(analytics.costs(&query(org, by)).await.unwrap());
+        }
+        all
+    }
+
+    async fn assert_same_as_local(dataset: Dataset) {
+        let local = fixture();
+        seed(&local).await;
+        let expected = summary(&local.analytics, local.org).await;
+
+        let writer = ParquetEventWriter::new(dataset.clone());
+        let analytics = DataFusionAnalytics::new(dataset);
+        let org = local.org;
+        let (run_a, run_b) = (Uuid::now_v7(), Uuid::now_v7());
+        let events = vec![
+            queued(org, run_a, "alice", at(10, 8)),
+            step(
+                org,
+                run_a,
+                0,
+                "extractor",
+                "qwen",
+                (100, 10),
+                500,
+                100,
+                at(10, 9),
+            ),
+            step(
+                org,
+                run_a,
+                1,
+                "writer",
+                "qwen",
+                (50, 5),
+                250,
+                300,
+                at(10, 10),
+            ),
+            queued(org, run_b, "bob", at(11, 8)),
+            step(
+                org,
+                run_b,
+                0,
+                "extractor",
+                "gpt",
+                (200, 20),
+                1000,
+                200,
+                at(11, 9),
+            ),
+        ];
+        let files = writer.write(&records(&events)).await.unwrap();
+        assert_eq!(files.len(), 2);
+
+        let got = summary(&analytics, org).await;
+        assert_eq!(got[0], expected[0]);
+        assert_eq!(got[1], expected[1]);
+        assert_eq!(got[2], expected[2]);
+        assert_eq!(got[3], expected[3]);
+        assert!(
+            summary(&analytics, Uuid::now_v7())
+                .await
+                .iter()
+                .all(Vec::is_empty)
+        );
+    }
+
+    #[tokio::test]
+    async fn an_in_memory_store_reads_back_like_a_local_directory() {
+        let dataset = Dataset::from_store(
+            Arc::new(object_store_datafusion::memory::InMemory::new()),
+            "memory://analytics-test",
+            "analytics",
+        );
+        assert_same_as_local(dataset).await;
+    }
+
+    #[tokio::test]
+    async fn an_organization_without_files_returns_no_rows() {
+        let dataset = Dataset::from_store(
+            Arc::new(object_store_datafusion::memory::InMemory::new()),
+            "memory://analytics-empty",
+            "",
+        );
+        let analytics = DataFusionAnalytics::new(dataset);
+        assert!(
+            analytics
+                .costs(&query(Uuid::now_v7(), CostDimension::Agent))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let local = fixture();
+        assert!(
+            local
+                .analytics
+                .costs(&query(local.org, CostDimension::Agent))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn the_local_s3_reads_back_like_a_local_directory() {
+        let (Ok(endpoint), Ok(access_key), Ok(secret_key), Ok(bucket)) = (
+            std::env::var("S3_ENDPOINT"),
+            std::env::var("S3_ACCESS_KEY"),
+            std::env::var("S3_SECRET_KEY"),
+            std::env::var("S3_BUCKET"),
+        ) else {
+            return;
+        };
+        let settings = matos_args::S3Settings {
+            endpoint,
+            bucket: bucket.clone(),
+            access_key,
+            secret_key,
+            region: std::env::var("S3_REGION").unwrap_or_else(|_| "us-east-1".into()),
+        };
+        let dataset = Dataset::parse(
+            &format!("s3://{bucket}/analytics-tests/{}", Uuid::now_v7()),
+            Some(&settings),
+        )
+        .unwrap();
+        assert_same_as_local(dataset).await;
     }
 }

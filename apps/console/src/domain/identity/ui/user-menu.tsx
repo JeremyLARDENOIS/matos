@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
-import { LogOut, Monitor, Moon, Sun } from 'lucide-react'
+import { KeyRound, LogOut, Monitor, Moon, Sun } from 'lucide-react'
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -10,7 +10,6 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from '#/components/ui/dropdown-menu'
-import { HumanAvatar } from '#/domain/dashboard/ui/avatars'
 import { UserBadge } from '#/domain/identity/ui/user-badge'
 import { parseThemePreference, type ThemePreference } from '#/lib/theme'
 import { cn } from '#/lib/utils'
@@ -29,12 +28,14 @@ interface Props {
 	displayName: string
 	email?: string
 	organizationName: string
-	label?: string
+	/** Rôle affiché sous le nom, par exemple « Admin ». */
+	roleLabel?: string
 	compact?: boolean
 	theme: ThemePreference
 	onThemeChange: (theme: ThemePreference) => void
 	/** Absent sans connexion : il n'y a pas de session à fermer. */
 	onSignOut?: () => void
+	onOpenProviderKeys?: () => void
 }
 
 export function initials(name: string): string {
@@ -50,26 +51,42 @@ export function UserMenu({
 	displayName,
 	email,
 	organizationName,
-	label = 'Board',
+	roleLabel,
 	compact = false,
 	theme,
 	onThemeChange,
 	onSignOut,
+	onOpenProviderKeys,
 }: Props) {
+	const subtitle = [roleLabel, organizationName].filter(Boolean).join(' · ')
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger
 				aria-label={`Compte de ${displayName}`}
 				title={compact ? displayName : undefined}
 				className={cn(
-					'flex h-7 min-w-0 items-center gap-2 rounded-[6px] text-left text-muted-foreground transition-colors duration-150 data-[state=open]:bg-secondary',
-					'focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring',
+					'flex min-w-0 items-center gap-2.5 rounded-lg text-left transition-colors duration-150 data-[state=open]:bg-rail-accent/60',
+					'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
 					compact ? 'justify-center' : 'flex-1',
 				)}
 			>
-				<HumanAvatar initials="BO" size={22} />
+				<span
+					aria-hidden="true"
+					className="grid size-8 shrink-0 place-items-center rounded-full bg-rail-accent text-xs font-semibold text-foreground"
+				>
+					{initials(displayName)}
+				</span>
 				{compact ? null : (
-					<span className="min-w-0 flex-1 truncate text-xs">{label}</span>
+					<span className="min-w-0 flex-1">
+						<span className="block truncate text-[13px] font-semibold text-foreground">
+							{displayName}
+						</span>
+						{subtitle ? (
+							<span className="block truncate text-xs text-muted-foreground">
+								{subtitle}
+							</span>
+						) : null}
+					</span>
 				)}
 			</DropdownMenuTrigger>
 			<DropdownMenuContent
@@ -99,6 +116,15 @@ export function UserMenu({
 						</DropdownMenuRadioItem>
 					))}
 				</DropdownMenuRadioGroup>
+				{onOpenProviderKeys ? (
+					<>
+						<DropdownMenuSeparator />
+						<DropdownMenuItem onSelect={onOpenProviderKeys}>
+							<KeyRound aria-hidden="true" />
+							Mes clés LLM
+						</DropdownMenuItem>
+					</>
+				) : null}
 				{onSignOut ? (
 					<>
 						<DropdownMenuSeparator />

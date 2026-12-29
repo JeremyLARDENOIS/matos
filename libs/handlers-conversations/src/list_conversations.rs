@@ -19,9 +19,9 @@ use crate::{
     ),
     security(("bearer_auth" = []))
 )]
-pub async fn handler<R, H, X>(
+pub async fn handler<R, H, X, D>(
     _: ConversationsPath,
-    State(state): State<ConversationsState<R, H, X>>,
+    State(state): State<ConversationsState<R, H, X, D>>,
     Extension(caller): Extension<Caller>,
 ) -> Result<Json<ConversationListResponse>, ApiError> {
     let conversations = state.usecase.list_conversations(caller.subject()).await?;

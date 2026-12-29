@@ -1,0 +1,167 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT r.id, r.organization_id, r.transcript_id, r.card_id, r.repository, r.base_branch, r.extra_repositories, r.initiated_by, r.status, r.pipeline,\n                   r.failure, r.paused_reason, r.created_at, r.started_at, r.finished_at, r.trace_id, r.models, COALESCE(t.title, c.title) AS title,\n                   COALESCE(t.repository, p.repository) AS \"repository_hint?\",\n                   COALESCE(t.client_id, c.client_id) AS \"client_id?\", cl.name AS \"client_name?\",\n                   COALESCE(t.project_id, c.project_id) AS \"project_id?\", p.name AS \"project_name?\",\n                   atk.agent_id AS \"agent_id?\", ag.name AS \"agent_name?\"\n            FROM runs r\n            LEFT JOIN transcripts t ON t.id = r.transcript_id\n            LEFT JOIN cards c ON c.id = r.card_id\n            LEFT JOIN projects p ON p.id = COALESCE(t.project_id, c.project_id)\n            LEFT JOIN clients cl ON cl.id = COALESCE(t.client_id, c.client_id)\n            LEFT JOIN agent_tasks atk ON atk.run_id = r.id\n            LEFT JOIN agents ag ON ag.id = atk.agent_id\n            WHERE r.organization_id = $1 AND r.id = $2\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "organization_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "transcript_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 3,
+        "name": "card_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 4,
+        "name": "repository",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "base_branch",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "extra_repositories",
+        "type_info": "TextArray"
+      },
+      {
+        "ordinal": 7,
+        "name": "initiated_by",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "status",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "pipeline",
+        "type_info": "TextArray"
+      },
+      {
+        "ordinal": 10,
+        "name": "failure",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 11,
+        "name": "paused_reason",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 12,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 13,
+        "name": "started_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 14,
+        "name": "finished_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 15,
+        "name": "trace_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 16,
+        "name": "models",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 17,
+        "name": "title",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 18,
+        "name": "repository_hint?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 19,
+        "name": "client_id?",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 20,
+        "name": "client_name?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 21,
+        "name": "project_id?",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 22,
+        "name": "project_name?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 23,
+        "name": "agent_id?",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 24,
+        "name": "agent_name?",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      null,
+      null,
+      null,
+      false,
+      null,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "341072f87c99c9bd7440418bdb1b935a3b2547f2ae4c2d8e14adbeb740a555cf"
+}

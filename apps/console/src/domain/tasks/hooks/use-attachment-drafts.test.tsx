@@ -45,6 +45,28 @@ describe('useAttachmentDrafts', () => {
 		expect(result.current.drafts[0]?.preview).toBe('blob:preview-1')
 	})
 
+	it('keeps the files that hold a text when it is asked to, and says so', async () => {
+		mockApi({ 'POST /api/v1/attachments': stored('att-1', 'devis.pdf') })
+		const { result } = renderHook(() => useAttachmentDrafts('readable'), {
+			wrapper,
+		})
+		act(() =>
+			result.current.add([
+				file('a.png'),
+				file('devis.pdf', 'application/pdf'),
+				file('point.m4a', ''),
+			]),
+		)
+		expect(result.current.drafts.map((draft) => draft.name)).toEqual([
+			'devis.pdf',
+			'point.m4a',
+		])
+		expect(result.current.notice).toBe(
+			'Une conversation accepte les PDF, les fichiers audio et les vidéos MP4 ou WebM.',
+		)
+		await waitFor(() => expect(result.current.ids).toHaveLength(2))
+	})
+
 	it('deletes a stored file when it is removed', async () => {
 		const fetchMock = mockApi({
 			'POST /api/v1/attachments': stored('att-1', 'a.png'),
@@ -95,7 +117,7 @@ describe('useAttachmentDrafts', () => {
 		act(() => result.current.add([file('a.gif', 'image/gif')]))
 		await waitFor(() =>
 			expect(result.current.drafts[0]?.message).toBe(
-				'Format non pris en charge : PDF, PNG, JPEG ou WebP.',
+				'Format non pris en charge : PDF, PNG, JPEG, WebP, MP3, M4A, WAV, OGG, AAC, MP4 ou WebM.',
 			),
 		)
 		expect(result.current.ids).toEqual([])

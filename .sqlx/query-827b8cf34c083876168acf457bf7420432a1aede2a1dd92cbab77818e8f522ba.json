@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT r.id\n            FROM runs r\n            LEFT JOIN agent_tasks t ON t.run_id = r.id\n            WHERE r.organization_id = $1\n              AND r.status = 'paused'\n              AND r.paused_reason = 'budget'\n              AND ($2::uuid IS NULL OR t.agent_id = $2)\n            ORDER BY r.created_at, r.id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "827b8cf34c083876168acf457bf7420432a1aede2a1dd92cbab77818e8f522ba"
+}

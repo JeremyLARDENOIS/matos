@@ -15,6 +15,8 @@ export function worksiteStatus(item: {
 			return { label: 'En file', tone: 'neutral' }
 		case 'running':
 			return { label: 'En cours', tone: 'running' }
+		case 'paused':
+			return { label: 'En pause', tone: 'attention' }
 		case 'succeeded':
 			return { label: 'À relire', tone: 'attention' }
 		case 'failed':

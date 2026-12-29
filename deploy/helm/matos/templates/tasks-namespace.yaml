@@ -1,4 +1,7 @@
 {{- if .Values.executor.enabled }}
+{{- if not .Values.networkPolicy.enabled }}
+{{- fail "networkPolicy.enabled is required when executor.enabled: without it any pod reaches the egress proxy, which holds SECRETS_KEY and a database login, and the proxy reaches any host" }}
+{{- end }}
 {{- $ctx := dict "root" . "component" "executor" }}
 apiVersion: v1
 kind: Namespace

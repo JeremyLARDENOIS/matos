@@ -4,11 +4,11 @@ use matos_macros::transactional;
 use super::MatosUseCase;
 use crate::{
     domain::{
-        attachment::{Attachment, AttachmentId, service::claim as claim_attachments},
+        attachment::{Attachment, AttachmentId, Home, service::claim as claim_attachments},
         authorization::Subject,
         card::{
             Card, CardComment, Column,
-            attributes::{Attributes, CardFilter, Repositories},
+            attributes::{Attributes, CardFilter, Repositories, TaskModel},
             detail::{CardDetail, CardDetailService},
             edit::{CardEditService, EditCard},
             link::{CardLinkService, LinkCard},
@@ -101,8 +101,7 @@ impl MatosUseCase {
             &mut attachment_repository,
             &subject,
             &attachment_ids,
-            id,
-            Some(comment.id),
+            Home::Comment(id, comment.id),
         )
         .await?;
         Ok((comment, attached))
@@ -227,6 +226,7 @@ impl MatosUseCase {
                     assignee_agent_id: command.assignee_agent,
                     parent_id: command.parent,
                     repositories: Repositories::try_from(command.repositories)?,
+                    model: command.model.map(TaskModel::try_from).transpose()?,
                     ..Attributes::default()
                 },
                 ..CreateCard::default()
@@ -238,8 +238,7 @@ impl MatosUseCase {
             &mut attachment_repository,
             &subject,
             &command.attachment_ids,
-            card.id,
-            None,
+            Home::Card(card.id),
         )
         .await?;
         let card = if command.client.is_none() && command.project.is_none() {

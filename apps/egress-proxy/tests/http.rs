@@ -20,12 +20,14 @@ use axum::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::Utc;
 use futures_util::stream;
-use matos_common::{OrganizationId, RunId};
+use matos_common::{OrganizationId, ProviderKeyId, RunId};
 use matos_core::domain::{
     agent::SecretToken,
+    budget::{BudgetReservation, ReservationStatus},
     execution::{ExecutionMode, RepositoryRef, TaskGrant},
     github_user::GitIdentity,
     provider::ProviderKind,
+    run::step::Pricing,
 };
 use matos_egress_proxy::{
     Credentials, CredentialsError, Proxy, ProxyConfig, RegistryConfig, router,
@@ -63,6 +65,7 @@ fn no_registries() -> RegistryConfig {
         crates_index_base: "http://127.0.0.1:1".into(),
         crates_static_base: "http://127.0.0.1:1".into(),
         npm_base: "http://127.0.0.1:1".into(),
+        rustup_base: "http://127.0.0.1:1".into(),
         public_base: None,
     }
 }
@@ -106,7 +109,9 @@ fn grant() -> TaskGrant {
         mode: ExecutionMode::Change,
         companions: Vec::new(),
         writable_repositories: Vec::new(),
+        attachment_paths: Vec::new(),
         initiated_by: Some(INITIATOR.into()),
+        provider_keys: Vec::new(),
         git_identity: GitIdentity::App,
         expires_at: Utc::now() + chrono::Duration::minutes(30),
         revoked_at: None,
@@ -116,6 +121,7 @@ fn grant() -> TaskGrant {
 struct Fake {
     grants: HashMap<[u8; 32], TaskGrant>,
     anthropic_key: Option<&'static str>,
+    anthropic_fallbacks: Vec<&'static str>,
     openai_key: Option<&'static str>,
     google_key: Option<&'static str>,
     mistral_key: Option<&'static str>,
@@ -124,6 +130,15 @@ struct Fake {
     member_tokens: HashMap<&'static str, &'static str>,
     lookups: Arc<AtomicUsize>,
     token_modes: Arc<Mutex<Vec<ExecutionMode>>>,
+    reservation: Option<ReservationStatus>,
+    reserved: Arc<Mutex<Vec<(RunId, i64)>>>,
+    cooldowns: Arc<Mutex<HashMap<ProviderKeyId, chrono::DateTime<Utc>>>>,
+    recorded: Arc<Mutex<Vec<(RunId, ProviderKeyId)>>>,
+}
+
+fn key_id(secret: &str) -> ProviderKeyId {
+    let digest = sha256(secret);
+    ProviderKeyId(uuid::Uuid::from_slice(&digest[..16]).unwrap())
 }
 
 impl Fake {
@@ -131,6 +146,7 @@ impl Fake {
         Self {
             grants: HashMap::from([(sha256(TASK_TOKEN), grant)]),
             anthropic_key: Some(ANTHROPIC_KEY),
+            anthropic_fallbacks: Vec::new(),
             openai_key: Some(OPENAI_KEY),
             google_key: Some(GOOGLE_KEY),
             mistral_key: Some(MISTRAL_KEY),
@@ -139,6 +155,10 @@ impl Fake {
             member_tokens: HashMap::new(),
             lookups: Arc::new(AtomicUsize::new(0)),
             token_modes: Arc::default(),
+            reservation: Some(ReservationStatus::Reserved),
+            reserved: Arc::default(),
+            cooldowns: Arc::default(),
+            recorded: Arc::default(),
         }
     }
 }
@@ -149,23 +169,70 @@ impl Credentials for Fake {
         Ok(self.grants.get(&token_sha256).cloned())
     }
 
-    async fn executor_key(
+    async fn executor_keys(
         &self,
         provider: ProviderKind,
-        _: OrganizationId,
-        initiated_by: Option<&str>,
-    ) -> Result<Option<SecretToken>, CredentialsError> {
-        let key = match provider {
-            ProviderKind::Anthropic => {
-                let own = initiated_by.and_then(|subject| self.user_keys.get(subject).copied());
-                own.or(self.anthropic_key)
-            }
-            ProviderKind::OpenAi => self.openai_key,
-            ProviderKind::Google => self.google_key,
-            ProviderKind::Mistral => self.mistral_key,
-            _ => None,
+        grant: &TaskGrant,
+    ) -> Result<Vec<(ProviderKeyId, SecretToken)>, CredentialsError> {
+        let keys: Vec<&str> = match provider {
+            ProviderKind::Anthropic => grant
+                .initiated_by
+                .as_deref()
+                .and_then(|subject| self.user_keys.get(subject).copied())
+                .into_iter()
+                .chain(self.anthropic_key)
+                .chain(self.anthropic_fallbacks.iter().copied())
+                .collect(),
+            ProviderKind::OpenAi => self.openai_key.into_iter().collect(),
+            ProviderKind::Google => self.google_key.into_iter().collect(),
+            ProviderKind::Mistral => self.mistral_key.into_iter().collect(),
+            _ => Vec::new(),
         };
-        Ok(key.map(SecretToken::new))
+        let now = Utc::now();
+        let cooldowns = self.cooldowns.lock().unwrap();
+        let paused = |key: &str| {
+            cooldowns
+                .get(&key_id(key))
+                .copied()
+                .filter(|until| *until > now)
+        };
+        let mut open: Vec<&str> = keys
+            .iter()
+            .copied()
+            .filter(|key| paused(key).is_none())
+            .collect();
+        if open.is_empty() {
+            open = keys
+                .iter()
+                .copied()
+                .min_by_key(|key| paused(key))
+                .into_iter()
+                .collect();
+        }
+        Ok(open
+            .into_iter()
+            .map(|key| (key_id(key), SecretToken::new(key)))
+            .collect())
+    }
+
+    async fn pause_key(
+        &self,
+        _: OrganizationId,
+        key: ProviderKeyId,
+        until: chrono::DateTime<Utc>,
+    ) -> Result<(), CredentialsError> {
+        self.cooldowns.lock().unwrap().insert(key, until);
+        Ok(())
+    }
+
+    async fn record_key(
+        &self,
+        run_id: RunId,
+        _: OrganizationId,
+        key: ProviderKeyId,
+    ) -> Result<(), CredentialsError> {
+        self.recorded.lock().unwrap().push((run_id, key));
+        Ok(())
     }
 
     async fn github_token(
@@ -191,6 +258,35 @@ impl Credentials for Fake {
             .get(subject)
             .copied()
             .map(SecretToken::new))
+    }
+
+    async fn reserve(
+        &self,
+        run_id: RunId,
+        _: OrganizationId,
+        estimate_micros: i64,
+    ) -> Result<BudgetReservation, CredentialsError> {
+        self.reserved
+            .lock()
+            .unwrap()
+            .push((run_id, estimate_micros));
+        self.reservation
+            .map(|status| BudgetReservation {
+                id: uuid::Uuid::now_v7(),
+                status,
+            })
+            .ok_or_else(|| CredentialsError("the database is down".into()))
+    }
+
+    async fn model_prices(
+        &self,
+        _: OrganizationId,
+    ) -> Result<Vec<(ProviderKind, String, Pricing)>, CredentialsError> {
+        Ok(Vec::new())
+    }
+
+    async fn settle(&self, _: BudgetReservation, _: i64) -> Result<(), CredentialsError> {
+        Ok(())
     }
 }
 
@@ -317,6 +413,7 @@ async fn start_with(
             github_base: github_url,
             registries: no_registries(),
             attachments_base: None,
+            api_base: None,
         },
         plain_client(),
     );
@@ -1926,6 +2023,7 @@ async fn the_vibe_stream_is_relayed() {
             github_base: github_url,
             registries: no_registries(),
             attachments_base: None,
+            api_base: None,
         },
         plain_client(),
     );
@@ -2201,6 +2299,7 @@ async fn nothing_can_be_pushed_to_a_companion_even_in_a_change_run() {
 fn with_writable(repository: &str) -> Fake {
     Fake::with(TaskGrant {
         writable_repositories: vec![repository.parse().unwrap()],
+        attachment_paths: Vec::new(),
         ..grant()
     })
 }
@@ -2261,6 +2360,7 @@ async fn a_writable_repository_matches_without_case_and_is_pushed_with_the_membe
     let mut fake = Fake::with(TaskGrant {
         git_identity: GitIdentity::Member,
         writable_repositories: vec!["Acme/API".parse().unwrap()],
+        attachment_paths: Vec::new(),
         ..grant()
     });
     fake.member_tokens.insert(INITIATOR, MEMBER_TOKEN);
@@ -2289,6 +2389,7 @@ async fn a_companion_stays_read_only_beside_a_writable_repository() {
     let h = harness_with(Fake::with(TaskGrant {
         companions: vec!["acme/sdk".parse().unwrap()],
         writable_repositories: vec!["acme/api".parse().unwrap()],
+        attachment_paths: Vec::new(),
         ..grant()
     }))
     .await;
@@ -2358,9 +2459,11 @@ async fn registries_with(
                 crates_index_base: format!("{index_url}/"),
                 crates_static_base: format!("{crates_url}/crates"),
                 npm_base: npm_url,
+                rustup_base: crates_url.clone(),
                 public_base: public_base.map(str::to_owned),
             },
             attachments_base: None,
+            api_base: None,
         },
         plain_client(),
     );
@@ -2415,6 +2518,11 @@ async fn registries() -> Registries {
                     )
                 }),
             )
+            .route(
+                "/dist/channel-rust-1.99.0.toml",
+                axum::routing::get(|| async { "channel-manifest" }),
+            )
+            .route("/outside.toml", axum::routing::get(|| async { "outside" }))
             .route(
                 "/crates/away/1.0.0/download",
                 axum::routing::get(|| async {
@@ -2526,6 +2634,48 @@ async fn a_crate_redirect_is_followed_by_the_proxy_inside_the_allowlist_only() {
         .unwrap();
     assert_eq!(away.status(), 502);
     assert!(away.headers().get("location").is_none());
+}
+
+#[tokio::test]
+async fn rustup_relays_get_under_dist_only_and_sends_no_credentials() {
+    let r = registries().await;
+    let url = format!("{}/rustup/dist/channel-rust-1.99.0.toml", r.url);
+    let response = r
+        .client
+        .get(&url)
+        .header("authorization", "Bearer should-not-travel")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.text().await.unwrap(), "channel-manifest");
+    let seen = Harness::received(&r.crates);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].uri, "/dist/channel-rust-1.99.0.toml");
+    assert!(!seen[0].headers.contains_key("authorization"));
+    assert_eq!(
+        r.client.post(&url).body("x").send().await.unwrap().status(),
+        405
+    );
+    assert_eq!(
+        r.client
+            .get(format!("{}/rustup/outside.toml", r.url))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    assert_eq!(
+        r.client
+            .get(format!("{}/rustup/dist/%2e%2e%2foutside.toml", r.url))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    assert_eq!(Harness::received(&r.crates).len(), 1);
 }
 
 #[tokio::test]
@@ -2733,6 +2883,15 @@ struct Storage {
 
 const PRESIGNED: &str = "attachments/matos/org-1/file-1?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=900&X-Amz-Signature=sealed";
 
+const GRANTED: &str = "matos/org-1/file-1";
+
+fn grant_with_attachment() -> TaskGrant {
+    TaskGrant {
+        attachment_paths: vec![GRANTED.into()],
+        ..grant()
+    }
+}
+
 async fn storage_with(configured: bool, grant: TaskGrant) -> Storage {
     let (s3_url, s3) = logged(Router::new().route(
         "/matos/{org}/{file}",
@@ -2751,6 +2910,7 @@ async fn storage_with(configured: bool, grant: TaskGrant) -> Storage {
             github_base: "http://127.0.0.1:1".into(),
             registries: no_registries(),
             attachments_base: configured.then(|| format!("{s3_url}/ignored/path")),
+            api_base: None,
         },
         plain_client(),
     );
@@ -2763,7 +2923,7 @@ async fn storage_with(configured: bool, grant: TaskGrant) -> Storage {
 
 #[tokio::test]
 async fn a_task_downloads_its_file_from_the_s3_host_with_the_query_of_the_presigned_url() {
-    let s = storage_with(true, grant()).await;
+    let s = storage_with(true, grant_with_attachment()).await;
     let response = s
         .client
         .get(format!("{}/{PRESIGNED}", s.url))
@@ -2787,7 +2947,7 @@ async fn a_task_downloads_its_file_from_the_s3_host_with_the_query_of_the_presig
 
 #[tokio::test]
 async fn a_download_without_a_known_task_token_never_reaches_s3() {
-    let s = storage_with(true, grant()).await;
+    let s = storage_with(true, grant_with_attachment()).await;
     let anonymous = s
         .client
         .get(format!("{}/{PRESIGNED}", s.url))
@@ -2809,7 +2969,7 @@ async fn a_download_without_a_known_task_token_never_reaches_s3() {
 
 #[tokio::test]
 async fn only_a_get_of_a_clean_path_goes_to_s3() {
-    let s = storage_with(true, grant()).await;
+    let s = storage_with(true, grant_with_attachment()).await;
     let put = s
         .client
         .put(format!("{}/{PRESIGNED}", s.url))
@@ -2836,6 +2996,81 @@ async fn only_a_get_of_a_clean_path_goes_to_s3() {
 }
 
 #[tokio::test]
+async fn only_the_objects_of_the_grant_are_relayed() {
+    let s = storage_with(true, grant_with_attachment()).await;
+    let other_key = s
+        .client
+        .get(format!(
+            "{}/attachments/matos/org-1/file-2?X-Amz-Signature=x",
+            s.url
+        ))
+        .bearer_auth(TASK_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    let other_bucket = s
+        .client
+        .get(format!(
+            "{}/attachments/secrets/org-1/file-1?X-Amz-Signature=x",
+            s.url
+        ))
+        .bearer_auth(TASK_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    let empty = storage_with(true, grant()).await;
+    let nothing = empty
+        .client
+        .get(format!("{}/{PRESIGNED}", empty.url))
+        .bearer_auth(TASK_TOKEN)
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(other_key.status(), 403);
+    assert_eq!(other_bucket.status(), 403);
+    assert_eq!(nothing.status(), 403);
+    assert!(Harness::received(&s.s3).is_empty());
+    assert!(Harness::received(&empty.s3).is_empty());
+}
+
+#[tokio::test]
+async fn an_encoded_path_is_compared_as_the_grant_wrote_it() {
+    let s = storage_with(
+        true,
+        TaskGrant {
+            attachment_paths: vec!["matos/org-1/my%20file.png".into()],
+            ..grant()
+        },
+    )
+    .await;
+    let granted = s
+        .client
+        .get(format!(
+            "{}/attachments/matos/org-1/my%20file.png?X-Amz-Signature=x",
+            s.url
+        ))
+        .bearer_auth(TASK_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    let respelled = s
+        .client
+        .get(format!(
+            "{}/attachments/matos/org-1/my%20file%2Epng?X-Amz-Signature=x",
+            s.url
+        ))
+        .bearer_auth(TASK_TOKEN)
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(granted.status(), 200);
+    assert_eq!(respelled.status(), 403);
+    assert_eq!(Harness::received(&s.s3).len(), 1);
+}
+
+#[tokio::test]
 async fn without_an_s3_endpoint_attachments_are_unavailable() {
     let s = storage_with(false, grant()).await;
     let response = s
@@ -2848,4 +3083,476 @@ async fn without_an_s3_endpoint_attachments_are_unavailable() {
 
     assert_eq!(response.status(), 503);
     assert!(Harness::received(&s.s3).is_empty());
+}
+
+const DOCUMENT: &str = "0199f0aa-0000-7000-8000-000000000002";
+
+fn grant_with_document() -> TaskGrant {
+    let organization = OrganizationId(uuid::Uuid::nil());
+    TaskGrant {
+        attachment_paths: vec![format!("matos/{organization}/{DOCUMENT}")],
+        ..grant()
+    }
+}
+
+async fn documents_with(configured: bool, grant: TaskGrant) -> (String, Log) {
+    let (api_url, api) = capturing_upstream().await;
+    let proxy = Proxy::with_http(
+        Fake::with(grant),
+        ProxyConfig {
+            anthropic_base: "http://127.0.0.1:1".into(),
+            openai_base: "http://127.0.0.1:1".into(),
+            google_base: "http://127.0.0.1:1".into(),
+            mistral_base: "http://127.0.0.1:1".into(),
+            github_base: "http://127.0.0.1:1".into(),
+            registries: no_registries(),
+            attachments_base: None,
+            api_base: configured.then(|| format!("{api_url}/")),
+        },
+        plain_client(),
+    );
+    (serve(router(proxy)).await, api)
+}
+
+async fn document(url: &str, path: &str, token: &str) -> reqwest::Response {
+    plain_client()
+        .get(format!("{url}/documents/{path}"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_task_reads_its_document_through_the_api_under_its_own_token() {
+    let (url, api) = documents_with(true, grant_with_document()).await;
+
+    let response = document(&url, &format!("{DOCUMENT}?part=2&key=x"), TASK_TOKEN).await;
+
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.text().await.unwrap(), "upstream-ok");
+    let seen = Harness::received(&api);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].method, Method::GET);
+    assert_eq!(
+        seen[0].uri,
+        format!("/executor/documents/{DOCUMENT}?part=2")
+    );
+    assert_eq!(
+        seen[0].headers["authorization"],
+        format!("Bearer {TASK_TOKEN}")
+    );
+}
+
+#[tokio::test]
+async fn a_document_outside_the_grant_never_reaches_the_api() {
+    let (url, api) = documents_with(true, grant_with_document()).await;
+    let other = uuid::Uuid::now_v7().to_string();
+
+    for (path, token, status) in [
+        (DOCUMENT, "another-token", 401),
+        (other.as_str(), TASK_TOKEN, 403),
+        ("..%2Fapi", TASK_TOKEN, 400),
+        (&format!("{DOCUMENT}?part=last"), TASK_TOKEN, 400),
+    ] {
+        assert_eq!(document(&url, path, token).await.status(), status, "{path}");
+    }
+    let posted = plain_client()
+        .post(format!("{url}/documents/{DOCUMENT}"))
+        .bearer_auth(TASK_TOKEN)
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(posted.status(), 400);
+    assert!(Harness::received(&api).is_empty());
+}
+
+#[tokio::test]
+async fn without_an_api_address_documents_are_unavailable() {
+    let (url, api) = documents_with(false, grant_with_document()).await;
+
+    assert_eq!(document(&url, DOCUMENT, TASK_TOKEN).await.status(), 503);
+    assert!(Harness::received(&api).is_empty());
+}
+
+const SECOND_KEY: &str = "sk-ant-second-key";
+const BODY_OK: &str = "second-ok";
+const SECOND_OAUTH: &str = "sk-ant-oat01-second-token";
+
+type Script = Arc<HashMap<&'static str, (StatusCode, Option<&'static str>)>>;
+
+async fn scripted(State((log, script)): State<(Log, Script)>, request: Request) -> Response {
+    let (parts, body) = request.into_parts();
+    let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+    let credential = parts
+        .headers
+        .get("x-api-key")
+        .or_else(|| parts.headers.get("authorization"))
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .trim_start_matches("Bearer ")
+        .to_owned();
+    log.lock().unwrap().push(Captured {
+        method: parts.method,
+        uri: parts.uri.to_string(),
+        headers: parts.headers,
+        body,
+    });
+    let (status, retry_after) = script
+        .get(credential.as_str())
+        .copied()
+        .unwrap_or((StatusCode::OK, None));
+    let mut response = Response::builder().status(status);
+    if let Some(seconds) = retry_after {
+        response = response.header("retry-after", seconds);
+    }
+    let text = if status == StatusCode::OK {
+        BODY_OK
+    } else {
+        "refused"
+    };
+    response.body(Body::from(text)).unwrap()
+}
+
+async fn scripted_harness(
+    script: &[(&'static str, StatusCode, Option<&'static str>)],
+    fake: Fake,
+) -> Harness {
+    let script: Script = Arc::new(
+        script
+            .iter()
+            .map(|(key, status, after)| (*key, (*status, *after)))
+            .collect(),
+    );
+    let log = Log::default();
+    let app = Router::new()
+        .fallback(scripted)
+        .with_state((log.clone(), script));
+    let anthropic_url = serve(app).await;
+    let (github_url, github) = capturing_upstream().await;
+    start(fake, anthropic_url, github_url, log, github).await
+}
+
+fn two_keys() -> Fake {
+    let mut fake = Fake::with(grant());
+    fake.anthropic_fallbacks = vec![SECOND_KEY];
+    fake
+}
+
+fn credential_of(captured: &Captured) -> String {
+    captured
+        .headers
+        .get("x-api-key")
+        .or_else(|| captured.headers.get("authorization"))
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn spec_keys_8_a_rate_limited_key_fails_over_to_the_next_one() {
+    let h = scripted_harness(
+        &[(ANTHROPIC_KEY, StatusCode::TOO_MANY_REQUESTS, Some("30"))],
+        two_keys(),
+    )
+    .await;
+    let response = h.messages("/v1/messages", TASK_TOKEN).await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.text().await.unwrap(), BODY_OK);
+    let seen = Harness::received(&h.anthropic);
+    let used: Vec<String> = seen.iter().map(credential_of).collect();
+    assert_eq!(used, [ANTHROPIC_KEY, SECOND_KEY]);
+    assert_eq!(seen[0].body, seen[1].body);
+}
+
+#[tokio::test]
+async fn spec_keys_9_a_refusal_that_is_not_listed_causes_no_failover() {
+    let h = scripted_harness(
+        &[(ANTHROPIC_KEY, StatusCode::BAD_REQUEST, None)],
+        two_keys(),
+    )
+    .await;
+    let response = h.messages("/v1/messages", TASK_TOKEN).await;
+    assert_eq!(response.status(), 400);
+    assert_eq!(Harness::received(&h.anthropic).len(), 1);
+}
+
+#[tokio::test]
+async fn spec_keys_9_a_started_response_is_never_replayed() {
+    let (tx, rx) = mpsc::channel::<Bytes>(4);
+    let rx = Arc::new(tokio::sync::Mutex::new(Some(rx)));
+    let log = Log::default();
+    let hits = log.clone();
+    let upstream = Router::new().fallback(move |request: Request| {
+        let rx = rx.clone();
+        let hits = hits.clone();
+        async move {
+            let (parts, _) = request.into_parts();
+            hits.lock().unwrap().push(Captured {
+                method: parts.method,
+                uri: parts.uri.to_string(),
+                headers: parts.headers,
+                body: Bytes::new(),
+            });
+            let mut rx = rx.lock().await.take().unwrap();
+            let stream = stream::poll_fn(move |cx| {
+                rx.poll_recv(cx).map(|chunk| chunk.map(Ok::<_, Infallible>))
+            });
+            Response::builder()
+                .status(StatusCode::OK)
+                .body(Body::from_stream(stream))
+                .unwrap()
+        }
+    });
+    let anthropic_url = serve(upstream).await;
+    let (github_url, github) = capturing_upstream().await;
+    let h = start(two_keys(), anthropic_url, github_url, log, github).await;
+    let mut response = h.messages("/v1/messages", TASK_TOKEN).await;
+    assert_eq!(response.status(), 200);
+    tx.send(Bytes::from_static(b"data: one\n\n")).await.unwrap();
+    let first = response.chunk().await.unwrap().unwrap();
+    assert_eq!(first, Bytes::from_static(b"data: one\n\n"));
+    drop(tx);
+    while response.chunk().await.unwrap().is_some() {}
+    assert_eq!(Harness::received(&h.anthropic).len(), 1);
+}
+
+#[tokio::test]
+async fn a_paused_key_is_skipped_on_the_next_request() {
+    let h = scripted_harness(
+        &[(ANTHROPIC_KEY, StatusCode::TOO_MANY_REQUESTS, Some("30"))],
+        two_keys(),
+    )
+    .await;
+    assert_eq!(h.messages("/v1/messages", TASK_TOKEN).await.status(), 200);
+    assert_eq!(h.messages("/v1/messages", TASK_TOKEN).await.status(), 200);
+    let used: Vec<String> = Harness::received(&h.anthropic)
+        .iter()
+        .map(credential_of)
+        .collect();
+    assert_eq!(used, [ANTHROPIC_KEY, SECOND_KEY, SECOND_KEY]);
+}
+
+#[tokio::test]
+async fn spec_116_1_a_pause_is_written_to_the_database_and_a_second_instance_skips_the_key() {
+    let script: Script = Arc::new(HashMap::from([(
+        ANTHROPIC_KEY,
+        (StatusCode::TOO_MANY_REQUESTS, Some("30")),
+    )]));
+    let log = Log::default();
+    let upstream = serve(
+        Router::new()
+            .fallback(scripted)
+            .with_state((log.clone(), script)),
+    )
+    .await;
+    let first = two_keys();
+    let cooldowns = first.cooldowns.clone();
+    let mut second = two_keys();
+    second.cooldowns = cooldowns.clone();
+    let (github_url, github) = capturing_upstream().await;
+    let a = start(
+        first,
+        upstream.clone(),
+        github_url.clone(),
+        log.clone(),
+        github.clone(),
+    )
+    .await;
+    let b = start(second, upstream, github_url, log.clone(), github).await;
+
+    assert_eq!(a.messages("/v1/messages", TASK_TOKEN).await.status(), 200);
+    let until = cooldowns.lock().unwrap()[&key_id(ANTHROPIC_KEY)];
+    let rest = until - Utc::now();
+    assert!(
+        rest > chrono::Duration::seconds(20) && rest <= chrono::Duration::seconds(30),
+        "{rest}"
+    );
+    assert!(!cooldowns.lock().unwrap().contains_key(&key_id(SECOND_KEY)));
+
+    assert_eq!(b.messages("/v1/messages", TASK_TOKEN).await.status(), 200);
+    let used: Vec<String> = Harness::received(&log).iter().map(credential_of).collect();
+    assert_eq!(used, [ANTHROPIC_KEY, SECOND_KEY, SECOND_KEY]);
+}
+
+#[tokio::test]
+async fn spec_116_2_the_key_that_served_is_recorded_once_for_the_run() {
+    let fake = two_keys();
+    let recorded = fake.recorded.clone();
+    let run_id = grant().run_id;
+    let fake = Fake {
+        grants: HashMap::from([(sha256(TASK_TOKEN), TaskGrant { run_id, ..grant() })]),
+        ..fake
+    };
+    let h = scripted_harness(
+        &[(ANTHROPIC_KEY, StatusCode::TOO_MANY_REQUESTS, None)],
+        fake,
+    )
+    .await;
+    assert_eq!(h.messages("/v1/messages", TASK_TOKEN).await.status(), 200);
+    assert_eq!(h.messages("/v1/messages", TASK_TOKEN).await.status(), 200);
+    assert_eq!(*recorded.lock().unwrap(), [(run_id, key_id(SECOND_KEY))]);
+}
+
+#[tokio::test]
+async fn a_refused_response_records_no_key_for_the_step() {
+    let fake = Fake::with(grant());
+    let recorded = fake.recorded.clone();
+    let h = scripted_harness(
+        &[(ANTHROPIC_KEY, StatusCode::TOO_MANY_REQUESTS, None)],
+        fake,
+    )
+    .await;
+    assert_eq!(h.messages("/v1/messages", TASK_TOKEN).await.status(), 429);
+    assert!(recorded.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn when_every_key_fails_the_last_response_is_relayed() {
+    let h = scripted_harness(
+        &[
+            (ANTHROPIC_KEY, StatusCode::TOO_MANY_REQUESTS, None),
+            (SECOND_KEY, StatusCode::SERVICE_UNAVAILABLE, None),
+        ],
+        two_keys(),
+    )
+    .await;
+    let response = h.messages("/v1/messages", TASK_TOKEN).await;
+    assert_eq!(response.status(), 503);
+    assert_eq!(Harness::received(&h.anthropic).len(), 2);
+    let again = h.messages("/v1/messages", TASK_TOKEN).await;
+    assert_eq!(again.status(), 429);
+    let seen = Harness::received(&h.anthropic);
+    assert_eq!(seen.len(), 3);
+    assert_eq!(credential_of(&seen[2]), ANTHROPIC_KEY);
+}
+
+#[tokio::test]
+async fn an_oauth_key_as_second_key_still_gets_bearer_and_its_beta() {
+    let mut fake = Fake::with(grant());
+    fake.anthropic_fallbacks = vec![SECOND_OAUTH];
+    let h = scripted_harness(&[(ANTHROPIC_KEY, StatusCode::UNAUTHORIZED, None)], fake).await;
+    let response = h.messages("/v1/messages", TASK_TOKEN).await;
+    assert_eq!(response.status(), 200);
+    let seen = Harness::received(&h.anthropic);
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0].headers["x-api-key"], ANTHROPIC_KEY);
+    assert!(seen[0].headers.get("authorization").is_none());
+    assert_eq!(
+        seen[1].headers["authorization"],
+        format!("Bearer {SECOND_OAUTH}")
+    );
+    assert!(seen[1].headers.get("x-api-key").is_none());
+    assert!(
+        seen[1].headers["anthropic-beta"]
+            .to_str()
+            .unwrap()
+            .contains("oauth")
+    );
+}
+
+fn refusing() -> Fake {
+    let mut fake = Fake::with(grant());
+    fake.reservation = Some(ReservationStatus::Refused);
+    fake
+}
+
+fn assert_budget_body(body: &serde_json::Value, wire: &str) {
+    let error = &body["error"];
+    match wire {
+        "anthropic" => {
+            assert_eq!(body["type"], "error");
+            assert_eq!(error["type"], "budget_exceeded");
+        }
+        "openai" => {
+            assert_eq!(error["type"], "budget_exceeded");
+            assert_eq!(error["code"], "budget_exceeded");
+        }
+        _ => {
+            assert_eq!(error["code"], 402);
+            assert_eq!(error["status"], "RESOURCE_EXHAUSTED");
+        }
+    }
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("monthly budget"));
+    assert!(message.contains("override"));
+}
+
+#[tokio::test]
+async fn spec_budget_7_a_refused_reservation_is_a_402_and_no_upstream_call() {
+    let fake = refusing();
+    let reserved = fake.reserved.clone();
+    let h = harness_with(fake).await;
+    let response = h.messages("/v1/messages", TASK_TOKEN).await;
+    assert_eq!(response.status(), 402);
+    assert_budget_body(&response.json().await.unwrap(), "anthropic");
+    assert!(Harness::received(&h.anthropic).is_empty());
+    assert_eq!(reserved.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn spec_budget_7_every_provider_answers_402_in_its_own_format() {
+    let mut fake = refusing();
+    fake.grants.insert(sha256(TASK_TOKEN), codex_grant());
+    let h = harness_with(fake).await;
+    let response = h
+        .responses(
+            TASK_TOKEN,
+            serde_json::json!({"model": CODEX_MODEL, "store": false, "input": []}),
+        )
+        .await;
+    assert_eq!(response.status(), 402);
+    assert_budget_body(&response.json().await.unwrap(), "openai");
+    assert!(Harness::received(&h.openai).is_empty());
+
+    let mut fake = refusing();
+    fake.grants.insert(sha256(TASK_TOKEN), agy_grant());
+    let h = harness_with(fake).await;
+    let response = h.agy(AGY_BODY).await;
+    assert_eq!(response.status(), 402);
+    assert_budget_body(&response.json().await.unwrap(), "google");
+    assert!(Harness::received(&h.google).is_empty());
+
+    let mut fake = refusing();
+    fake.grants.insert(sha256(TASK_TOKEN), vibe_grant());
+    let h = harness_with(fake).await;
+    let response = h.vibe(VIBE_BODY).await;
+    assert_eq!(response.status(), 402);
+    assert_budget_body(&response.json().await.unwrap(), "openai");
+    assert!(Harness::received(&h.mistral).is_empty());
+}
+
+#[tokio::test]
+async fn a_reservation_with_room_is_made_before_the_call_is_relayed() {
+    let fake = Fake::with(grant());
+    let reserved = fake.reserved.clone();
+    let h = harness_with(fake).await;
+    let response = h.messages("/v1/messages", TASK_TOKEN).await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(Harness::received(&h.anthropic).len(), 1);
+    let holds = reserved.lock().unwrap().clone();
+    assert_eq!(holds.len(), 1);
+    assert!(holds[0].1 > 0);
+}
+
+#[tokio::test]
+async fn counting_tokens_reserves_nothing() {
+    let fake = refusing();
+    let reserved = fake.reserved.clone();
+    let h = harness_with(fake).await;
+    let response = h.messages("/v1/messages/count_tokens", TASK_TOKEN).await;
+    assert_eq!(response.status(), 200);
+    assert!(reserved.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_failing_budget_check_refuses_with_503_and_relays_nothing() {
+    let mut fake = Fake::with(grant());
+    fake.reservation = None;
+    let h = harness_with(fake).await;
+    let response = h.messages("/v1/messages", TASK_TOKEN).await;
+    assert_eq!(response.status(), 503);
+    assert!(Harness::received(&h.anthropic).is_empty());
 }

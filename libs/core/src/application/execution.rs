@@ -3,9 +3,10 @@ use matos_common::{CardCommentId, CardId, CoreError, OrganizationId, RunId};
 use matos_macros::transactional;
 use uuid::Uuid;
 
-use super::MatosUseCase;
+use super::{MatosUseCase, execute_pipeline::token_sha256};
 use crate::{
     domain::{
+        agent::SecretToken,
         authorization::{AccessRequest, Action, ResourceKind, Subject, require},
         card::{
             Card, Column,
@@ -57,7 +58,7 @@ impl MatosUseCase {
             authz,
             AccessRequest::new(
                 subject.clone(),
-                Action::CardExecute,
+                Action::EXECUTE_UNCAPPED,
                 ResourceKind::Card,
                 Some(card_id.0),
             ),
@@ -101,7 +102,7 @@ impl MatosUseCase {
             authz,
             AccessRequest::new(
                 subject.clone(),
-                Action::CardExecute,
+                Action::EXECUTE_UNCAPPED,
                 ResourceKind::Card,
                 Some(card_id.0),
             ),
@@ -408,6 +409,24 @@ impl MatosUseCase {
             .await
     }
 
+    /// The secret GitHub signs the deliveries of this App with, when GitHub
+    /// gave one at its creation: an App made without a hook has none.
+    #[transactional()]
+    pub async fn github_app_webhook_secret(
+        &self,
+        app_id: i64,
+    ) -> Result<Option<SecretToken>, CoreError> {
+        let mut apps = PgGithubAppRepository::new(&tx, self.secrets.as_deref());
+        let Some(organization_id) = apps.organization_of_app(app_id).await? else {
+            return Ok(None);
+        };
+        Ok(apps
+            .get(organization_id)
+            .await?
+            .map(|app| app.webhook_secret)
+            .filter(|secret| !secret.expose().is_empty()))
+    }
+
     #[transactional(task_grant)]
     pub async fn create_task_grant(
         &self,
@@ -428,6 +447,13 @@ impl MatosUseCase {
     ) -> Result<Option<TaskGrant>, CoreError> {
         let mut task_grant_repository = task_grant_repository;
         task_grant_repository.find(token_sha256).await
+    }
+
+    pub async fn usable_task_grant(&self, token: &str) -> Result<Option<TaskGrant>, CoreError> {
+        Ok(self
+            .find_task_grant(token_sha256(token))
+            .await?
+            .filter(|grant| grant.is_usable(Utc::now())))
     }
 
     /// The member a run's commits are authored as.

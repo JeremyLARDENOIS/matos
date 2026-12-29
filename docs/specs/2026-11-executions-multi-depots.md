@@ -1,6 +1,6 @@
 # Spec : une exécution sur plusieurs dépôts
 
-Statut : en cours. Taille L, une PR.
+Statut : réalisée. Taille L, une PR.
 
 ## Objectif
 

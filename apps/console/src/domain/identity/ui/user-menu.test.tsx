@@ -34,11 +34,20 @@ describe('UserMenu', () => {
 		expect(initials('  ')).toBe('?')
 	})
 
-	it('shows the board avatar and label on the trigger', () => {
-		renderMenu()
+	it('shows the initials, the name and the role on the trigger', () => {
+		render(
+			<UserMenu
+				displayName="Ada Lovelace"
+				organizationName="Acme"
+				roleLabel="Admin"
+				theme="system"
+				onThemeChange={vi.fn()}
+			/>,
+		)
 
-		expect(screen.getByText('Board')).toBeTruthy()
-		expect(screen.getByText('BO')).toBeTruthy()
+		expect(screen.getByText('AL')).toBeTruthy()
+		expect(screen.getByText('Ada Lovelace')).toBeTruthy()
+		expect(screen.getByText('Admin · Acme')).toBeTruthy()
 	})
 
 	it('shows only the avatar when compact', () => {
@@ -53,7 +62,7 @@ describe('UserMenu', () => {
 			/>,
 		)
 
-		expect(screen.queryByText('Board')).toBeNull()
+		expect(screen.queryByText('Acme')).toBeNull()
 		expect(
 			screen.getByRole('button', { name: 'Compte de Ada Lovelace' }),
 		).toBeTruthy()
@@ -64,7 +73,6 @@ describe('UserMenu', () => {
 		await open(user)
 
 		expect(await screen.findByText('ada@example.com')).toBeTruthy()
-		expect(screen.getByText('Ada Lovelace')).toBeTruthy()
 		await user.click(screen.getByRole('menuitem', { name: 'Se déconnecter' }))
 		expect(onSignOut).toHaveBeenCalledOnce()
 	})
@@ -96,5 +104,25 @@ describe('UserMenu', () => {
 		).toBe('true')
 		await user.click(screen.getByRole('menuitemradio', { name: 'Sombre' }))
 		expect(onThemeChange).toHaveBeenCalledWith('dark')
+	})
+
+	it('opens the personal LLM keys', async () => {
+		const onOpenProviderKeys = vi.fn()
+		render(
+			<UserMenu
+				displayName="Ada Lovelace"
+				organizationName="Acme"
+				theme="system"
+				onThemeChange={vi.fn()}
+				onOpenProviderKeys={onOpenProviderKeys}
+			/>,
+		)
+		const user = userEvent.setup()
+		await open(user)
+
+		await user.click(
+			await screen.findByRole('menuitem', { name: 'Mes clés LLM' }),
+		)
+		expect(onOpenProviderKeys).toHaveBeenCalledOnce()
 	})
 })

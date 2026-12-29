@@ -7,6 +7,7 @@ export type RunStatus = Schemas.RunStatusResponse
 export const RUN_STATUS_LABEL: Record<RunStatus, string> = {
 	queued: 'En file d’attente',
 	running: 'En cours',
+	paused: 'En pause',
 	succeeded: 'Terminée',
 	failed: 'Échec',
 	cancelled: 'Annulée',
@@ -15,7 +16,16 @@ export const RUN_STATUS_LABEL: Record<RunStatus, string> = {
 export const RUN_POLL_MS = 2000
 
 export function isActiveRun(status: RunStatus): boolean {
-	return status === 'queued' || status === 'running'
+	return status === 'queued' || status === 'running' || status === 'paused'
+}
+
+export function runStatusLabel(
+	status: RunStatus,
+	pausedReason?: string | null,
+): string {
+	return status === 'paused' && pausedReason === 'budget'
+		? 'En pause : budget atteint'
+		: RUN_STATUS_LABEL[status]
 }
 
 /**
@@ -104,11 +114,33 @@ export function initialRunPlan(
 			? 'repository'
 			: 'connectors'
 	return {
+		...withPrimary(
+			{
+				target,
+				repository: '',
+				baseBranch: '',
+				allowWrites: false,
+				extraRepositories: [],
+			},
+			mentioned ?? grants[0] ?? '',
+			grants,
+		),
 		target,
-		repository: mentioned ?? grants[0] ?? '',
-		baseBranch: '',
-		allowWrites: false,
-		extraRepositories: [],
+	}
+}
+
+/** Le plan sur un dépôt autorisé, avec les autres dépôts de l'agent s'ils tiennent dans un run. */
+export function withPrimary(
+	plan: RunPlan,
+	repository: string,
+	grants: ReadonlyArray<string>,
+): RunPlan {
+	const others = extraCandidates(grants, repository)
+	return {
+		...plan,
+		target: 'repository',
+		repository,
+		extraRepositories: others.length <= MAX_EXTRA_REPOSITORIES ? others : [],
 	}
 }
 
@@ -140,11 +172,7 @@ export function writesHint(plan: RunPlan): string {
 }
 
 export type RunErrorKind =
-	| 'not_connected'
-	| 'no_provider'
-	| 'github'
-	| 'agent_repositories'
-	| 'message'
+	'not_connected' | 'no_provider' | 'github' | 'agent_repositories' | 'message'
 
 export interface RunErrorInfo {
 	kind: RunErrorKind
@@ -171,12 +199,46 @@ function keyed(
 
 function reasonOf(message: string | undefined): string | undefined {
 	if (!message) return undefined
-	const at = message.indexOf(' : ')
-	const reason = at === -1 ? message : message.slice(at + 3)
+	const at = message.indexOf(': ')
+	const reason = at === -1 ? message : message.slice(at + 2)
 	return reason.trim() || undefined
 }
 
-export function describeRunError(error: unknown): RunErrorInfo {
+export const WRITES_REFUSED =
+	"Cet agent n'a pas le droit d'écrire sans validation : son autonomie est « Sur validation » ou « Lecture seule ». Relance sans les écritures, ou demande à un administrateur de passer l'agent en « Autonome » (onglet Permissions de l'agent)."
+
+const REFUSAL_STATUS: Readonly<Record<string, number>> = {
+	not_connected: 409,
+	no_provider: 409,
+	provider_not_usable: 409,
+	github_not_connected: 409,
+	executor_disabled: 409,
+	agent_identity_not_active: 409,
+	budget_spent: 409,
+	card_without_agent: 422,
+	agent_archived: 422,
+	agent_paused: 422,
+	agent_without_connector: 422,
+	repository_not_granted: 422,
+	too_many_repositories: 422,
+	agent_read_only: 422,
+}
+
+/** Ce que la personne lit pour un refus de lancement connu ; `undefined` sinon. */
+export function describeRefusal(
+	code: string | null | undefined,
+	message?: string | null,
+): string | undefined {
+	const status = code ? REFUSAL_STATUS[code] : undefined
+	if (!status) return undefined
+	return describeRunError({ status, code, message: message ?? undefined })
+		.message
+}
+
+export function describeRunError(
+	error: unknown,
+	options: { allowWrites?: boolean } = {},
+): RunErrorInfo {
 	const { status, code, message } = fieldOf(error)
 	const is = (key: string) => keyed(code, message, key)
 	const info = (
@@ -187,17 +249,23 @@ export function describeRunError(error: unknown): RunErrorInfo {
 	if (status === 409) {
 		if (is('not_connected')) {
 			return info(
-				message ?? "Un connecteur de l'agent n'est pas connecté.",
+				"Un connecteur de l'agent n'est pas connecté.",
 				false,
 				'not_connected',
 			)
 		}
 		if (is('no_provider')) {
 			return info(
-				message ??
-					'Aucun fournisseur LLM connecté. Connectez-en un pour lancer cet agent.',
+				'Aucun fournisseur LLM connecté. Connectez-en un pour lancer cet agent.',
 				false,
 				'no_provider',
+			)
+		}
+		if (is('provider_not_usable')) {
+			return info(
+				message && message !== 'provider_not_usable'
+					? message
+					: "Le fournisseur de l'agent n'est pas utilisable : choisis-en un autre dans son onglet Runtime.",
 			)
 		}
 		if (is('github_not_connected')) {
@@ -216,6 +284,11 @@ export function describeRunError(error: unknown): RunErrorInfo {
 		if (is('agent_identity_not_active')) {
 			return info(
 				"L'identité FerrisKey de l'agent n'est pas encore prête : réessaie dans une minute.",
+			)
+		}
+		if (is('budget_spent')) {
+			return info(
+				"Le budget mensuel de l'organisation ou de cet agent est épuisé : un administrateur peut le relever dans l'audit.",
 			)
 		}
 		if (is('execution_already_active')) {
@@ -247,6 +320,10 @@ export function describeRunError(error: unknown): RunErrorInfo {
 				)
 			case 'too_many_repositories':
 				return info(TOO_MANY_REPOSITORIES)
+			case 'agent_read_only':
+				return info(
+					"L'agent est plafonné à la lecture seule : il n'écrit rien, même avec une validation.",
+				)
 			case 'invalid':
 				return info(
 					'Le dépôt ou la branche de base est invalide : vérifie le nom de la branche.',
@@ -263,6 +340,7 @@ export function describeRunError(error: unknown): RunErrorInfo {
 				'github',
 			)
 		}
+		if (options.allowWrites) return info(WRITES_REFUSED)
 		return info("Tu n'as pas le droit d'exécuter cet agent.")
 	}
 	return info("Le lancement de l'agent a échoué. Réessaie.")
@@ -270,7 +348,7 @@ export function describeRunError(error: unknown): RunErrorInfo {
 
 /**
  * Le rond d'une tâche : le dernier run dit où elle en est (en cours, en file,
- * terminé, en échec, arrêté). Une carte déjà close garde son statut.
+ * en échec, arrêté). Une carte close, ou dont le run a réussi, garde son statut.
  */
 export function runIconStatus(
 	card: TaskStatus,
@@ -282,8 +360,10 @@ export function runIconStatus(
 			return 'progress'
 		case 'queued':
 			return 'queued'
+		case 'paused':
+			return 'stopped'
 		case 'succeeded':
-			return card === 'cancelled' ? card : 'done'
+			return card
 		case 'failed':
 			return card === 'done' || card === 'cancelled' ? card : 'failed'
 		case 'cancelled':

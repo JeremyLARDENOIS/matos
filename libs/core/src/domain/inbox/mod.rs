@@ -19,6 +19,7 @@ pub enum InboxKind {
     Card,
     Source,
     Routine,
+    Budget,
 }
 
 impl InboxKind {
@@ -29,6 +30,7 @@ impl InboxKind {
             Self::Card => "card",
             Self::Source => "source",
             Self::Routine => "routine",
+            Self::Budget => "budget",
         }
     }
 }
@@ -43,6 +45,7 @@ impl TryFrom<&str> for InboxKind {
             "card" => Ok(Self::Card),
             "source" => Ok(Self::Source),
             "routine" => Ok(Self::Routine),
+            "budget" => Ok(Self::Budget),
             other => Err(CoreError::Invalid(format!("unknown inbox kind {other}"))),
         }
     }

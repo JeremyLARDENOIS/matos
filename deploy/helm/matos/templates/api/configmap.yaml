@@ -24,7 +24,7 @@ data:
   IGGY_ADDRESS: {{ .Values.config.iggy.address | quote }}
   IGGY_STREAM: {{ .Values.config.iggy.stream | quote }}
   IGGY_PARTITIONS: {{ .Values.config.iggy.partitions | quote }}
-  ANALYTICS_URI: {{ .Values.analytics.mountPath | quote }}
+  ANALYTICS_URI: {{ include "matos.analyticsUri" . | quote }}
   INTEGRATIONS_ALLOW_INSECURE_HTTP: {{ .Values.config.integrations.allowInsecureHttp | quote }}
   INTEGRATIONS_ALLOW_PRIVATE_NETWORKS: {{ .Values.config.integrations.allowPrivateNetworks | quote }}
   S3_ENDPOINT: {{ include "matos.s3Endpoint" . | quote }}

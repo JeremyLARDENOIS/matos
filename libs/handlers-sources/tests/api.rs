@@ -3,7 +3,7 @@
 use axum::{Extension, Router};
 use chrono::Utc;
 use matos_auth::{AcceptedClients, Actor, FerrisKeyVerifier, Identity};
-use matos_common::{CoreError, OrganizationId};
+use matos_common::{CoreError, OrganizationId, SourceId};
 use matos_core::{
     MatosUseCase, Organization, OrganizationSlug,
     domain::{
@@ -132,6 +132,8 @@ async fn fixture(actor: Option<&str>) -> Option<Fixture> {
                 act: None,
             }),
             roles: vec![],
+            scopes: vec![],
+            expires_at: None,
         },
         organization: organization.clone(),
         token: SecretToken::new("user-token"),
@@ -200,7 +202,10 @@ impl Fixture {
         let agent = self
             .usecase
             .create_crew_agent(
-                self.subject(),
+                Subject {
+                    is_admin: true,
+                    ..self.subject()
+                },
                 CreateAgent {
                     slug: slug.into(),
                     name: slug.into(),
@@ -531,6 +536,46 @@ async fn invalid_input_and_a_duplicate_slug_are_refused() {
         let (status, body) = fixture.post("/api/v1/sources", invalid).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     }
+}
+
+#[tokio::test]
+async fn only_the_creator_or_an_admin_changes_or_tests_a_source() {
+    let Some(fixture) = fixture(None).await else {
+        return;
+    };
+    let agent = fixture.agent("darnold", &[]).await;
+    let (id, _) = fixture
+        .create(json!({
+            "slug": "boite",
+            "name": "Boîte",
+            "default_agent_id": agent.id,
+        }))
+        .await;
+    let id = SourceId(id.parse().unwrap());
+    let other = Subject {
+        id: "user-2".into(),
+        ..fixture.subject()
+    };
+    let admin = Subject {
+        is_admin: true,
+        ..other.clone()
+    };
+
+    let rotated = fixture.usecase.rotate_source_token(other.clone(), id).await;
+    let tested = fixture.usecase.test_source(other.clone(), id).await;
+    let read = fixture.usecase.get_source(other, id).await;
+
+    assert!(matches!(rotated, Err(CoreError::Forbidden { .. })));
+    assert!(matches!(tested, Err(CoreError::Forbidden { .. })));
+    assert!(read.is_ok());
+    assert!(fixture.usecase.rotate_source_token(admin, id).await.is_ok());
+    assert!(
+        fixture
+            .usecase
+            .archive_source(fixture.subject(), id)
+            .await
+            .is_ok()
+    );
 }
 
 #[tokio::test]

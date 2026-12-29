@@ -1,0 +1,19 @@
+# k3d cluster of the local Matos platform: one server, one agent, Traefik
+# (shipped by k3s) behind the k3d load balancer on the host's port 80.
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: matos
+servers: 1
+agents: 1
+image: rancher/k3s:v1.31.5-k3s1
+ports:
+  # Loopback only: *.localhost resolves to 127.0.0.1, the LAN never sees the cluster.
+  - port: 127.0.0.1:80:80
+    nodeFilters:
+      - loadbalancer
+options:
+  kubeconfig:
+    updateDefaultKubeconfig: true
+    # The scripts always pass --context k3d-matos; the current context stays as it was.
+    switchCurrentContext: false

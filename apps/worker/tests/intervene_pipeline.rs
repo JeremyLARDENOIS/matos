@@ -15,6 +15,7 @@ use matos_core::{
     domain::{
         agent::{SecretToken, Usage},
         authorization::Subject,
+        budget::{BudgetSettings, Limit, prices::PriceBook},
         card::{
             Card, Column,
             service::{CreateCard, MoveCard},
@@ -35,7 +36,7 @@ use matos_core::{
         provider::{ModelAssignments, ModelRef, ProviderKind},
         run::{
             StepKind,
-            step::{Step, StepStatus},
+            step::{Pricing, Step, StepStatus},
         },
     },
     infrastructure::{crypto::SecretCipher, postgres},
@@ -215,8 +216,10 @@ impl IntegratorRuntime for Script {
                 model: "chat".into(),
                 input_tokens: 100,
                 output_tokens: 20,
+                ..Default::default()
             },
             cost_micros: 1_234,
+            price_estimated: false,
             stopped: self.stopped.clone(),
         })
     }
@@ -904,6 +907,7 @@ async fn a_run_resumed_after_its_step_was_recorded_only_finishes_and_comments() 
                 output: Some(json!({"tool_calls": [], "stopped": null, "report": "Fait."})),
                 usage: Usage::default(),
                 cost_micros: 4_200,
+                price_estimated: false,
                 latency_ms: Some(10),
                 error: None,
                 started_at: Utc::now(),
@@ -1073,6 +1077,7 @@ async fn without_a_usable_model_the_step_fails_and_the_agent_never_starts() {
     models.integrator = Some(ModelRef {
         provider: ProviderKind::Anthropic,
         model: "claude-sonnet-5-5".into(),
+        key: None,
     });
     let pipeline = InterventionPipeline::new(
         world.usecase.clone(),
@@ -1089,7 +1094,7 @@ async fn without_a_usable_model_the_step_fails_and_the_agent_never_starts() {
     assert_eq!(seen.runs(), 0);
     let (status, failure) = run_row(&world.pool, world.run_id).await;
     assert_eq!(status, "failed");
-    assert!(failure.unwrap().starts_with("aucun modèle utilisable : "));
+    assert!(failure.unwrap().starts_with("no usable model: "));
     assert_eq!(step(&world.pool, world.run_id).await.status, "failed");
     assert_eq!(comments(&world.pool, world.card.id).await.len(), 1);
 }
@@ -1107,4 +1112,87 @@ async fn a_finished_or_alive_run_is_not_claimed_again() {
 
     assert_eq!(seen.runs(), 1, "a finished run is left alone");
     assert_eq!(comments(&world.pool, world.card.id).await.len(), 1);
+}
+
+fn priced() -> PriceBook {
+    PriceBook::new(vec![(
+        ProviderKind::OpenAiCompatible,
+        "chat".into(),
+        Pricing {
+            input_per_million_micros: 1_000_000,
+            output_per_million_micros: 10_000_000,
+        },
+    )])
+}
+
+async fn limit_organization(world: &World, cents: i64) {
+    world
+        .usecase
+        .save_budgets(
+            human(world.organization_id, true),
+            BudgetSettings::new(Some(Limit::new(cents, None).unwrap()), vec![]).unwrap(),
+        )
+        .await
+        .unwrap();
+}
+
+async fn held(world: &World) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM budget_reservations WHERE run_id = $1 AND status <> 'released'",
+    )
+    .bind(world.run_id.0)
+    .fetch_one(&world.pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn an_intervention_over_the_budget_pauses_without_calling_the_model() {
+    let Some(world) = world(&[(Slot::Staging, Access::Write)]).await else {
+        return;
+    };
+    limit_organization(&world, 100).await;
+    sqlx::query(
+        "INSERT INTO run_steps (id, run_id, organization_id, seq, kind, status, attempt, cost_micros, started_at) VALUES ($1, $2, $3, 5, 'write', 'succeeded', 1, 999000, now())",
+    )
+    .bind(Uuid::now_v7())
+    .bind(world.run_id.0)
+    .bind(world.organization_id.0)
+    .execute(&world.pool)
+    .await
+    .unwrap();
+    let (seen, connector) = (Seen::default(), Connector::default());
+    let pipeline = world
+        .pipeline(world.script(&seen, vec![]), &connector)
+        .with_prices(priced());
+
+    pipeline.execute(world.run_id, None).await.unwrap();
+
+    assert_eq!(seen.runs(), 0);
+    let paused: (String, Option<String>) =
+        sqlx::query_as("SELECT status, paused_reason FROM runs WHERE id = $1")
+            .bind(world.run_id.0)
+            .fetch_one(&world.pool)
+            .await
+            .unwrap();
+    assert_eq!(paused, ("paused".into(), Some("budget".into())));
+    assert_eq!(held(&world).await, 0);
+}
+
+#[tokio::test]
+async fn an_intervention_under_the_budget_runs_and_releases_its_hold() {
+    let Some(world) = world(&[(Slot::Staging, Access::Write)]).await else {
+        return;
+    };
+    limit_organization(&world, 100_000).await;
+    let (seen, connector) = (Seen::default(), Connector::default());
+    let pipeline = world
+        .pipeline(world.script(&seen, vec![]), &connector)
+        .with_prices(priced());
+
+    pipeline.execute(world.run_id, None).await.unwrap();
+
+    assert_eq!(seen.runs(), 1);
+    assert_eq!(run_row(&world.pool, world.run_id).await.0, "succeeded");
+    assert_eq!(held(&world).await, 0);
 }

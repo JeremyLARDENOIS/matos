@@ -1,5 +1,17 @@
 import type { Schemas } from '#/api/api.client'
 import type { SevTone } from '#/domain/audit/ui/sev'
+import {
+	centsToMoney,
+	formatCents,
+	formatDateLong,
+	formatDay,
+	formatDurationPadded,
+	formatTime,
+	formatWeekday,
+	type Money,
+	moneyToCents,
+	USD_MONEY,
+} from '#/lib/format'
 
 export type AuditEvent = Schemas.AuditEventResponse
 export type Severity = Schemas.SeverityDto
@@ -28,19 +40,21 @@ export const RUN_STATUSES: ReadonlyArray<{
 }> = [
 	{ status: 'queued', label: 'en file', tone: 'info' },
 	{ status: 'running', label: 'en cours', tone: 'vio' },
+	{ status: 'paused', label: 'en pause', tone: 'warn' },
 	{ status: 'succeeded', label: 'terminée', tone: 'ok' },
 	{ status: 'failed', label: 'échec', tone: 'crit' },
 	{ status: 'cancelled', label: 'annulée', tone: 'warn' },
 ]
 
-export function runStatusOf(status: RunStatus) {
-	return (
-		RUN_STATUSES.find((item) => item.status === status) ?? {
-			status,
-			label: status,
-			tone: 'info' as const,
-		}
-	)
+export function runStatusOf(status: RunStatus, pausedReason?: string | null) {
+	const found = RUN_STATUSES.find((item) => item.status === status) ?? {
+		status,
+		label: status,
+		tone: 'info' as const,
+	}
+	return status === 'paused' && pausedReason === 'budget'
+		? { ...found, label: 'En pause : budget atteint' }
+		: found
 }
 
 export function runAgent(run: Schemas.RunResponse): AgentRef | null {
@@ -58,11 +72,7 @@ export function runDuration(
 		Math.round((end - Date.parse(run.started_at)) / 1000),
 	)
 	if (Number.isNaN(seconds)) return '–'
-	if (seconds < 60) return `${seconds} s`
-	const minutes = Math.floor(seconds / 60)
-	if (minutes < 60)
-		return `${minutes} min ${String(seconds % 60).padStart(2, '0')}`
-	return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')}`
+	return formatDurationPadded(seconds)
 }
 
 export interface MonthWindow {
@@ -88,17 +98,9 @@ export function initials(name: string): string {
 		.toUpperCase()
 }
 
-const TIME = new Intl.DateTimeFormat('fr-FR', {
-	hour: '2-digit',
-	minute: '2-digit',
-})
-const DAY = new Intl.DateTimeFormat('fr-FR', {
-	weekday: 'long',
-	day: 'numeric',
-	month: 'long',
-})
+export const dateOf = (iso: string): string => formatDateLong(iso)
 
-export const timeOf = (iso: string): string => TIME.format(new Date(iso))
+export const timeOf = (iso: string): string => formatTime(iso)
 
 export interface DayGroup {
 	day: string
@@ -109,7 +111,7 @@ export interface DayGroup {
 export function groupByDay(events: ReadonlyArray<AuditEvent>): DayGroup[] {
 	const groups: { day: string; events: AuditEvent[] }[] = []
 	for (const event of events) {
-		const day = DAY.format(new Date(event.occurred_at))
+		const day = formatWeekday(event.occurred_at)
 		const last = groups.at(-1)
 		if (last?.day === day) last.events.push(event)
 		else groups.push({ day, events: [event] })
@@ -122,31 +124,45 @@ const MICROS_PER_CENT = 10_000
 export const microsToCents = (micros: number): number =>
 	Math.round(micros / MICROS_PER_CENT)
 
-const USD = new Intl.NumberFormat('fr-FR', {
-	style: 'currency',
-	currency: 'USD',
-	currencyDisplay: 'narrowSymbol',
-})
-
-export const formatCents = (cents: number): string =>
-	USD.format(cents / 100).replace(/ /g, ' ')
+export { formatCents }
 
 export interface BudgetDraft {
 	/** `null` pour le budget de l'organisation. */
 	agentId: string | null
+	memberSubject?: string
 	label: string
 	limit: string
 	threshold: string
 }
 
-export function draftsOf(budgets: ReadonlyArray<Budget>): BudgetDraft[] {
+export const isOrganizationDraft = (draft: BudgetDraft): boolean =>
+	draft.agentId === null && draft.memberSubject === undefined
+
+export const draftKey = (draft: BudgetDraft): string =>
+	draft.memberSubject !== undefined
+		? `member:${draft.memberSubject}`
+		: (draft.agentId ?? 'organization')
+
+export const budgetLabel = (budget: Budget): string => {
+	if (budget.scope === 'organization') return 'Organisation'
+	if (budget.scope === 'member')
+		return `${budget.member_name ?? budget.member_subject ?? 'Membre'} (membre)`
+	return budget.agent_name ?? 'Agent'
+}
+
+export function draftsOf(
+	budgets: ReadonlyArray<Budget>,
+	money: Money = USD_MONEY,
+): BudgetDraft[] {
 	return budgets.map((budget) => ({
-		agentId: budget.scope === 'organization' ? null : (budget.agent_id ?? null),
-		label:
-			budget.scope === 'organization'
-				? 'Organisation'
-				: (budget.agent_name ?? 'Agent'),
-		limit: String(budget.monthly_limit_cents / 100),
+		agentId: budget.scope === 'agent' ? (budget.agent_id ?? null) : null,
+		...(budget.scope === 'member' && budget.member_subject
+			? { memberSubject: budget.member_subject }
+			: {}),
+		label: budgetLabel(budget),
+		limit: String(
+			Math.round(centsToMoney(budget.monthly_limit_cents, money) * 100) / 100,
+		),
 		threshold: String(budget.alert_threshold_percent),
 	}))
 }
@@ -155,10 +171,10 @@ export type DraftResult =
 	| { ok: true; request: Schemas.SaveBudgetsRequest }
 	| { ok: false; reason: string }
 
-function parseLimit(value: string): number | null {
+function parseLimit(value: string, money: Money): number | null {
 	const amount = Number(value.replace(',', '.').trim())
 	if (!value.trim() || !Number.isFinite(amount) || amount < 0) return null
-	return Math.round(amount * 100)
+	return moneyToCents(amount, money)
 }
 
 function parseThreshold(value: string): number | null | undefined {
@@ -170,11 +186,15 @@ function parseThreshold(value: string): number | null | undefined {
 }
 
 /** Construit la requête `PUT /budgets`, qui remplace l'ensemble des budgets. */
-export function saveRequestOf(drafts: ReadonlyArray<BudgetDraft>): DraftResult {
+export function saveRequestOf(
+	drafts: ReadonlyArray<BudgetDraft>,
+	money: Money = USD_MONEY,
+): DraftResult {
 	let organization: Schemas.LimitRequest | null = null
 	const agents: Schemas.AgentLimitRequest[] = []
+	const members: Schemas.MemberLimitRequest[] = []
 	for (const draft of drafts) {
-		const cents = parseLimit(draft.limit)
+		const cents = parseLimit(draft.limit, money)
 		if (cents === null)
 			return { ok: false, reason: `Montant invalide pour ${draft.label}.` }
 		const threshold = parseThreshold(draft.threshold)
@@ -189,10 +209,46 @@ export function saveRequestOf(drafts: ReadonlyArray<BudgetDraft>): DraftResult {
 				? {}
 				: { alert_threshold_percent: threshold }),
 		}
-		if (draft.agentId === null) organization = limit
+		if (draft.memberSubject !== undefined)
+			members.push({ member_subject: draft.memberSubject, ...limit })
+		else if (draft.agentId === null) organization = limit
 		else agents.push({ agent_id: draft.agentId, ...limit })
 	}
-	return { ok: true, request: { organization, agents } }
+	return { ok: true, request: { organization, agents, members } }
+}
+
+export type OverrideResult =
+	| { ok: true; request: Schemas.GrantOverrideRequest }
+	| { ok: false; reason: string }
+
+export const OVERRIDE_REASON_MAX = 500
+
+export function overrideRequestOf(
+	amount: string,
+	reason: string,
+	money: Money = USD_MONEY,
+): OverrideResult {
+	const dollars = Number(amount.replace(',', '.').trim())
+	const cents = moneyToCents(dollars, money)
+	if (!amount.trim() || !Number.isFinite(dollars) || cents < 1)
+		return { ok: false, reason: 'Montant invalide : il doit dépasser 0.' }
+	const text = reason.trim()
+	if (text.length < 1 || text.length > OVERRIDE_REASON_MAX)
+		return {
+			ok: false,
+			reason: `Motif requis (1 à ${OVERRIDE_REASON_MAX} caractères).`,
+		}
+	return { ok: true, request: { extra_cents: cents, reason: text } }
+}
+
+export function describeOverrideError(error: unknown): string {
+	const status = (error as { status?: number } | null)?.status
+	if (status === 403)
+		return 'Seuls les administrateurs de Matos peuvent accorder une dérogation.'
+	if (status === 404) return "Ce budget n'existe plus. Recharge la page."
+	if (status === 422)
+		return 'Dérogation refusée par le serveur : vérifie le montant et le motif.'
+	return "La dérogation n'a pas pu être accordée."
 }
 
 export function describeBudgetError(error: unknown): string {
@@ -202,4 +258,81 @@ export function describeBudgetError(error: unknown): string {
 	if (status === 422)
 		return 'Budgets refusés par le serveur : vérifie les montants.'
 	return "Les budgets n'ont pas pu être enregistrés."
+}
+
+export interface EventDecision {
+	label: string
+	tone: SevTone
+}
+
+const APPROVAL_DECISIONS: Readonly<Record<string, EventDecision>> = {
+	approved: { label: 'Approuvé', tone: 'ok' },
+	rejected: { label: 'Refusé', tone: 'crit' },
+	expired: { label: 'Expiré', tone: 'info' },
+}
+
+function payloadText(event: AuditEvent, field: string): string | null {
+	const value = event.payload[field]
+	return typeof value === 'string' && value.trim() !== '' ? value : null
+}
+
+/** La décision humaine portée par l'événement : demande d'approbation ou verdict. */
+export function eventDecision(event: AuditEvent): EventDecision | null {
+	if (event.type === 'approval.requested')
+		return { label: 'Humain requis', tone: 'warn' }
+	if (event.type === 'approval.decided')
+		return APPROVAL_DECISIONS[payloadText(event, 'status') ?? ''] ?? null
+	return null
+}
+
+/** Le coût de l'événement en micro-dollars, quand il en porte un. */
+export function eventCost(event: AuditEvent): number | null {
+	const value = event.payload.cost_micros
+	return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+/** Ce sur quoi porte l'action : outil, dépôt, sinon la tâche ou l'exécution. */
+export function eventResource(event: AuditEvent): string | null {
+	const named =
+		payloadText(event, 'tool') ??
+		payloadText(event, 'repository') ??
+		payloadText(event, 'resource')
+	if (named) return named
+	if (event.card_id) return `tâche ${event.card_id.slice(0, 8)}`
+	if (event.run_id) return `run ${event.run_id.slice(0, 8)}`
+	return null
+}
+
+/** Le motif d'un refus, d'une pause ou d'un échec. */
+export function eventReason(event: AuditEvent): string | null {
+	return (
+		payloadText(event, 'reason') ??
+		payloadText(event, 'failure') ??
+		payloadText(event, 'decision_note')
+	)
+}
+
+/** Le membre pour qui l'agent agit (`act`), quand l'événement le nomme. */
+export function eventActsFor(event: AuditEvent): string | null {
+	return payloadText(event, 'initiated_by')
+}
+
+export function subjectOf(actor: AuditEvent['actor']): string {
+	if (actor.kind === 'system') return 'system'
+	const prefix = actor.kind === 'agent' ? 'agent' : 'user'
+	return `${prefix}:${actor.id ?? actor.name}`
+}
+
+const dayKey = (date: Date) =>
+	`${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
+
+/** L'heure le jour même, « hier » la veille, sinon la date courte. */
+export function eventWhen(iso: string, now: Date = new Date()): string {
+	const date = new Date(iso)
+	if (Number.isNaN(date.getTime())) return ''
+	if (dayKey(date) === dayKey(now)) return formatTime(date)
+	const yesterday = new Date(now)
+	yesterday.setDate(now.getDate() - 1)
+	if (dayKey(date) === dayKey(yesterday)) return 'hier'
+	return formatDay(date)
 }

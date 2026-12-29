@@ -2,11 +2,7 @@ import { Badge } from '#/components/ui/badge'
 import { cn } from '#/lib/utils'
 
 export type StatusTone =
-	| 'neutral'
-	| 'running'
-	| 'success'
-	| 'danger'
-	| 'attention'
+	'neutral' | 'running' | 'success' | 'danger' | 'attention'
 
 const DOTS: Record<StatusTone, string> = {
 	neutral: 'bg-signal-neutral',

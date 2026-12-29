@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT EXISTS (\n                SELECT 1 FROM runs WHERE card_id = $1 AND status IN ('queued', 'running', 'paused')\n            ) AS \"active!\"\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "active!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "359429e7dc1079318687035dfb95bb4f4302eddfa06f4a4740e5bc2ab8f20c62"
+}

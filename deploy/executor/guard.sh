@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 GUARD_TAB=$'\t'
 GUARD_LINT_LINES=20
 GUARD_LINT_LINE_CHARS=300
@@ -6,6 +7,10 @@ GUARD_LINT_TIMEOUT=900
 guard_reasons=()
 quality_status=not_run
 quality_excerpt=""
+test_status=not_run
+test_excerpt=""
+setup_status=not_run
+setup_excerpt=""
 
 guard_timeout() {
   if command -v timeout >/dev/null 2>&1; then
@@ -44,6 +49,7 @@ guard_denied_paths() {
     while IFS= read -r entry; do
       [ -n "$entry" ] || continue
       hit=false
+      # shellcheck disable=SC2254
       case "$entry" in
         */) case "$path" in "$entry"*) hit=true ;; esac ;;
         *) case "$base" in $entry) hit=true ;; esac ;;
@@ -155,10 +161,69 @@ guard_format() {
   git add -A
 }
 
+guard_command_run() {
+  local out status=0
+  out="$(mktemp /tmp/command.XXXXXX)"
+  guard_timeout "$1" bash -c "$2" </dev/null >"$out" 2>&1 || status=1
+  command_excerpt=""
+  if [ "$status" -eq 0 ]; then
+    command_status=passed
+  else
+    command_status=failed
+    command_excerpt="$(head -n "$GUARD_LINT_LINES" "$out" | cut -c1-"$GUARD_LINT_LINE_CHARS")"
+  fi
+  cat "$out" >&2
+  rm -f "$out"
+}
+
+guard_setup() {
+  setup_status=not_run
+  setup_excerpt=""
+  [ -n "${MATOS_SETUP_COMMAND:-}" ] || return 0
+  guard_command_run "${MATOS_SETUP_TIMEOUT:-900}" "$MATOS_SETUP_COMMAND"
+  setup_status="$command_status"
+  setup_excerpt="$command_excerpt"
+}
+
+guard_setup_marker() {
+  local excerpt=""
+  if [ -n "$setup_excerpt" ]; then
+    excerpt=",\"excerpt\":\"$(printf '%s\n' "$setup_excerpt" | guard_json)\""
+  fi
+  printf '{"type":"matos","event":"setup","status":"%s"%s}\n' "$setup_status" "$excerpt"
+}
+
+guard_test() {
+  test_status=not_run
+  test_excerpt=""
+  [ -n "${MATOS_TEST_COMMAND:-}" ] || return 0
+  guard_command_run "${GUARD_TEST_TIMEOUT:-1200}" "$MATOS_TEST_COMMAND"
+  test_status="$command_status"
+  test_excerpt="$command_excerpt"
+}
+
+guard_commands_prompt() {
+  [ -n "${MATOS_SETUP_COMMAND:-}${MATOS_TEST_COMMAND:-}${MATOS_LINT_COMMAND:-}" ] || return 0
+  printf '\n- The repository declares the commands to use in its .matos.toml. Use them to install the dependencies, to test and to lint, instead of guessing:\n'
+  [ -z "${MATOS_SETUP_COMMAND:-}" ] || printf '  - setup: `%s`\n' "$MATOS_SETUP_COMMAND"
+  [ -z "${MATOS_TEST_COMMAND:-}" ] || printf '  - test: `%s`\n' "$MATOS_TEST_COMMAND"
+  [ -z "${MATOS_LINT_COMMAND:-}" ] || printf '  - lint: `%s`\n' "$MATOS_LINT_COMMAND"
+  case "$setup_status" in
+    passed) printf '  The setup command already ran and passed: do not run it again.\n' ;;
+    failed) printf '  The setup command already ran and failed: the dependencies may be missing, say so in your summary if it blocks you.\n' ;;
+  esac
+}
+
 guard_lint() {
   local out status=0 ran=false
   quality_status=not_run
   quality_excerpt=""
+  if [ -n "${MATOS_LINT_COMMAND:-}" ]; then
+    guard_command_run "$GUARD_LINT_TIMEOUT" "$MATOS_LINT_COMMAND"
+    quality_status="$command_status"
+    quality_excerpt="$command_excerpt"
+    return 0
+  fi
   out="$(mktemp /tmp/lint.XXXXXX)"
   if [ -f Cargo.toml ] && command -v cargo >/dev/null 2>&1; then
     ran=true
@@ -182,12 +247,18 @@ guard_lint() {
 }
 
 guard_quality_marker() {
-  local repository="${1:-}" excerpt="" tag=""
+  local repository="${1:-}" excerpt="" tag="" tested=""
   if [ -n "$repository" ]; then
     tag=",\"repository\":\"$repository\""
   fi
   if [ -n "$quality_excerpt" ]; then
     excerpt=",\"excerpt\":\"$(printf '%s\n' "$quality_excerpt" | guard_json)\""
   fi
-  printf '{"type":"matos","event":"quality","lint":"%s"%s%s}\n' "$quality_status" "$tag" "$excerpt"
+  if [ "$test_status" != not_run ]; then
+    tested=",\"test\":\"$test_status\""
+    if [ -n "$test_excerpt" ]; then
+      tested="$tested,\"test_excerpt\":\"$(printf '%s\n' "$test_excerpt" | guard_json)\""
+    fi
+  fi
+  printf '{"type":"matos","event":"quality","lint":"%s"%s%s%s}\n' "$quality_status" "$tag" "$excerpt" "$tested"
 }

@@ -15,8 +15,8 @@ export function FullscreenMessage({ icon, title, message, action }: Props) {
 				<MatosMark className="size-7" />
 				<MatosWordmark />
 			</div>
-			<div className="flex flex-1 items-center justify-center p-6">
-				<div className="flex w-full max-w-md flex-col items-center gap-4 rounded-lg border bg-card px-8 py-10 text-center">
+			<div className="flex flex-1 items-center justify-center p-5">
+				<div className="flex w-full max-w-md flex-col items-center gap-4 rounded-lg border bg-card px-8 py-8 text-center">
 					{icon ? (
 						<span className="flex size-11 items-center justify-center rounded-md bg-secondary text-secondary-foreground">
 							{icon}

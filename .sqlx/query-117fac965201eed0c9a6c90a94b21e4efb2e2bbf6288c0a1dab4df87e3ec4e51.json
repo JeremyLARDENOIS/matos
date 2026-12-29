@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO conversation_costs (\n                id, organization_id, conversation_id, owner_subject, model,\n                input_tokens, output_tokens, cost_micros, created_at\n            )\n            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "117fac965201eed0c9a6c90a94b21e4efb2e2bbf6288c0a1dab4df87e3ec4e51"
+}

@@ -1,36 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import {
 	axisDates,
-	CHART_HEIGHT,
+	barHeights,
 	dailySeries,
+	dayLabel,
 	dayWindow,
-	stackedBars,
 } from '#/domain/dashboard/chart'
 
-describe('stackedBars', () => {
-	it('stacks the segments of a bar from the bottom', () => {
-		const bars = stackedBars([[3, 1]])
-		expect(bars).toHaveLength(2)
-		expect(bars[0]?.series).toBe(0)
-		expect((bars[0]?.y ?? 0) + (bars[0]?.height ?? 0)).toBeCloseTo(
-			CHART_HEIGHT - 0.6,
-			5,
-		)
-		expect(bars[1]?.y).toBeLessThan(bars[0]?.y ?? 0)
-	})
-
-	it('skips empty segments and scales to the tallest bar', () => {
-		const bars = stackedBars([
-			[2, 0],
-			[4, 0],
-		])
-		expect(bars).toHaveLength(2)
-		expect(bars[1]?.height).toBeCloseTo(CHART_HEIGHT - 4 - 0.6, 5)
+describe('barHeights', () => {
+	it('scales to the tallest bar and keeps a stub for quiet days', () => {
+		expect(barHeights([0, 2, 4])).toEqual([3, 50, 100])
 	})
 
 	it('draws nothing when every value is zero', () => {
-		expect(stackedBars([[0], [0]])).toEqual([])
-		expect(stackedBars([])).toEqual([])
+		expect(barHeights([0, 0])).toEqual([])
+		expect(barHeights([])).toEqual([])
 	})
 })
 
@@ -45,15 +29,19 @@ describe('dayWindow', () => {
 
 describe('dailySeries', () => {
 	it('fills the missing days with zeros', () => {
-		const rows = [{ key: '2026-11-17T00:00:00Z', runs: 4, failed: 1 }]
-		const series = dailySeries(rows, ['2026-11-16', '2026-11-17'], 2, (row) => [
-			row.runs,
-			row.failed,
-		])
-		expect(series).toEqual([
-			[0, 0],
-			[4, 1],
-		])
+		const rows = [{ key: '2026-11-17T00:00:00Z', runs: 4 }]
+		const series = dailySeries(
+			rows,
+			['2026-11-16', '2026-11-17'],
+			(row) => row.runs,
+		)
+		expect(series).toEqual([0, 4])
+	})
+})
+
+describe('dayLabel', () => {
+	it('prints the day and the short month in French', () => {
+		expect(dayLabel('2026-12-18')).toBe('18 déc.')
 	})
 })
 

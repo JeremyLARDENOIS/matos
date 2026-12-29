@@ -6,7 +6,7 @@ use crate::{
     domain::{
         card::{
             Card, CardComment, Column,
-            attributes::{CardFilter, Estimate, Priority},
+            attributes::{CardFilter, Estimate, Priority, TaskModel},
             ports::{CardCommentRepository, CardRepository},
         },
         client::links::Links,
@@ -34,7 +34,7 @@ impl CardRepository for PgCardRepository<'_> {
         let mut tx = self.tx.lock().await;
         let active = sqlx::query_scalar!(
             r#"SELECT count(*) AS "count!" FROM runs
-               WHERE card_id = $1 AND status IN ('queued', 'running')"#,
+               WHERE card_id = $1 AND status IN ('queued', 'running', 'paused')"#,
             id.0,
         )
         .fetch_one(&mut ***tx)
@@ -130,10 +130,10 @@ impl CardRepository for PgCardRepository<'_> {
                 created_by_run, created_by_subject, created_by_actor, version, created_at, updated_at,
                 client_id, project_id,
                 acceptance_criteria, priority, due_date, assignee_subject, labels, repositories, estimate,
-                assignee_agent_id, parent_id
+                assignee_agent_id, parent_id, model
             )
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-                    $18, $19, $20, $21, $22, $23, $24, $25, $26)
+                    $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)
             "#,
             card.id.0,
             card.organization_id.0,
@@ -161,6 +161,7 @@ impl CardRepository for PgCardRepository<'_> {
             card.attributes.estimate.map(Estimate::as_str),
             card.attributes.assignee_agent_id.map(|id| id.0),
             card.attributes.parent_id.map(|id| id.0),
+            card.attributes.model.as_ref().map(TaskModel::as_str),
         )
         .execute(&mut ***tx)
         .await
@@ -183,7 +184,7 @@ impl CardRepository for PgCardRepository<'_> {
                    COALESCE(t.repository, p.repository) AS "repository_hint?",
                    c.client_id, cl.name AS "client_name?", c.project_id, p.name AS "project_name?",
                    c.acceptance_criteria, c.priority, c.due_date, c.assignee_subject, c.labels, c.repositories, c.estimate,
-                   c.assignee_agent_id, c.parent_id
+                   c.assignee_agent_id, c.parent_id, c.model
             FROM cards c
             LEFT JOIN transcripts t ON t.id = c.provenance_transcript_id
             LEFT JOIN clients cl ON cl.id = c.client_id
@@ -216,7 +217,7 @@ impl CardRepository for PgCardRepository<'_> {
                    COALESCE(t.repository, p.repository) AS "repository_hint?",
                    c.client_id, cl.name AS "client_name?", c.project_id, p.name AS "project_name?",
                    c.acceptance_criteria, c.priority, c.due_date, c.assignee_subject, c.labels, c.repositories, c.estimate,
-                   c.assignee_agent_id, c.parent_id
+                   c.assignee_agent_id, c.parent_id, c.model
             FROM cards c
             LEFT JOIN transcripts t ON t.id = c.provenance_transcript_id
             LEFT JOIN clients cl ON cl.id = c.client_id
@@ -242,7 +243,7 @@ impl CardRepository for PgCardRepository<'_> {
                 client_id = $8, project_id = $9,
                 acceptance_criteria = $10, priority = $11, due_date = $12, assignee_subject = $13,
                 labels = $14, estimate = $15, assignee_agent_id = $16, parent_id = $17,
-                repositories = $18
+                repositories = $18, model = $19
             WHERE organization_id = $1 AND id = $2 AND version = $6 - 1
             "#,
             card.organization_id.0,
@@ -263,6 +264,7 @@ impl CardRepository for PgCardRepository<'_> {
             card.attributes.assignee_agent_id.map(|id| id.0),
             card.attributes.parent_id.map(|id| id.0),
             card.attributes.repositories.as_slice(),
+            card.attributes.model.as_ref().map(TaskModel::as_str),
         )
         .execute(&mut ***tx)
         .await
@@ -379,7 +381,7 @@ impl CardRepository for PgCardRepository<'_> {
                    COALESCE(t.repository, p.repository) AS "repository_hint?",
                    c.client_id, cl.name AS "client_name?", c.project_id, p.name AS "project_name?",
                    c.acceptance_criteria, c.priority, c.due_date, c.assignee_subject, c.labels, c.repositories, c.estimate,
-                   c.assignee_agent_id, c.parent_id
+                   c.assignee_agent_id, c.parent_id, c.model
             FROM cards c
             LEFT JOIN transcripts t ON t.id = c.provenance_transcript_id
             LEFT JOIN clients cl ON cl.id = c.client_id

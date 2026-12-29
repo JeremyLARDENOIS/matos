@@ -12,6 +12,18 @@ pub trait CrewRepository: Send {
         id: AgentId,
     ) -> impl Future<Output = Result<Option<CrewAgent>, CoreError>> + Send;
 
+    /// Stores the Généraliste unless the organization already has one;
+    /// `false` when it does.
+    fn insert_generalist(
+        &mut self,
+        agent: &CrewAgent,
+    ) -> impl Future<Output = Result<bool, CoreError>> + Send;
+
+    fn find_generalist(
+        &mut self,
+        organization_id: OrganizationId,
+    ) -> impl Future<Output = Result<Option<CrewAgent>, CoreError>> + Send;
+
     fn update(&mut self, agent: &CrewAgent) -> impl Future<Output = Result<(), CoreError>> + Send;
 
     /// `archived` of `None` lists every agent.

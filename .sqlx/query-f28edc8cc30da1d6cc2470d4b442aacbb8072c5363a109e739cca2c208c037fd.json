@@ -1,0 +1,83 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT organization_id, member_subject, email, email_enabled, slack_user_id,\n               slack_enabled, notify_approvals, notify_questions, notify_failed_runs,\n               include_content, updated_at\n        FROM member_notification_settings\n        WHERE organization_id = $1 AND member_subject = $2\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "organization_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "member_subject",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "email",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "email_enabled",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 4,
+        "name": "slack_user_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "slack_enabled",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 6,
+        "name": "notify_approvals",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 7,
+        "name": "notify_questions",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 8,
+        "name": "notify_failed_runs",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 9,
+        "name": "include_content",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 10,
+        "name": "updated_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f28edc8cc30da1d6cc2470d4b442aacbb8072c5363a109e739cca2c208c037fd"
+}

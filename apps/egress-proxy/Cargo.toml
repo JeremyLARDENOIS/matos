@@ -21,6 +21,7 @@ base64.workspace = true
 matos-args.workspace = true
 matos-common.workspace = true
 matos-core.workspace = true
+matos-runtime-rig.workspace = true
 matos-github.workspace = true
 matos-telemetry.workspace = true
 chrono.workspace = true
@@ -34,6 +35,8 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+matos-core = { workspace = true, features = ["test-policies"] }
+sqlx.workspace = true
 tokio = { workspace = true, features = ["net", "sync", "time"] }
 uuid.workspace = true
 

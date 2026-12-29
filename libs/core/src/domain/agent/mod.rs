@@ -50,17 +50,91 @@ pub struct LocatedAction {
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Usage {
     pub model: String,
+    /// Every input token, cached ones included.
     pub input_tokens: u64,
     pub output_tokens: u64,
+    #[serde(default)]
+    pub cache_read_tokens: u64,
+    #[serde(default)]
+    pub cache_creation_tokens: u64,
 }
 
 impl Usage {
     pub fn absorb(&mut self, other: &Usage) {
         self.input_tokens += other.input_tokens;
         self.output_tokens += other.output_tokens;
+        self.cache_read_tokens += other.cache_read_tokens;
+        self.cache_creation_tokens += other.cache_creation_tokens;
         if !other.model.is_empty() {
             self.model.clone_from(&other.model);
         }
+    }
+
+    /// Cache reads cost 10 % of the input price and cache writes 125 %.
+    pub fn cost_micros(
+        &self,
+        input_per_million_micros: u64,
+        output_per_million_micros: u64,
+    ) -> i64 {
+        let cached = self
+            .cache_read_tokens
+            .saturating_add(self.cache_creation_tokens);
+        let fresh = self.input_tokens.saturating_sub(cached);
+        let input_hundredths = u128::from(fresh) * 100
+            + u128::from(self.cache_read_tokens) * 10
+            + u128::from(self.cache_creation_tokens) * 125;
+        let cost = input_hundredths * u128::from(input_per_million_micros)
+            + u128::from(self.output_tokens) * 100 * u128::from(output_per_million_micros);
+        i64::try_from(cost / 100_000_000).unwrap_or(i64::MAX)
+    }
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::Usage;
+
+    fn usage(input: u64, read: u64, creation: u64, output: u64) -> Usage {
+        Usage {
+            model: "m".into(),
+            input_tokens: input,
+            output_tokens: output,
+            cache_read_tokens: read,
+            cache_creation_tokens: creation,
+        }
+    }
+
+    #[test]
+    fn uncached_tokens_cost_the_full_price() {
+        assert_eq!(usage(1_000_000, 0, 0, 1_000_000).cost_micros(3, 15), 18);
+    }
+
+    #[test]
+    fn cache_reads_cost_a_tenth_and_cache_writes_a_quarter_more() {
+        let cached = usage(3_000_000, 1_000_000, 1_000_000, 0);
+        assert_eq!(cached.cost_micros(1_000, 0), 1_000 + 100 + 1_250);
+    }
+
+    #[test]
+    fn absorbing_adds_the_cache_counters() {
+        let mut total = usage(10, 4, 2, 1);
+        total.absorb(&usage(5, 3, 1, 2));
+        assert_eq!(
+            (
+                total.input_tokens,
+                total.cache_read_tokens,
+                total.cache_creation_tokens,
+                total.output_tokens
+            ),
+            (15, 7, 3, 3)
+        );
+    }
+
+    #[test]
+    fn usage_stored_before_the_cache_counters_still_reads() {
+        let stored: Usage =
+            serde_json::from_str(r#"{"model":"m","input_tokens":3,"output_tokens":4}"#)
+                .unwrap_or_default();
+        assert_eq!((stored.input_tokens, stored.cache_read_tokens), (3, 0));
     }
 }
 

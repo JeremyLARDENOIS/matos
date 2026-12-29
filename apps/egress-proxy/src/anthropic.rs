@@ -10,9 +10,10 @@ use matos_core::domain::provider::{AnthropicAuth, ProviderKind};
 use serde_json::Value;
 
 use crate::{
-    auth,
+    auth, budget,
     credentials::Credentials,
     error::ProxyError,
+    failover,
     forward::{self, MAX_OUTPUT_TOKENS_CAP},
     proxy::{self, Proxy},
 };
@@ -155,7 +156,7 @@ fn forwarded_query(query: Option<&str>) -> &'static str {
 }
 
 async fn run<C: Credentials>(
-    proxy: &Proxy<C>,
+    proxy: &Arc<Proxy<C>>,
     method: &Method,
     path: &str,
     uri: &Uri,
@@ -177,51 +178,56 @@ async fn run<C: Credentials>(
     let permit = proxy.acquire(run_id)?;
     let body = forward::read_request(headers, body, run_id).await?;
     check_body(&body, &grant.model).map_err(|reason| ProxyError::forbidden(run_id, reason))?;
-    let key = proxy
+    let keys = proxy
         .credentials
-        .executor_key(
-            ProviderKind::Anthropic,
-            grant.organization_id,
-            grant.initiated_by.as_deref(),
-        )
-        .await?
-        .ok_or(ProxyError::forbidden(
+        .executor_keys(ProviderKind::Anthropic, &grant)
+        .await?;
+    if keys.is_empty() {
+        return Err(ProxyError::forbidden(
             run_id,
             "no Anthropic key is configured for the run's initiator or the organization",
-        ))?;
-
-    let mut upstream_headers = forward::copy_allowed(headers, &KEPT);
-    let (name, value, required_beta) = match AnthropicAuth::of(key.expose()) {
-        AnthropicAuth::OAuthToken => (
-            header::AUTHORIZATION,
-            format!("Bearer {}", key.expose()),
-            Some(AnthropicAuth::OAUTH_BETA),
-        ),
-        AnthropicAuth::ApiKey => (API_KEY, key.expose().to_owned(), None),
-    };
-    if let Some(betas) = allowed_betas(headers, required_beta) {
-        upstream_headers.insert(BETA, betas);
+        ));
     }
-    let mut credential = HeaderValue::from_str(&value).map_err(|_| {
-        ProxyError::forbidden(run_id, "the organization's Anthropic key is unusable")
-    })?;
-    credential.set_sensitive(true);
-    upstream_headers.insert(name, credential);
+    let hold = if path == "v1/messages" {
+        Some(budget::hold(proxy, &grant, ProviderKind::Anthropic, &body).await?)
+    } else {
+        None
+    };
 
     let url = format!(
         "{}/{path}{}",
         proxy.config.anthropic_base,
         forwarded_query(uri.query())
     );
-    let upstream = proxy
-        .http
-        .post(url)
-        .headers(upstream_headers)
-        .body(body)
-        .send()
-        .await
-        .map_err(|error| ProxyError::Upstream(error.without_url().to_string()))?;
-    Ok(forward::relay(upstream, permit))
+    let upstream = failover::send(proxy, run_id, grant.organization_id, keys, |key| {
+        let mut upstream_headers = forward::copy_allowed(headers, &KEPT);
+        let (name, value, required_beta) = match AnthropicAuth::of(key.expose()) {
+            AnthropicAuth::OAuthToken => (
+                header::AUTHORIZATION,
+                format!("Bearer {}", key.expose()),
+                Some(AnthropicAuth::OAUTH_BETA),
+            ),
+            AnthropicAuth::ApiKey => (API_KEY, key.expose().to_owned(), None),
+        };
+        if let Some(betas) = allowed_betas(headers, required_beta) {
+            upstream_headers.insert(BETA, betas);
+        }
+        let mut credential = HeaderValue::from_str(&value).map_err(|_| {
+            ProxyError::forbidden(run_id, "the organization's Anthropic key is unusable")
+        })?;
+        credential.set_sensitive(true);
+        upstream_headers.insert(name, credential);
+        Ok(proxy
+            .http
+            .post(&url)
+            .headers(upstream_headers)
+            .body(body.clone()))
+    })
+    .await?;
+    Ok(match hold {
+        Some(hold) => budget::relay(proxy, hold, upstream, permit),
+        None => forward::relay(upstream, permit),
+    })
 }
 
 #[cfg(test)]

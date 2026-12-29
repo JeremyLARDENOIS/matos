@@ -9,6 +9,7 @@ use uuid::Uuid;
 use crate::domain::agent_task::AGENT_ACTOR_PREFIX;
 
 pub const DEFAULT_PAGE: u32 = 50;
+pub const SUMMARY_WINDOW_DAYS: i64 = 14;
 pub const MAX_PAGE: u32 = 200;
 const TITLE_IN_SUMMARY_CHARS: usize = 80;
 const REASON_IN_SUMMARY_CHARS: usize = 160;
@@ -21,6 +22,15 @@ pub struct AuditEvent {
     pub kind: String,
     pub occurred_at: DateTime<Utc>,
     pub payload: Value,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct AuditSummary {
+    pub approvals_decided: i64,
+    pub approvals_rejected: i64,
+    pub approvals_pending_created: i64,
+    pub runs_total: i64,
+    pub runs_read_only: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -265,6 +275,11 @@ pub fn summary(kind: &str, payload: &Value, card_title: Option<&str>) -> String 
             column_label(text(payload, "to").unwrap_or("?"))
         ),
         "card.commented" => format!("a commenté la carte{title}"),
+        "card.routed" if text(payload, "fallback").is_some() => {
+            format!("a confié la carte{title} au Généraliste")
+        }
+        "card.routed" => format!("a confié la carte{title} par routage{}", reason("reason")),
+        "card.rerouted" => format!("a changé l'agent de la carte{title}"),
         "approval.requested" => format!("a demandé une validation{on_card}"),
         "approval.decided" => match status {
             Some("approved") => format!("a approuvé une demande{on_card}"),
@@ -382,6 +397,26 @@ mod tests {
         assert_eq!(
             summary("run.queued", &json!({}), Some("Revue")),
             "a lancé une exécution sur « Revue »"
+        );
+        assert_eq!(
+            summary(
+                "card.routed",
+                &json!({"reason": "Parser Rust.", "fallback": null}),
+                Some("Allocations")
+            ),
+            "a confié la carte « Allocations » par routage : Parser Rust."
+        );
+        assert_eq!(
+            summary(
+                "card.routed",
+                &json!({"reason": null, "fallback": "no_router"}),
+                Some("X")
+            ),
+            "a confié la carte « X » au Généraliste"
+        );
+        assert_eq!(
+            summary("card.rerouted", &json!({}), Some("X")),
+            "a changé l'agent de la carte « X »"
         );
         assert_eq!(
             summary("thing.happened", &json!({}), None),

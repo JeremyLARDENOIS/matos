@@ -16,11 +16,12 @@ import {
 	filterSkills,
 	type Skill,
 	type SkillDraft,
+	skillsSummary,
 	updateBody,
 } from '#/domain/skills/model'
 import { SkillDetailSheet } from '#/domain/skills/ui/skill-detail-sheet'
 import { SkillFormDialog } from '#/domain/skills/ui/skill-form-dialog'
-import { SkillsView } from '#/domain/skills/ui/skills-view'
+import { type CrewMember, SkillsView } from '#/domain/skills/ui/skills-view'
 
 type Editing = { mode: 'create' } | { mode: 'edit'; skill: Skill } | null
 
@@ -39,6 +40,21 @@ export function SkillsPage() {
 
 	const items = skills.data?.items ?? []
 	const visible = useMemo(() => filterSkills(items, query), [items, query])
+	const crews = useMemo(() => {
+		if (!agents) return null
+		const bySlug = new Map<string, CrewMember[]>()
+		for (const skill of items) {
+			bySlug.set(
+				skill.slug,
+				agentsUsing(agents, skill.slug).map(({ id, name, hue }) => ({
+					id,
+					name,
+					hue,
+				})),
+			)
+		}
+		return bySlug
+	}, [agents, items])
 	const selected = items.find((s) => s.id === selectedId) ?? null
 	const users = selected ? agentsUsing(agents ?? [], selected.slug) : []
 
@@ -104,7 +120,8 @@ export function SkillsPage() {
 		<>
 			<SkillsView
 				skills={visible}
-				total={items.length}
+				summary={skillsSummary(items, showArchived)}
+				crews={crews}
 				loading={skills.isPending}
 				error={skills.isError}
 				query={query}

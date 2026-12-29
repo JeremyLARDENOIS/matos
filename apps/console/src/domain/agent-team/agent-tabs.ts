@@ -1,6 +1,7 @@
 export const AGENT_TABS = [
 	{ id: 'overview', label: "Vue d'ensemble" },
 	{ id: 'instructions', label: 'Instructions' },
+	{ id: 'memory', label: 'Mémoire' },
 	{ id: 'skills', label: 'Compétences' },
 	{ id: 'sources', label: 'Sources' },
 	{ id: 'team', label: 'Délégation' },

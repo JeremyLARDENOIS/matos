@@ -23,6 +23,7 @@ pub struct Claims {
     pub family_name: Option<String>,
     pub act: Option<Actor>,
     pub realm_access: Option<RealmAccess>,
+    pub scope: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

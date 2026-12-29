@@ -1,25 +1,30 @@
+mod approvals;
 mod attachments;
+mod budgets;
 mod dispatch;
 mod identities;
 mod inbox;
 mod indexer;
+mod notifications;
 mod orchestrator;
+mod receipts;
 mod scheduler;
 
-use std::{sync::Arc, time::Duration};
+use std::{num::NonZeroU16, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use clap::Parser;
 use matos_args::{
-    AttachmentArgs, AuthzArgs, DatabaseArgs, DelegationArgs, ExecutorArgs, GithubArgs,
-    IntegrationsArgs, LogArgs, ObservabilityArgs, Policies, SecretsArgs,
+    AttachmentArgs, AuthzArgs, DatabaseArgs, DelegationArgs, ExecutorArgs, GithubArgs, HealthArgs,
+    IntegrationsArgs, LogArgs, ObservabilityArgs, Policies, SecretsArgs, SlackArgs, SmtpArgs,
 };
 use matos_auth::{ExchangeArgs, ProvisionerArgs};
 use matos_bus_iggy::{IggyArgs, IggyEventBus};
 use matos_core::{
-    AgentTaskConfig, AgentTaskPipeline, ExecuteConfig, ExecutePipeline, Executor,
+    AgentReaders, AgentTaskConfig, AgentTaskPipeline, ExecuteConfig, ExecutePipeline, Executor,
     InterventionConfig, InterventionPipeline, MatosUseCase, MeetingPipeline, PipelineConfig,
     domain::{
+        agent::SecretToken,
         execution::ExecutorStatus,
         integration::intervention::INTERVENTION_DEADLINE,
         provider::ModelAssignments,
@@ -30,21 +35,24 @@ use matos_core::{
         attachment::{AttachmentStorage, S3AttachmentStore, S3Config},
         crypto::SecretCipher,
         event::{OutboxRelay, OutboxRelayConfig},
+        notification::{NotificationChannels, SlackBot, SmtpMailer},
         postgres,
     },
 };
 use matos_github::{GithubApps, GithubBases};
-use matos_integrations::{HttpConnector, McpHttp, NetworkPolicy};
-use matos_runner_kube::{KubeRunnerConfig, KubeTaskRunner};
+use matos_integrations::{HttpConnector, McpHttp, NetworkPolicy, WebPages};
+use matos_runner_kube::{CacheConfig, KubeRunnerConfig, KubeTaskRunner};
 use matos_runtime_rig::{
-    EmbeddingArgs, LlmArgs, RigAgentRuntime, RigEmbedder, RigIntegrator, executor_prices,
+    EmbeddingArgs, LlmArgs, RigAgentRuntime, RigDocumentReaders, RigEmbedder, RigIntegrator,
+    RigTranscribers, executor_prices, price_book,
 };
 use matos_vector_lancedb::LanceVectorStore;
-use tokio::sync::watch;
+use tokio::{net::TcpListener, sync::watch};
 
 use crate::{
-    attachments::AttachmentSweeper, dispatch::Dispatcher, identities::IdentitySweeper,
-    inbox::InboxProjector, indexer::CardIndexer, orchestrator::Orchestrator,
+    approvals::ApprovalSweeper, attachments::AttachmentSweeper, budgets::BudgetSweeper,
+    dispatch::Dispatcher, identities::IdentitySweeper, inbox::InboxProjector, indexer::CardIndexer,
+    notifications::Notifier, orchestrator::Orchestrator, receipts::ReceiptSweeper,
     scheduler::RoutineScheduler,
 };
 
@@ -120,6 +128,12 @@ struct Args {
     /// Base URL of the console, to link a card from its pull request.
     #[arg(long = "console-url", env = "CONSOLE_URL")]
     console_url: Option<String>,
+    #[command(flatten)]
+    smtp: SmtpArgs,
+    #[command(flatten)]
+    slack: SlackArgs,
+    #[command(flatten)]
+    health: HealthArgs,
     #[command(flatten)]
     log: LogArgs,
     #[command(flatten)]
@@ -245,7 +259,8 @@ async fn main() -> anyhow::Result<()> {
             console_url: args.console_url.clone(),
             deadline: INTERVENTION_DEADLINE,
         },
-    );
+    )
+    .with_prices(price_book());
     let mcp_http =
         McpHttp::new(network_policy(&args.integrations)).context("building the MCP client")?;
     let code_host = GithubApps::new(
@@ -263,9 +278,29 @@ async fn main() -> anyhow::Result<()> {
         mcp_http.clone(),
         mcp_http,
         code_host,
-        AgentTaskConfig::new(default_models.clone(), args.console_url.clone()),
+        AgentReaders {
+            files: (RigDocumentReaders::new()?, RigTranscribers::new()?),
+            pages: WebPages::new().context("building the web page reader")?,
+        },
+        AgentTaskConfig::new(
+            default_models.clone(),
+            args.console_url.clone(),
+            price_book(),
+        ),
     );
-    let routines = RoutineScheduler::new(usecase.clone());
+    let routines = RoutineScheduler::new(
+        usecase.clone(),
+        GithubApps::new(
+            usecase.clone(),
+            GithubBases {
+                api_base: args.github.api_base.clone(),
+                web_base: args.github.web_base.clone(),
+            },
+        )
+        .map_err(|error| tracing::warn!(%error, "GitHub routine passages get no comment"))
+        .ok(),
+        args.console_url.clone(),
+    );
     let identities = match args.provisioner.provisioner(&args.exchange)? {
         Some(provisioner) => Some(IdentitySweeper::new(usecase.clone(), provisioner)),
         None => {
@@ -276,6 +311,10 @@ async fn main() -> anyhow::Result<()> {
         }
     };
     let inbox = InboxProjector::new(usecase.clone());
+    let notifier = Notifier::new(usecase.clone(), notification_channels(&args)?);
+    let receipts = ReceiptSweeper::new(usecase.clone());
+    let budget_sweeper = BudgetSweeper::new(usecase.clone());
+    let approval_sweeper = ApprovalSweeper::new(usecase.clone());
     let attachment_sweep = usecase
         .attachments_enabled()
         .then(|| AttachmentSweeper::new(usecase.clone()));
@@ -310,10 +349,23 @@ async fn main() -> anyhow::Result<()> {
         lancedb = %args.lancedb_uri,
         "worker started"
     );
+    let health_listener = match args.health.port {
+        Some(port) => {
+            let listener = TcpListener::bind((args.health.host.as_str(), port))
+                .await
+                .context("binding the health port")?;
+            tracing::info!(addr = %listener.local_addr()?, "health server listening");
+            Some(listener)
+        }
+        None => None,
+    };
+    let health_pool = pool.clone();
+    let health_bus = bus.clone();
+    let mut health_stopped = stopped.clone();
     let relay = OutboxRelay::new(pool, bus, OutboxRelayConfig::default());
     let mut relay_stop = stopped.clone();
     let identities_stopped = stopped.clone();
-    let (relayed, orchestrated, (), (), (), (), (), ()) = tokio::join!(
+    let (relayed, orchestrated, (), (), (), (), (), (), (), (), (), health, ()) = tokio::join!(
         relay.run(async move {
             let _ = relay_stop.wait_for(|stop| *stop).await;
         }),
@@ -326,10 +378,34 @@ async fn main() -> anyhow::Result<()> {
             }
         },
         inbox.run(stopped.clone()),
+        notifier.run(stopped.clone()),
+        receipts.run(stopped.clone()),
+        budget_sweeper.run(stopped.clone()),
+        approval_sweeper.run(stopped.clone()),
         async move {
             if let Some(sweeper) = attachment_sweep {
                 sweeper.run(stopped).await;
             }
+        },
+        async move {
+            let Some(listener) = health_listener else {
+                return Ok(());
+            };
+            matos_telemetry::serve_health(
+                listener,
+                move || {
+                    let pool = health_pool.clone();
+                    let bus = health_bus.clone();
+                    async move {
+                        let (postgres, iggy) = tokio::join!(postgres::ping(&pool), bus.ping());
+                        postgres.is_ok() && iggy.is_ok()
+                    }
+                },
+                async move {
+                    let _ = health_stopped.wait_for(|stop| *stop).await;
+                },
+            )
+            .await
         },
         async move {
             matos_telemetry::shutdown_signal().await;
@@ -339,8 +415,37 @@ async fn main() -> anyhow::Result<()> {
     );
     relayed?;
     orchestrated?;
+    health.context("health server")?;
     tracing::info!("worker stopped");
     Ok(())
+}
+
+/// The channels notifications go through. Without any, or without
+/// `CONSOLE_URL` for their links, the planner still runs and plans nothing,
+/// so enabling a channel later does not replay the backlog.
+fn notification_channels(args: &Args) -> anyhow::Result<NotificationChannels> {
+    let smtp = args.smtp.smtp().map_err(anyhow::Error::msg)?;
+    let slack = args.slack.slack().map_err(anyhow::Error::msg)?;
+    let Some(console_url) = args.console_url.as_deref() else {
+        if smtp.is_some() || slack.is_some() {
+            tracing::warn!(
+                "CONSOLE_URL is unset: notifications are disabled, their links would lead nowhere"
+            );
+        }
+        return Ok(NotificationChannels::new("", None, None));
+    };
+    let email = smtp
+        .map(|smtp| SmtpMailer::new(&smtp.url, &smtp.from))
+        .transpose()
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    if email.is_none() {
+        tracing::info!("NOTIFY_SMTP_URL is unset: notifications are not emailed");
+    }
+    let slack = slack.map(|slack| SlackBot::new(SecretToken::new(slack.bot_token)));
+    if slack.is_none() {
+        tracing::info!("NOTIFY_SLACK_BOT_TOKEN is unset: notifications are not sent to Slack");
+    }
+    Ok(NotificationChannels::new(console_url, email, slack))
 }
 
 fn network_policy(args: &IntegrationsArgs) -> NetworkPolicy {
@@ -374,6 +479,19 @@ async fn executor_from(args: &Args, usecase: MatosUseCase) -> Executor<KubeTaskR
     }
 }
 
+fn cache_config(args: &matos_args::ExecutorArgs) -> Option<CacheConfig> {
+    let storage_class = args
+        .cache_storage_class
+        .as_deref()
+        .filter(|c| !c.is_empty())?;
+    Some(CacheConfig {
+        storage_class: storage_class.to_owned(),
+        size: args.cache_size.clone(),
+        slots: NonZeroU16::new(args.cache_slots)?,
+        bind_timeout: Duration::from_secs(args.cache_bind_timeout_secs),
+    })
+}
+
 async fn build_executor(
     args: &Args,
     usecase: MatosUseCase,
@@ -382,14 +500,21 @@ async fn build_executor(
         .executor
         .namespace
         .as_deref()
-        .ok_or("les exécutions sont désactivées : EXECUTOR_NAMESPACE n'est pas défini")?;
+        .ok_or("EXECUTOR_NAMESPACE is not set")?;
     let (Some(image), Some(proxy_url)) = (&args.executor.image, &args.executor.proxy_url) else {
-        return Err("EXECUTOR_IMAGE et EXECUTOR_PROXY_URL sont requis pour les exécutions".into());
+        return Err("EXECUTOR_IMAGE and EXECUTOR_PROXY_URL are required for runs".into());
     };
     let mut config = KubeRunnerConfig::new(image.as_str(), proxy_url.as_str())
         .with_codex_image(args.executor.codex_image.clone())
         .with_antigravity_image(args.executor.antigravity_image.clone())
-        .with_mistral_vibe_image(args.executor.mistral_vibe_image.clone());
+        .with_mistral_vibe_image(args.executor.mistral_vibe_image.clone())
+        .with_limits(&args.executor.cpu_limit, &args.executor.memory_limit)
+        .with_storage(
+            &args.executor.storage_limit,
+            &args.executor.workspace_size,
+            &args.executor.tmp_size,
+        )
+        .with_cache(cache_config(&args.executor));
     config.namespace = namespace.to_owned();
     let runner = KubeTaskRunner::try_default(config)
         .await

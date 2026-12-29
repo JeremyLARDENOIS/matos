@@ -2,6 +2,7 @@
 //! catalogue of event kinds. Depends on nothing in `matos-core`.
 
 pub mod approval;
+pub mod budget;
 pub mod card;
 pub mod inbox;
 pub mod routine;
@@ -21,16 +22,18 @@ pub enum Topic {
     Sources,
     Routines,
     Inbox,
+    Budgets,
 }
 
 impl Topic {
-    pub const ALL: [Topic; 6] = [
+    pub const ALL: [Topic; 7] = [
         Topic::Runs,
         Topic::Cards,
         Topic::Approvals,
         Topic::Sources,
         Topic::Routines,
         Topic::Inbox,
+        Topic::Budgets,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -41,6 +44,7 @@ impl Topic {
             Self::Sources => "sources",
             Self::Routines => "routines",
             Self::Inbox => "inbox",
+            Self::Budgets => "budgets",
         }
     }
 }
@@ -117,6 +121,38 @@ mod tests {
         assert_eq!(envelope.topic, Topic::Runs);
         assert_eq!(envelope.partition_key, event.run_id);
         assert_eq!(envelope.open::<RunQueued>().unwrap().unwrap(), event);
+    }
+
+    #[test]
+    fn budget_and_resume_events_round_trip_on_their_topics() {
+        use crate::{budget::BudgetAlerted, run::RunResumed};
+
+        let alert = BudgetAlerted {
+            budget_id: Uuid::now_v7(),
+            organization_id: Uuid::now_v7(),
+            agent_id: None,
+            agent_name: None,
+            level: 80,
+            percent: 85,
+            spent_micros: 850_000,
+            limit_micros: 1_000_000,
+            recipients: vec!["admin-1".into()],
+        };
+        let envelope = EventEnvelope::wrap(&alert, Utc::now(), None).unwrap();
+        assert_eq!(envelope.kind, "budget.alerted");
+        assert_eq!(envelope.topic, Topic::Budgets);
+        assert_eq!(envelope.partition_key, alert.budget_id);
+        assert_eq!(envelope.open::<BudgetAlerted>().unwrap().unwrap(), alert);
+
+        let resumed = RunResumed {
+            run_id: Uuid::now_v7(),
+            organization_id: Uuid::now_v7(),
+        };
+        let envelope = EventEnvelope::wrap(&resumed, Utc::now(), None).unwrap();
+        assert_eq!(envelope.kind, "run.resumed");
+        assert_eq!(envelope.topic, Topic::Runs);
+        assert!(envelope.open::<RunQueued>().is_none());
+        assert_eq!(envelope.open::<RunResumed>().unwrap().unwrap(), resumed);
     }
 
     #[test]

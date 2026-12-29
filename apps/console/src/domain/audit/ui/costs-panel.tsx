@@ -8,6 +8,7 @@ import {
 	formatCount,
 	formatTokens,
 } from '#/domain/dashboard/format'
+import { useMoney } from '#/domain/organization/hooks/use-money'
 import { AgentAvatar } from '#/domain/tasks/ui/agent-chip'
 import { shortName } from '#/lib/agent-name'
 
@@ -21,6 +22,7 @@ interface Props {
 const FIGURES = 'figures font-mono text-[11.5px]'
 
 export function CostsPanel({ costs, budgets, agentName, hueOf }: Props) {
+	const money = useMoney()
 	const { total, rows } = costs
 	const runs = rows.reduce((sum, row) => sum + row.runs, 0)
 	const organization = budgets?.items.find(
@@ -31,7 +33,7 @@ export function CostsPanel({ costs, budgets, agentName, hueOf }: Props) {
 			<div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
 				<Tile
 					label="Dépense du mois"
-					value={formatCost(total.cost_micros)}
+					value={formatCost(total.cost_micros, money)}
 					hint={`${formatCount(runs)} ${runs > 1 ? 'exécutions' : 'exécution'}`}
 				/>
 				<Tile
@@ -49,7 +51,7 @@ export function CostsPanel({ costs, budgets, agentName, hueOf }: Props) {
 					value={organization ? `${organization.percent} %` : '–'}
 					hint={
 						organization
-							? `sur ${formatCents(organization.monthly_limit_cents)} ce mois`
+							? `sur ${formatCents(organization.monthly_limit_cents, money)} ce mois`
 							: "Pas de budget d'organisation"
 					}
 					tone={
@@ -91,7 +93,9 @@ export function CostsPanel({ costs, budgets, agentName, hueOf }: Props) {
 									<Td className={`${FIGURES} text-muted-foreground`}>
 										{formatCount(row.runs)}
 									</Td>
-									<Td className={FIGURES}>{formatCost(row.cost_micros)}</Td>
+									<Td className={FIGURES}>
+										{formatCost(row.cost_micros, money)}
+									</Td>
 								</Tr>
 							)
 						})}

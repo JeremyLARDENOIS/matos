@@ -23,9 +23,11 @@ pub struct Recorded {
     pub body: Value,
 }
 
+type Reply = (u16, Value, Option<String>);
+
 #[derive(Clone, Default)]
 pub struct FakeProvider {
-    replies: Arc<Mutex<VecDeque<(u16, Value)>>>,
+    replies: Arc<Mutex<VecDeque<Reply>>>,
     pub requests: Arc<Mutex<Vec<Recorded>>>,
 }
 
@@ -36,7 +38,21 @@ impl FakeProvider {
 
     pub fn with_statuses(replies: Vec<(u16, Value)>) -> Self {
         Self {
-            replies: Arc::new(Mutex::new(replies.into())),
+            replies: Arc::new(Mutex::new(
+                replies
+                    .into_iter()
+                    .map(|(status, reply)| (status, reply, None))
+                    .collect(),
+            )),
+            requests: Arc::default(),
+        }
+    }
+
+    pub fn with_retry_after(status: u16, reply: Value, retry_after: &str, times: usize) -> Self {
+        Self {
+            replies: Arc::new(Mutex::new(
+                std::iter::repeat_n((status, reply, Some(retry_after.to_owned())), times).collect(),
+            )),
             requests: Arc::default(),
         }
     }
@@ -77,8 +93,15 @@ async fn handle(
     });
     let next = provider.replies.lock().unwrap().pop_front();
     match next {
-        Some((status, reply)) => {
-            (StatusCode::from_u16(status).unwrap(), axum::Json(reply)).into_response()
+        Some((status, reply, retry_after)) => {
+            let mut response =
+                (StatusCode::from_u16(status).unwrap(), axum::Json(reply)).into_response();
+            if let Some(value) = retry_after {
+                response
+                    .headers_mut()
+                    .insert("retry-after", value.parse().unwrap());
+            }
+            response
         }
         None => StatusCode::NOT_FOUND.into_response(),
     }

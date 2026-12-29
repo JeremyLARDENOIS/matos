@@ -5,6 +5,7 @@ use matos_core::domain::{
     routine::{
         IfMissed, IfOpen, RoutineListing, RoutineRun, RoutineRunStatus, RoutineRunView, RunOrigin,
         Trigger, TriggerKind,
+        github::{GithubTrigger, GithubTriggerSpec},
         schedule::{Schedule, ScheduleSpec},
     },
     run::RunStatus,
@@ -41,10 +42,10 @@ macro_rules! dto {
 dto!(PriorityDto from Priority { Low, Normal, High, Urgent });
 dto!(IfOpenDto from IfOpen { Skip, Queue, Always });
 dto!(IfMissedDto from IfMissed { Skip, RunOnce, RunAll });
-dto!(RunOriginDto from RunOrigin { Planning, Manual, Webhook });
+dto!(RunOriginDto from RunOrigin { Planning, Manual, Webhook, Github });
 dto!(RoutineRunStatusDto from RoutineRunStatus { Pending, Queued, Created, Skipped, Failed });
 dto!(CardColumnDto from Column { Proposed, Todo, InProgress, Done, Rejected });
-dto!(AgentRunStatusDto from RunStatus { Queued, Running, Succeeded, Failed, Cancelled });
+dto!(AgentRunStatusDto from RunStatus { Queued, Running, Paused, Succeeded, Failed, Cancelled });
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -83,6 +84,99 @@ impl FrequencyDto {
 pub enum TriggerKindDto {
     Planning,
     Webhook,
+    Github,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GithubEventDto {
+    /// Opened, reopened or ready for review.
+    PullRequestOpened,
+    IssueOpened,
+    /// A label added to an issue or a pull request.
+    Labeled,
+    /// A comment that starts with the command.
+    Mention,
+}
+
+impl GithubEventDto {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::PullRequestOpened => "pull_request_opened",
+            Self::IssueOpened => "issue_opened",
+            Self::Labeled => "labeled",
+            Self::Mention => "mention",
+        }
+    }
+
+    fn parse(value: &str) -> Self {
+        match value {
+            "pull_request_opened" => Self::PullRequestOpened,
+            "issue_opened" => Self::IssueOpened,
+            "labeled" => Self::Labeled,
+            _ => Self::Mention,
+        }
+    }
+}
+
+/// The GitHub event a trigger starts on, and its filters. Only members,
+/// owners and collaborators of the repository start a passage, bots never.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct GithubTriggerDto {
+    pub event: GithubEventDto,
+    /// Required for `labeled`; for an opened issue or pull request, only one
+    /// that has it starts a passage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// `mention` only: what the comment starts with, `/matos` by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// `owner/repo`; empty means every repository the routine's agent may use.
+    #[serde(default)]
+    pub repositories: Vec<String>,
+    /// Pull requests only: the branch they target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_branch: Option<String>,
+    /// True by default: a draft pull request starts nothing until it is ready.
+    #[serde(default = "yes")]
+    pub skip_drafts: bool,
+    /// True by default: Matos comments the issue or pull request when the
+    /// agent's run ends.
+    #[serde(default = "yes")]
+    pub reply: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl From<GithubTriggerDto> for GithubTriggerSpec {
+    fn from(dto: GithubTriggerDto) -> Self {
+        Self {
+            event: dto.event.as_str().to_owned(),
+            label: dto.label,
+            command: dto.command,
+            repositories: dto.repositories,
+            base_branch: dto.base_branch,
+            skip_drafts: dto.skip_drafts,
+            reply: dto.reply,
+        }
+    }
+}
+
+impl From<&GithubTrigger> for GithubTriggerDto {
+    fn from(trigger: &GithubTrigger) -> Self {
+        let spec = GithubTriggerSpec::from(trigger);
+        Self {
+            event: GithubEventDto::parse(&spec.event),
+            label: spec.label,
+            command: spec.command,
+            repositories: spec.repositories,
+            base_branch: spec.base_branch,
+            skip_drafts: spec.skip_drafts,
+            reply: spec.reply,
+        }
+    }
 }
 
 /// When a planning trigger fires, in the routine's time zone.
@@ -139,16 +233,24 @@ pub struct TriggerResponse {
     pub next_run_at: Option<DateTime<Utc>>,
     /// Webhook triggers only: the last characters of the token.
     pub token_hint: Option<String>,
+    /// GitHub triggers only.
+    pub github: Option<GithubTriggerDto>,
 }
 
 impl From<Trigger> for TriggerResponse {
     fn from(trigger: Trigger) -> Self {
-        let (kind, schedule, token_hint) = match &trigger.kind {
+        let (kind, schedule, token_hint, github) = match &trigger.kind {
             TriggerKind::Planning(schedule) => {
-                (TriggerKindDto::Planning, Some(schedule.into()), None)
+                (TriggerKindDto::Planning, Some(schedule.into()), None, None)
             }
-            TriggerKind::Webhook { token_hint, .. } => {
-                (TriggerKindDto::Webhook, None, Some(token_hint.clone()))
+            TriggerKind::Webhook { token_hint, .. } => (
+                TriggerKindDto::Webhook,
+                None,
+                Some(token_hint.clone()),
+                None,
+            ),
+            TriggerKind::Github(github) => {
+                (TriggerKindDto::Github, None, None, Some(github.into()))
             }
         };
         Self {
@@ -158,6 +260,7 @@ impl From<Trigger> for TriggerResponse {
             schedule,
             next_run_at: trigger.next_run_at,
             token_hint,
+            github,
         }
     }
 }
@@ -182,6 +285,8 @@ pub struct RoutineRunResponse {
     pub status: RoutineRunStatusDto,
     /// Why the passage was skipped or failed, or why the agent run did not start.
     pub reason: Option<String>,
+    /// GitHub passages only: the issue or pull request, `owner/repo#number`.
+    pub subject: Option<String>,
     pub card_id: Option<CardId>,
     /// Where the card stands now.
     pub card_column: Option<CardColumnDto>,
@@ -214,6 +319,7 @@ impl From<RoutineRun> for RoutineRunResponse {
             started_at: run.started_at,
             status: run.status.into(),
             reason: run.reason,
+            subject: run.subject,
             card_id: run.card_id,
             card_column: None,
             run_id: run.run_id,
@@ -234,7 +340,9 @@ pub struct RoutineResponse {
     pub agent_id: AgentId,
     pub project_id: Option<ProjectId>,
     pub priority: PriorityDto,
-    /// `{nom}` and `{date}` are replaced in each card's title.
+    /// `{nom}` and `{date}` are replaced in each card's title; for a GitHub
+    /// passage, `{depot}`, `{numero}` and `{titre}` too, and a template
+    /// without them gets ` · owner/repo#number`.
     pub title_template: String,
     /// IANA time zone the schedules are read in.
     pub timezone: String,

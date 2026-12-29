@@ -77,6 +77,13 @@ async function open(routes: MockRoutes = BASE) {
 }
 
 describe('ArtifactsPage', () => {
+	it('titles the list section', async () => {
+		await open()
+		expect(
+			await screen.findByRole('heading', { level: 2, name: 'Récents' }),
+		).toBeTruthy()
+	})
+
 	it('renders the artifacts from the API', async () => {
 		await open()
 		expect(await screen.findAllByRole('article')).toHaveLength(3)

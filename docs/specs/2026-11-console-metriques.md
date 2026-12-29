@@ -1,6 +1,6 @@
 # Spec : page Métriques de la console
 
-Statut : proposée, en attente d'approbation. Deux PR empilées sur la #68 (taille M chacune).
+Statut : réalisée. Deux PR empilées sur la #68 (taille M chacune).
 
 Goal:
   Afficher dans la console les coûts de toute l'organisation sur une période, par projet, agent, tâche et utilisateur, avec un filtre par agent et par tâche.

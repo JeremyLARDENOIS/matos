@@ -317,7 +317,10 @@ async fn a_crew_agents_own_client_acts_as_that_agent_only_while_it_is_active() {
     let usecase = h.usecase.as_ref().unwrap();
     let agent = usecase
         .create_crew_agent(
-            h.member(),
+            Subject {
+                is_admin: true,
+                ..h.member()
+            },
             CreateAgent {
                 slug: "bernard".into(),
                 name: "Bernard".into(),

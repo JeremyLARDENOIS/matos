@@ -1,0 +1,3 @@
+ALTER TABLE approvals DROP CONSTRAINT approvals_kind_check;
+ALTER TABLE approvals ADD CONSTRAINT approvals_kind_check
+    CHECK (kind IN ('tool_call', 'agent_action', 'repository_change', 'issue_proposal'));

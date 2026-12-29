@@ -3,7 +3,9 @@ use std::collections::HashSet;
 use chrono::{Months, NaiveDate, Utc};
 use matos_common::{AgentId, CardId, ClientId, CoreError, ProjectId};
 
-use crate::domain::{execution::RepositoryRef, label::clean_label};
+use crate::domain::{
+    crew::MODEL_MAX_CHARS, execution::RepositoryRef, label::clean_label, provider::is_model_id,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Criterion {
@@ -216,6 +218,29 @@ impl TryFrom<Vec<String>> for Repositories {
     }
 }
 
+/// The model a member chose for the task: every run of its agent takes it in
+/// place of the agent's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskModel(String);
+
+impl TaskModel {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for TaskModel {
+    type Error = CoreError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        let value = value.trim();
+        if value.len() > MODEL_MAX_CHARS || !is_model_id(value) {
+            return Err(CoreError::Invalid("the model name is invalid".into()));
+        }
+        Ok(Self(value.to_owned()))
+    }
+}
+
 /// A calendar date as `YYYY-MM-DD`.
 pub fn parse_due_date(value: &str) -> Result<NaiveDate, CoreError> {
     NaiveDate::parse_from_str(value.trim(), "%Y-%m-%d")
@@ -259,7 +284,18 @@ pub struct Attributes {
     pub repositories: Repositories,
     pub estimate: Option<Estimate>,
     pub assignee_agent_id: Option<AgentId>,
+    pub model: Option<TaskModel>,
     pub parent_id: Option<CardId>,
+}
+
+impl Attributes {
+    /// The model was chosen for the agent that leaves: it does not follow.
+    pub fn assign_agent(&mut self, agent: Option<AgentId>) {
+        if self.assignee_agent_id.is_some() && self.assignee_agent_id != agent {
+            self.model = None;
+        }
+        self.assignee_agent_id = agent;
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

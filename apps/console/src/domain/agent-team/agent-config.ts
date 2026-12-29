@@ -9,6 +9,10 @@ export interface AgentForm {
 	role: string
 	reports: string
 	model: string
+	providerKey: string
+	fallbackProviderKey: string
+	fallbackModel: string
+	fallbackEffort: string
 	effort: string
 	adapter: string
 	engine: string
@@ -20,9 +24,11 @@ export interface AgentForm {
 	instr: string
 	gh: string
 	trust: string
+	autonomy: string
 	pCreate: boolean
 	pSkills: boolean
 	pAssign: boolean
+	webAccess: boolean
 	canDeleg: boolean
 	dScope: string
 	dDepth: string
@@ -35,12 +41,7 @@ export interface AgentForm {
 }
 
 export type StoreField =
-	| 'name'
-	| 'description'
-	| 'role'
-	| 'model'
-	| 'reports'
-	| 'instr'
+	'name' | 'description' | 'role' | 'model' | 'reports' | 'instr'
 export type ConfigFields = Omit<AgentForm, StoreField | 'runner'>
 
 export const FIELD_LABELS: Readonly<Record<keyof AgentForm, string>> = {
@@ -50,6 +51,10 @@ export const FIELD_LABELS: Readonly<Record<keyof AgentForm, string>> = {
 	role: 'rôle',
 	reports: 'hiérarchie',
 	model: 'modèle',
+	providerKey: 'fournisseur',
+	fallbackProviderKey: 'fournisseur de repli',
+	fallbackModel: 'modèle de repli',
+	fallbackEffort: 'effort du modèle de repli',
 	effort: 'effort de réflexion',
 	adapter: 'adaptateur',
 	engine: 'moteur',
@@ -61,9 +66,11 @@ export const FIELD_LABELS: Readonly<Record<keyof AgentForm, string>> = {
 	instr: 'instructions',
 	gh: 'identité GitHub',
 	trust: 'profil de confiance',
+	autonomy: 'autonomie',
 	pCreate: 'droit de créer des agents',
 	pSkills: "droit d'importer des skills",
 	pAssign: "droit d'assigner",
+	webAccess: 'accès web',
 	canDeleg: 'droit de déléguer',
 	dScope: 'périmètre de délégation',
 	dDepth: 'profondeur de délégation',
@@ -75,6 +82,28 @@ export const FIELD_LABELS: Readonly<Record<keyof AgentForm, string>> = {
 }
 
 const FORM_KEYS = Object.keys(FIELD_LABELS) as ReadonlyArray<keyof AgentForm>
+
+export const AUTONOMY_LEVELS: ReadonlyArray<{
+	value: string
+	label: string
+	hint: string
+}> = [
+	{
+		value: 'read_only',
+		label: 'Lecture seule',
+		hint: "L'agent lit et rapporte : aucune écriture, même validée.",
+	},
+	{
+		value: 'ask',
+		label: 'Sur validation',
+		hint: "Chaque écriture attend l'approbation d'un humain.",
+	},
+	{
+		value: 'auto',
+		label: 'Autonome',
+		hint: "L'agent écrit sans demander quand la tâche l'autorise.",
+	},
+]
 
 export function diffForm(
 	base: AgentForm,
@@ -95,6 +124,10 @@ export function buildDefaultConfig(
 ): ConfigFields {
 	return {
 		title: agent.role,
+		providerKey: '',
+		fallbackProviderKey: '',
+		fallbackModel: '',
+		fallbackEffort: 'Auto',
 		effort: 'Auto',
 		adapter: 'Claude Code',
 		engine: 'ACP',
@@ -105,9 +138,11 @@ export function buildDefaultConfig(
 		interval: '1 h',
 		gh: 'person',
 		trust: 'Collaboration normale',
+		autonomy: 'auto',
 		pCreate: false,
 		pSkills: false,
 		pAssign: true,
+		webAccess: false,
 		canDeleg: false,
 		dScope: 'Équipe directe',
 		dDepth: '2',

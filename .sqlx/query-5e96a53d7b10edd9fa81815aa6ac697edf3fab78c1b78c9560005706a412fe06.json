@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE run_steps SET provider_key_id = $3\n            WHERE organization_id = $1 AND run_id = $2 AND kind = 'execute'\n              AND provider_key_id IS DISTINCT FROM $3\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5e96a53d7b10edd9fa81815aa6ac697edf3fab78c1b78c9560005706a412fe06"
+}

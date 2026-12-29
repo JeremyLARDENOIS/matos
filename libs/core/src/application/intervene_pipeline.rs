@@ -14,12 +14,13 @@ use super::{
     execute_pipeline::defang_mentions,
     execute_stream::truncate_chars,
     execution::COMMENT_ID_FIELD,
-    pipeline::{claim_decision, new_step, target_of},
+    pipeline::{CallSize, Failover, Hold, claim_decision, new_step},
 };
 use crate::{
     domain::{
         agent::Usage,
         authorization::Subject,
+        budget::prices::PriceBook,
         card::Card,
         conversation::{ToolRecord, turn::ToolSpec},
         event::ports::EventEmitter,
@@ -37,6 +38,7 @@ use crate::{
         provider::{AgentRole, ModelAssignments, ModelTarget},
         run::{
             Run, RunStatus, RunSubject, StepKind,
+            failover::KeyTrail,
             ports::{RunRepository, StepRepository},
             step::{Step, StepStatus},
         },
@@ -52,7 +54,7 @@ const REASON_MAX_CHARS: usize = 1_000;
 const ARGUMENTS_MAX_CHARS: usize = 200;
 const INTERRUPTED_REASON: &str = "interrompue après des écritures, voir le journal";
 const MISSING_INTERVENTION: &str = "intervention introuvable";
-const MISSING_CARD: &str = "la carte n'existe plus";
+const MISSING_CARD: &str = "the card no longer exists";
 const UNKNOWN_REASON: &str = "raison inconnue";
 const MODEL_ERROR: &str = "model error";
 const INTERNAL_ANSWER: &str = "internal error, the call was not completed";
@@ -179,6 +181,7 @@ pub struct InterventionPipeline<R, C> {
     runtime: R,
     connector: C,
     config: InterventionConfig,
+    prices: PriceBook,
 }
 
 struct Prepared {
@@ -195,6 +198,7 @@ struct Finished {
     stopped: Option<String>,
     usage: Usage,
     cost_micros: i64,
+    price_estimated: bool,
 }
 
 impl Finished {
@@ -206,6 +210,7 @@ impl Finished {
             stopped: None,
             usage: Usage::default(),
             cost_micros: 0,
+            price_estimated: false,
         }
     }
 
@@ -221,6 +226,7 @@ impl Finished {
             stopped: report.stopped,
             usage: report.usage,
             cost_micros: report.cost_micros,
+            price_estimated: report.price_estimated,
         }
     }
 }
@@ -290,7 +296,13 @@ impl<R: IntegratorRuntime, C: IntegrationConnector> InterventionPipeline<R, C> {
             runtime,
             connector,
             config,
+            prices: PriceBook::default(),
         }
+    }
+
+    pub fn with_prices(mut self, prices: PriceBook) -> Self {
+        self.prices = prices;
+        self
     }
 
     pub fn usecase(&self) -> &MatosUseCase {
@@ -329,6 +341,11 @@ impl<R: IntegratorRuntime, C: IntegrationConnector> InterventionPipeline<R, C> {
         tracing::info!(%run_id, resumed = context.resumed, "intervention claimed");
         let result = match self.run_intervention(&context).await {
             Ok(result) => result,
+            Err(CoreError::BudgetSpent(_)) => {
+                let paused = self.usecase.pause_run_for_budget(run_id).await?;
+                tracing::warn!(%run_id, paused, "intervention paused: the budget is spent");
+                return Ok(());
+            }
             Err(error) => {
                 tracing::warn!(%run_id, %error, "intervention interrupted, a later sweep resumes it");
                 return Err(error);
@@ -433,8 +450,46 @@ impl<R: IntegratorRuntime, C: IntegrationConnector> InterventionPipeline<R, C> {
                 records: Vec::new(),
             }),
         };
-        let reported = self.runtime.intervene(&request, &tools).await;
+        let trail = KeyTrail::default();
+        let runner = Failover::new(&self.usecase, &self.runtime, run.organization_id, &trail)
+            .holding(Hold {
+                run_id: run.id,
+                seq: INTERVENE_SEQ,
+                pricing: self
+                    .prices
+                    .price_of(request.target.model.provider, &request.target.model.model)
+                    .pricing,
+            });
+        let size = CallSize {
+            request_bytes: request.prompt.len()
+                + request
+                    .attachments
+                    .iter()
+                    .map(|attachment| attachment.bytes.len())
+                    .sum::<usize>(),
+            max_output_tokens: request.limits.max_output_tokens,
+        };
+        let reported = runner
+            .attempt(&request.target, size, |candidate| {
+                let request = IntegratorRequest {
+                    target: candidate,
+                    ..request.clone()
+                };
+                let (runtime, tools) = (&self.runtime, &tools);
+                async move { runtime.intervene(&request, tools).await }
+            })
+            .await;
+        if let Err(error) = self
+            .usecase
+            .record_step_keys(run.id, INTERVENE_SEQ, trail.keys())
+            .await
+        {
+            tracing::warn!(run_id = %run.id, %error, "the keys of the step were not recorded");
+        }
         let Progress { step, records } = tools.progress.into_inner();
+        if let Err(error @ CoreError::BudgetSpent(_)) = reported {
+            return Err(error);
+        }
         let finished = match reported {
             Ok(report) => Finished::reported(report),
             Err(error) => Finished::failed(reason_of(&error), records),
@@ -460,7 +515,7 @@ impl<R: IntegratorRuntime, C: IntegrationConnector> InterventionPipeline<R, C> {
             .await?;
         let target = self.target(run).await.map_err(|error| match error {
             CoreError::Database(_) => error,
-            other => CoreError::Invalid(format!("aucun modèle utilisable : {}", reason_of(&other))),
+            other => CoreError::Invalid(format!("no usable model: {}", reason_of(&other))),
         })?;
         Ok(Prepared {
             intervention,
@@ -473,11 +528,9 @@ impl<R: IntegratorRuntime, C: IntegrationConnector> InterventionPipeline<R, C> {
     async fn target(&self, run: &Run) -> Result<ModelTarget, CoreError> {
         let assignments = run.models.as_ref().unwrap_or(&self.config.default_models);
         let model = assignments.require_role(AgentRole::Integrator)?;
-        let access = self
-            .usecase
-            .provider_access(run.organization_id, model.provider)
-            .await?;
-        target_of(model, access)
+        self.usecase
+            .target_for(run.organization_id, Some(&run.initiated_by), model)
+            .await
     }
 
     async fn conclude(
@@ -501,8 +554,11 @@ impl<R: IntegratorRuntime, C: IntegrationConnector> InterventionPipeline<R, C> {
             model,
             input_tokens: finished.usage.input_tokens,
             output_tokens: finished.usage.output_tokens,
+            cache_read_tokens: finished.usage.cache_read_tokens,
+            cache_creation_tokens: finished.usage.cache_creation_tokens,
         };
         step.cost_micros = finished.cost_micros;
+        step.price_estimated = finished.price_estimated;
         step.latency_ms = Some(i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX));
         step.finished_at = Some(Utc::now());
         match &finished.result {

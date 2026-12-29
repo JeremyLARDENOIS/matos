@@ -216,7 +216,7 @@ function SourceDetail({ source, tab }: { source: Source; tab?: string }) {
 					</div>
 				)}
 			</header>
-			<Notice message={message} className="mb-3" />
+			<Notice message={message} />
 			<TabNav label="Sections de la source" tabs={tabs} />
 			{current === 'apercu' ? (
 				<OverviewPanel

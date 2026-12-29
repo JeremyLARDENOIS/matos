@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Matos — Réglages</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#FAFAF9}
+a{color:#2B47D1;text-decoration:none}a:hover{color:#16181D}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #FAFAF9; color: #16181D; font-family: Inter, system-ui, sans-serif; letter-spacing: -0.01em; display: flex; flex-wrap: wrap; align-items: flex-start">
+  <dc-import name="Nav" page="Réglages" hint-size="256px,1040px"></dc-import>
+  <main style="flex: 999 1 560px; min-width: 0">
+    <div style="width: 100%; max-width: 1120px; margin: 0 auto; padding: 56px 48px 72px; box-sizing: border-box; display: flex; flex-direction: column; gap: 36px">
+      <header>
+        <h1 style="margin: 0; font-size: 34px; font-weight: 600; letter-spacing: -0.04em">Réglages</h1>
+        <p style="margin: 8px 0 0; font-size: 15px; color: #6B6F76">L'organisation Matos Demo. Réservé aux admins.</p>
+      </header>
+
+      <sc-for list="{{groups}}" as="g" hint-placeholder-count="4">
+        <section aria-labelledby="{{g.id}}" style="max-width: 760px">
+          <h2 id="{{g.id}}" style="margin: 0 0 10px 4px; font-size: 13px; font-weight: 600; color: #6B6F76">{{g.title}}</h2>
+          <div style="background: #FFFFFF; border: 1px solid #E8E8E4; border-radius: 16px; corner-shape: squircle; overflow: hidden">
+            <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="3">
+              <div style="display: flex; align-items: center; gap: 16px; min-height: 56px; padding: 10px 18px; border-top: {{r.line}}">
+                <span style="flex: 1; min-width: 0"><span style="display: block; font-size: 14.5px; color: {{r.ink}}">{{r.label}}</span><span style="display: block; font-size: 12.5px; color: #6B6F76; margin-top: 2px">{{r.help}}</span></span>
+                <span style="font-size: 14px; color: #3B4049; font-family: {{r.font}}">{{r.value}}</span>
+                <sc-if value="{{r.isSwitch}}" hint-placeholder-val="{{false}}">
+                  <button type="button" role="switch" aria-checked="{{r.on}}" aria-label="{{r.label}}" onClick="{{r.toggle}}" style="flex: none; width: 44px; height: 26px; border-radius: 999px; border: none; padding: 3px; background: {{r.track}}; display: flex; justify-content: {{r.side}}; cursor: pointer"><span aria-hidden="true" style="width: 20px; height: 20px; border-radius: 50%; background: #FFFFFF; box-shadow: 0 1px 2px rgba(0,0,0,0.2)"></span></button>
+                </sc-if>
+                <sc-if value="{{r.isLink}}" hint-placeholder-val="{{false}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8F949D" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg></sc-if>
+              </div>
+            </sc-for>
+          </div>
+        </section>
+      </sc-for>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1520}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { sw: { human: true, local: true, mail: false } }; }
+  renderVals() {
+    const sw = this.state.sw;
+    const row = (label, help, value, kind, key, opts) => {
+      const on = key ? !!sw[key] : false;
+      return { label, help, value: value || '', font: (opts && opts.mono) ? "'JetBrains Mono', monospace" : 'Inter, sans-serif', ink: (opts && opts.danger) ? '#B3261E' : '#16181D',
+        isSwitch: kind === 'switch', isLink: kind === 'link', on: on ? 'true' : 'false', track: on ? '#187A40' : '#C9CCD3', side: on ? 'flex-end' : 'flex-start',
+        toggle: () => this.setState({ sw: { ...sw, [key]: !on } }) };
+    };
+    const groups = [
+      { id: 'g-org', title: 'Organisation', rows: [
+        row('Nom', '', 'Matos Demo', 'link'),
+        row('Identifiant', 'Utilisé dans les URL et les jetons', 'matos-demo', 'link', null, { mono: true }),
+        row('Fournisseur d\u2019identité', 'Connexion OIDC des membres', 'FerrisKey · realm matos', 'link')
+      ] },
+      { id: 'g-members', title: 'Membres', rows: [
+        row('Membres', '4 personnes, dont 2 admins (matos-admin)', '4', 'link'),
+        row('Invitations en attente', '', '1', 'link')
+      ] },
+      { id: 'g-guard', title: 'Garde-fous', rows: [
+        row('Fusion toujours humaine', 'Aucun agent ne fusionne dans main, quelle que soit sa politique', '', 'switch', 'human'),
+        row('Préférer les modèles locaux', 'Le cloud n\u2019est utilisé que si le rôle l\u2019exige', '', 'switch', 'local'),
+        row('Budget mensuel', 'Les exécutions s\u2019arrêtent au-delà, sauf approbation', '50,00 €', 'link'),
+        row('Pièces jointes', 'Taille maximale par fichier', '25 Mo', 'link')
+      ] },
+      { id: 'g-notif', title: 'Notifications', rows: [
+        row('Résumé quotidien par e-mail', 'Tâches à valider et échecs de la veille', '', 'switch', 'mail'),
+        row('Approbations', 'Notification dans la console et sur Teams', 'Console, Teams', 'link')
+      ] },
+      { id: 'g-danger', title: 'Zone sensible', rows: [
+        row('Révoquer tous les jetons d\u2019agents', 'Les exécutions en cours s\u2019arrêtent immédiatement', '', 'link', null, { danger: true }),
+        row('Supprimer l\u2019organisation', 'Irréversible, demande une confirmation', '', 'link', null, { danger: true })
+      ] }
+    ];
+    return { groups: groups.map((g) => ({ ...g, rows: g.rows.map((r, i) => ({ ...r, line: i === 0 ? 'none' : '1px solid #EFEFEB' })) })) };
+  }
+}
+</script>
+</body>
+</html>

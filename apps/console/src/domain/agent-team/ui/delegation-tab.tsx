@@ -92,6 +92,7 @@ export function DelegationTab({
 					{parent ? (
 						<Link
 							to="/agents/$agentId/{-$tab}"
+							resetScroll={false}
 							params={{ agentId: parent.id }}
 							className={DETAIL_ROW}
 						>
@@ -114,6 +115,7 @@ export function DelegationTab({
 						<Link
 							key={sub.id}
 							to="/agents/$agentId/{-$tab}"
+							resetScroll={false}
 							params={{ agentId: sub.id }}
 							className={DETAIL_ROW}
 							style={{ paddingLeft: 72 }}
@@ -147,6 +149,7 @@ export function DelegationTab({
 									title={
 										<Link
 											to="/agents/$agentId/{-$tab}"
+											resetScroll={false}
 											params={{ agentId: sub.id }}
 											className="text-foreground"
 										>
@@ -184,7 +187,7 @@ export function DelegationTab({
 
 			{candidates.length > 0 ? (
 				<DetailSection title="Ajouter un sous-agent" flush>
-					<div className="flex gap-2 px-6 py-5">
+					<div className="flex gap-2 px-4 py-3">
 						<FormSelect
 							aria-label="Agent à ajouter"
 							className={CTL}

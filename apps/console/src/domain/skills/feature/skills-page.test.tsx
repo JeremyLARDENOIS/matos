@@ -61,10 +61,39 @@ describe('SkillsPage', () => {
 		).toBeTruthy()
 		expect(await screen.findByText('Humanizer')).toBeTruthy()
 		expect(screen.getAllByRole('listitem')).toHaveLength(2)
-		expect(screen.getByText('2 agents')).toBeTruthy()
+		expect(
+			await screen.findByText(
+				'Dev (cycle autonome), Veille légale (Sous-domaines)',
+			),
+		).toBeTruthy()
+		expect(screen.getByText('Aucun agent')).toBeTruthy()
 		expect(screen.getByText('skills.example.com')).toBeTruthy()
-		expect(screen.getByText(/2 compétences disponibles/)).toBeTruthy()
+		expect(screen.getByText('Manuelle')).toBeTruthy()
+		expect(screen.getByText('2 compétences · 1 importée')).toBeTruthy()
 		expect(screen.queryByText(/démonstration/i)).toBeNull()
+	})
+
+	it('falls back to the usage count when the team is unknown', async () => {
+		await open({
+			'GET /api/v1/team/agents': {
+				status: 500,
+				body: { code: 'boom', message: 'boom', status: 500 },
+			},
+		})
+		expect(await screen.findByText('2 agents')).toBeTruthy()
+		expect(screen.getByText('0 agent')).toBeTruthy()
+	})
+
+	it('explains the empty list', async () => {
+		await open({ 'GET /api/v1/skills': { items: [] } })
+		expect(await screen.findByText('Aucune compétence')).toBeTruthy()
+		expect(
+			screen.getByText('Crée une compétence pour la donner à tes agents.'),
+		).toBeTruthy()
+		await userEvent.click(
+			screen.getByRole('button', { name: 'Créer une compétence' }),
+		)
+		expect(await screen.findByRole('dialog')).toBeTruthy()
 	})
 
 	it('filters by search', async () => {
@@ -79,6 +108,10 @@ describe('SkillsPage', () => {
 		await user.clear(screen.getByLabelText('Rechercher une compétence'))
 		await user.type(screen.getByLabelText('Rechercher une compétence'), 'zzz')
 		expect(screen.getByText('Aucune compétence ne correspond')).toBeTruthy()
+		await user.click(
+			screen.getByRole('button', { name: 'Effacer la recherche' }),
+		)
+		expect(screen.getByText('Humanizer')).toBeTruthy()
 	})
 
 	it('shows a load error', async () => {
@@ -131,7 +164,9 @@ describe('SkillsPage', () => {
 			'POST /api/v1/skills': { status: 201, body: created },
 		})
 		await screen.findByText('Humanizer')
-		await user.click(screen.getByRole('button', { name: 'Nouvelle' }))
+		await user.click(
+			screen.getByRole('button', { name: 'Nouvelle compétence' }),
+		)
 		await user.type(screen.getByLabelText('Nom'), 'Revue contrat')
 		expect((screen.getByLabelText('Slug') as HTMLInputElement).value).toBe(
 			'revue-contrat',
@@ -154,7 +189,9 @@ describe('SkillsPage', () => {
 		const user = userEvent.setup()
 		const fetchMock = await open()
 		await screen.findByText('Humanizer')
-		await user.click(screen.getByRole('button', { name: 'Nouvelle' }))
+		await user.click(
+			screen.getByRole('button', { name: 'Nouvelle compétence' }),
+		)
 		await user.type(screen.getByLabelText('Nom'), 'X')
 		await user.clear(screen.getByLabelText('Slug'))
 		await user.type(screen.getByLabelText('Slug'), 'Bad_Slug')
@@ -172,7 +209,9 @@ describe('SkillsPage', () => {
 			},
 		})
 		await screen.findByText('Humanizer')
-		await user.click(screen.getByRole('button', { name: 'Nouvelle' }))
+		await user.click(
+			screen.getByRole('button', { name: 'Nouvelle compétence' }),
+		)
 		await user.type(screen.getByLabelText('Nom'), 'Humanizer')
 		await user.click(screen.getByRole('button', { name: 'Créer' }))
 		expect(

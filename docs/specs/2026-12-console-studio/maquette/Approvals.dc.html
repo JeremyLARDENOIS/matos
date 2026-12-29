@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Matos — Approbations</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#FAFAF9}
+a{color:#2B47D1;text-decoration:none}a:hover{color:#16181D}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #FAFAF9; color: #16181D; font-family: Inter, system-ui, sans-serif; letter-spacing: -0.01em; display: flex; flex-wrap: wrap; align-items: flex-start">
+  <dc-import name="Nav" page="Approbations" hint-size="256px,1040px"></dc-import>
+  <main style="flex: 999 1 560px; min-width: 0">
+    <div style="width: 100%; max-width: 1120px; margin: 0 auto; padding: 56px 48px 72px; box-sizing: border-box; display: flex; flex-direction: column; gap: 44px">
+      <header>
+        <h1 style="margin: 0; font-size: 34px; font-weight: 600; letter-spacing: -0.04em">Approbations</h1>
+        <p style="margin: 8px 0 0; font-size: 15px; color: #6B6F76">Les actions que la politique réserve à un humain. Ta décision est inscrite au journal d'audit.</p>
+      </header>
+
+      <section aria-labelledby="pending-h">
+        <h2 id="pending-h" style="margin: 0; font-size: 21px; font-weight: 600; letter-spacing: -0.025em">En attente <span style="font-weight: 400; color: #6B6F76; margin-left: 6px">{{pendingCount}}</span></h2>
+        <div style="display: flex; flex-direction: column; gap: 14px; margin-top: 18px">
+          <sc-for list="{{pending}}" as="a" hint-placeholder-count="2">
+            <article style="padding: 20px 22px; border-radius: 16px; corner-shape: squircle; background: #FFFFFF; border: 1px solid #E8E8E4">
+              <div style="display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px">
+                <span style="flex: none; width: 40px; height: 40px; border-radius: 10px; background: #F2F2EF; display: flex; align-items: center; justify-content: center"><dc-import name="PixelCrab" hue="{{a.hue}}" scale="1" hint-size="20px,19px"></dc-import></span>
+                <div style="flex: 1 1 360px; min-width: 0">
+                  <div style="font-size: 12.5px; color: #6B6F76">{{a.agent}} demande · {{a.where}}</div>
+                  <h3 style="margin: 4px 0 0; font-size: 17px; font-weight: 600; letter-spacing: -0.02em">{{a.title}}</h3>
+                  <p style="margin: 6px 0 0; font-size: 14px; line-height: 1.5; color: #3B4049">{{a.why}}</p>
+                </div>
+                <span style="font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: #F8EED9; color: #8A6008">{{a.expires}}</span>
+              </div>
+              <div style="display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 16px 0 0 54px; padding: 12px 14px; border-radius: 10px; background: #F7F7F5; font-size: 13px">
+                <span><span style="color: #6B6F76">Règle</span> <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px">{{a.rule}}</span></span>
+                <span><span style="color: #6B6F76">Si tu approuves</span> {{a.then}}</span>
+              </div>
+              <div style="display: flex; gap: 8px; margin: 16px 0 0 54px">
+                <button type="button" style="min-height: 36px; padding: 0 16px; border-radius: 10px; border: none; background: #16181D; color: #FFFFFF; font: 500 14px Inter, sans-serif">Approuver</button>
+                <button type="button" style="min-height: 36px; padding: 0 16px; border-radius: 10px; border: 1px solid #E8E8E4; background: #FFFFFF; color: #16181D; font: 500 14px Inter, sans-serif">Refuser</button>
+                <a href="TaskThread.dc.html" style="min-height: 36px; display: inline-flex; align-items: center; padding: 0 12px; font-size: 14px">Voir la tâche</a>
+              </div>
+            </article>
+          </sc-for>
+        </div>
+      </section>
+
+      <section aria-labelledby="done-h">
+        <h2 id="done-h" style="margin: 0; font-size: 21px; font-weight: 600; letter-spacing: -0.025em">Décidées <span style="font-weight: 400; color: #6B6F76; margin-left: 6px">Les 7 derniers jours.</span></h2>
+        <ul style="margin: 18px 0 0; padding: 0; list-style: none; border-top: 1px solid #E8E8E4">
+          <sc-for list="{{decided}}" as="d" hint-placeholder-count="4">
+            <li style="display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 13px 4px; border-bottom: 1px solid #E8E8E4">
+              <span style="font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: {{d.bg}}; color: {{d.ink}}; width: 72px; text-align: center">{{d.status}}</span>
+              <span style="flex: 1 1 320px; min-width: 0; font-size: 14px">{{d.title}}</span>
+              <span style="font-size: 13px; color: #6B6F76">{{d.by}}</span>
+              <span style="width: 60px; text-align: right; font-size: 12.5px; color: #6B6F76">{{d.when}}</span>
+            </li>
+          </sc-for>
+        </ul>
+      </section>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1150}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const ok = { status: 'Approuvée', bg: '#E3F1E8', ink: '#187A40' };
+    const no = { status: 'Refusée', bg: '#F8E4E5', ink: '#B3261E' };
+    const ex = { status: 'Expirée', bg: '#ECEEF2', ink: '#3B4049' };
+    const pending = [
+      { agent: 'Exécutant', hue: 124, where: 'MAT-138 · ferriskey/ferriskey', title: 'Ouvrir une pull request depuis fix/realm-import', why: 'Le correctif du test e2e est prêt et les tests passent 5 fois sur 5.', rule: 'write.repo.client → humain', then: 'le run reprend et ouvre la PR.', expires: 'Expire dans 47 min' },
+      { agent: 'Exécutant', hue: 124, where: 'PR #418 · ferriskey/ferriskey', title: 'Fusionner « Cache de découverte OIDC »', why: 'Relue, 2 commentaires résolus, checks verts.', rule: 'merge.main → humain', then: 'la PR est fusionnée dans main.', expires: 'Expire dans 5 h' }
+    ];
+    return {
+      pending, pendingCount: String(pending.length),
+      decided: [
+        { ...ok, title: 'Ouvrir 5 issues depuis les notes du 16 déc.', by: 'Nathael', when: 'hier' },
+        { ...no, title: 'Envoyer la réponse à Ascor sans relecture', by: 'Nathael', when: 'hier' },
+        { ...ok, title: 'Fusionner « Mettre à jour la dépendance Rig »', by: 'Camille', when: '2 j' },
+        { ...ex, title: 'Lancer la routine de veille hors calendrier', by: 'Personne', when: '4 j' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

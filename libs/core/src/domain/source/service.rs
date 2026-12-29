@@ -126,7 +126,13 @@ where
         P: ProjectRepository,
     {
         let organization_id = subject.organization_id;
-        require_source(self.authorizer, subject.clone(), Action::SourceManage, None).await?;
+        require_source(
+            self.authorizer,
+            subject.clone(),
+            Action::SourceManage { owned: true },
+            None,
+        )
+        .await?;
         if let Some(agent) = command.default_agent_id {
             check_agent(crew, organization_id, agent).await?;
         }
@@ -174,7 +180,7 @@ where
         P: ProjectRepository,
     {
         let organization_id = subject.organization_id;
-        require_source(self.authorizer, subject, Action::SourceManage, Some(id)).await?;
+        self.require_manage(subject, id).await?;
         let mut source = self.found(organization_id, id).await?.source;
         if command.changes_nothing() {
             return Err(CoreError::Invalid(
@@ -230,7 +236,7 @@ where
         id: SourceId,
     ) -> Result<SourceListing, CoreError> {
         let organization_id = subject.organization_id;
-        require_source(self.authorizer, subject, Action::SourceManage, Some(id)).await?;
+        self.require_manage(subject, id).await?;
         let found = self.found(organization_id, id).await?;
         if found.source.archived {
             return Ok(found);
@@ -247,7 +253,7 @@ where
         id: SourceId,
     ) -> Result<IssuedSource, CoreError> {
         let organization_id = subject.organization_id;
-        require_source(self.authorizer, subject, Action::SourceManage, Some(id)).await?;
+        self.require_manage(subject, id).await?;
         let mut source = self.found(organization_id, id).await?.source;
         let token = WebhookToken::generate()?;
         source.webhook_token_hash = token.hash();
@@ -258,7 +264,7 @@ where
     /// The source a test event goes to: managing it is required.
     pub async fn for_test(mut self, subject: Subject, id: SourceId) -> Result<Source, CoreError> {
         let organization_id = subject.organization_id;
-        require_source(self.authorizer, subject, Action::SourceManage, Some(id)).await?;
+        self.require_manage(subject, id).await?;
         let source = self.found(organization_id, id).await?.source;
         if source.archived {
             return Err(CoreError::Invalid("the source is archived".into()));
@@ -277,6 +283,18 @@ where
             .await?
             .filter(Source::accepts_events)
             .ok_or(CoreError::NotFound)
+    }
+
+    async fn require_manage(&mut self, subject: Subject, id: SourceId) -> Result<(), CoreError> {
+        let source = self.found(subject.organization_id, id).await?.source;
+        let owned = source.created_by == subject.id;
+        require_source(
+            self.authorizer,
+            subject,
+            Action::SourceManage { owned },
+            Some(id),
+        )
+        .await
     }
 
     async fn found(

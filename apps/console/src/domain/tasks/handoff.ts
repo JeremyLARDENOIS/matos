@@ -1,5 +1,5 @@
 import type { Schemas } from '#/api/api.client'
-import { TOO_MANY_REPOSITORIES } from '#/domain/tasks/run-agent'
+import { describeRefusal } from '#/domain/tasks/run-agent'
 
 export type AgentRunOutcome = Schemas.AgentRunOutcome
 
@@ -33,10 +33,9 @@ export function handoffNotice(
 	)
 		return CANCEL_NOTICE[outcome.skipped]
 	if (outcome.skipped === 'choose_repository') return outcome.message ?? null
-	if (outcome.skipped === 'too_many_repositories') {
-		return `L'agent n'a pas démarré : ${TOO_MANY_REPOSITORIES}`
-	}
-	return `L'agent n'a pas démarré : ${outcome.message ?? 'raison inconnue'}`
+	if (outcome.skipped === 'failed') return "L'agent n'a pas démarré."
+	const refusal = describeRefusal(outcome.skipped, outcome.message)
+	return `L'agent n'a pas démarré : ${refusal ?? outcome.message ?? 'raison inconnue'}`
 }
 
 /**

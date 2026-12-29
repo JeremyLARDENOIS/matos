@@ -12,8 +12,10 @@ export const ROLES: ReadonlyArray<string> = [
 	'Général',
 ]
 
+export const EFFORT_AUTO = 'Auto'
+
 export const EFFORTS: ReadonlyArray<string> = [
-	'Auto',
+	EFFORT_AUTO,
 	'Faible',
 	'Moyen',
 	'Élevé',

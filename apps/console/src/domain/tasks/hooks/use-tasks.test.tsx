@@ -94,6 +94,38 @@ describe('useUpdateCard', () => {
 		await waitFor(() => expect(invalidate).toHaveBeenCalled())
 	})
 
+	it('sends a second edit after the first, with the version the first returned', async () => {
+		const { wrapper, fetchMock } = setup({})
+		fetchMock
+			.mockResolvedValueOnce(
+				new Response(JSON.stringify(card(ID, { version: 8 })), {
+					status: 200,
+					headers: { 'Content-Type': 'application/json' },
+				}),
+			)
+			.mockResolvedValueOnce(
+				new Response(JSON.stringify(card(ID, { version: 9 })), {
+					status: 200,
+					headers: { 'Content-Type': 'application/json' },
+				}),
+			)
+		const { result } = renderHook(() => useUpdateCard(), { wrapper })
+		const edit = (priority: 'high' | 'low') => ({
+			path: { card_id: ID },
+			body: { priority, expected_version: 7 },
+		})
+		await act(async () => {
+			await Promise.all([
+				result.current.mutateAsync(edit('high')),
+				result.current.mutateAsync(edit('low')),
+			])
+		})
+		const versions = fetchMock.mock.calls.map(
+			([, init]) => JSON.parse(String(init?.body)).expected_version,
+		)
+		expect(versions).toEqual([3, 8])
+	})
+
 	it('rolls back and invalidates on error', async () => {
 		const { client, wrapper, fetchMock, invalidate } = setup({
 			[`PATCH /api/v1/cards/${ID}`]: { status: 500, body: { code: 'x' } },
@@ -140,6 +172,57 @@ describe('useUpdateCard', () => {
 		await waitFor(() =>
 			expect(detailOf(client).card.assignee_agent_id).toBeNull(),
 		)
+		release()
+	})
+})
+
+describe('useUpdateCard on the editable fields', () => {
+	it('shows due date, estimate, owner and client at once', async () => {
+		const { client, wrapper, fetchMock } = setup({
+			[`PATCH /api/v1/cards/${ID}`]: card(ID),
+		})
+		client.setQueryData(
+			tanstackApi.get('/api/v1/clients', { query: {} }).queryOptions.queryKey,
+			{
+				items: [
+					{
+						client: {
+							id: 'c-1',
+							name: 'Acme',
+							aliases: [],
+							archived: false,
+							created_at: '',
+							created_by: '',
+							notes: '',
+							updated_at: '',
+						},
+						open_cards: 0,
+						project_count: 0,
+					},
+				],
+			} satisfies Schemas.ClientListResponse,
+		)
+		const release = gate(fetchMock)
+		const { result } = renderHook(() => useUpdateCard(), { wrapper })
+		act(() =>
+			result.current.mutate({
+				path: { card_id: ID },
+				body: {
+					due_date: '2027-01-15',
+					estimate: 'm',
+					assignee_subject: 'u-1',
+					client_id: 'c-1',
+					expected_version: 3,
+				},
+			}),
+		)
+		await waitFor(() =>
+			expect(detailOf(client).card.client).toEqual({ id: 'c-1', name: 'Acme' }),
+		)
+		const shown = detailOf(client).card
+		expect(shown.due_date).toBe('2027-01-15')
+		expect(shown.estimate).toBe('m')
+		expect(shown.assignee_subject).toBe('u-1')
 		release()
 	})
 })

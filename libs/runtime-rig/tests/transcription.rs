@@ -19,7 +19,7 @@ use matos_core::domain::{
     },
 };
 use matos_runtime_rig::RigTranscribers;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +41,7 @@ struct Recorded {
 struct Fake {
     status: u16,
     body: String,
+    refuses_diarization: bool,
     recorded: Arc<Mutex<Vec<Recorded>>>,
 }
 
@@ -49,6 +50,7 @@ impl Fake {
         Self {
             status,
             body: body.to_owned(),
+            refuses_diarization: false,
             recorded: Arc::default(),
         }
     }
@@ -87,6 +89,7 @@ async fn receive(
             bytes,
         });
     }
+    let refused = fake.refuses_diarization && parts.iter().any(|part| part.name == "diarize");
     fake.recorded.lock().unwrap().push(Recorded {
         path: uri.path().to_owned(),
         authorization: headers
@@ -95,6 +98,9 @@ async fn receive(
             .map(str::to_owned),
         parts,
     });
+    if refused {
+        return (StatusCode::UNPROCESSABLE_ENTITY, "{}").into_response();
+    }
     (
         StatusCode::from_u16(fake.status).unwrap(),
         [("content-type", "application/json")],
@@ -105,6 +111,7 @@ async fn receive(
 
 fn access(kind: ProviderKind, secret: &str, base: &str) -> ProviderAccess {
     ProviderAccess {
+        key: None,
         kind,
         secret: SecretToken::new(secret),
         base_url: Some(base.to_owned()),
@@ -115,6 +122,7 @@ fn model(provider: ProviderKind, id: &str) -> ModelRef {
     ModelRef {
         provider,
         model: id.to_owned(),
+        key: None,
     }
 }
 
@@ -138,7 +146,7 @@ async fn mistral_receives_the_file_and_the_model_with_the_key_as_a_bearer() {
         .await
         .unwrap();
 
-    assert_eq!(text.0, "Bonjour à tous");
+    assert_eq!(text.text, "Bonjour à tous");
     let requests = fake.requests();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].path, "/v1/audio/transcriptions");
@@ -153,7 +161,9 @@ async fn mistral_receives_the_file_and_the_model_with_the_key_as_a_bearer() {
             .find(|part| part.name == name)
             .unwrap()
     };
-    assert_eq!(requests[0].parts.len(), 2);
+    assert_eq!(requests[0].parts.len(), 4);
+    assert_eq!(by_name("diarize").bytes, b"true");
+    assert_eq!(by_name("timestamp_granularities").bytes, b"segment");
     assert_eq!(by_name("model").bytes, b"voxtral-mini-latest");
     let file = by_name("file");
     assert_eq!(file.bytes, [1, 2, 3, 4, 5]);
@@ -180,10 +190,124 @@ async fn an_openai_compatible_server_is_called_under_its_base_url_and_needs_no_k
         .await
         .unwrap();
 
-    assert_eq!(text.0, "hello");
+    assert_eq!(text.text, "hello");
     let request = &fake.requests()[0];
     assert_eq!(request.path, "/v1/audio/transcriptions");
     assert_eq!(request.authorization, None);
+    assert_eq!(request.parts.len(), 2);
+    assert!(text.turns.is_empty());
+}
+
+async fn turns_from(body: Value) -> Vec<(String, String)> {
+    let fake = Fake::new(200, &body.to_string());
+    let base = fake.serve().await;
+    RigTranscribers::new()
+        .unwrap()
+        .bind(&access(ProviderKind::Mistral, "k", &base))
+        .transcribe(&model(ProviderKind::Mistral, "voxtral-mini-latest"), clip())
+        .await
+        .unwrap()
+        .turns
+        .into_iter()
+        .map(|turn| (turn.speaker, turn.text))
+        .collect()
+}
+
+fn turn(speaker: &str, text: &str) -> (String, String) {
+    (speaker.to_owned(), text.to_owned())
+}
+
+#[tokio::test]
+async fn consecutive_segments_of_one_voice_become_one_turn() {
+    let turns = turns_from(json!({
+        "text": "Bonjour à tous. On commence. Oui.",
+        "segments": [
+            {"speaker_id": "speaker_0", "start": 0.0, "end": 1.0, "text": " Bonjour à tous."},
+            {"speaker_id": "speaker_0", "start": 1.0, "end": 2.0, "text": " On commence."},
+            {"speaker_id": "speaker_1", "start": 2.0, "end": 3.0, "text": " Oui. "},
+            {"speaker_id": "speaker_0", "start": 3.0, "end": 4.0, "text": "  "},
+        ],
+    }))
+    .await;
+
+    assert_eq!(
+        turns,
+        [
+            turn("speaker_0", "Bonjour à tous. On commence."),
+            turn("speaker_1", "Oui."),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_segment_without_a_voice_joins_its_neighbour() {
+    let turns = turns_from(json!({
+        "text": "x",
+        "segments": [
+            {"speaker_id": null, "text": "Hum."},
+            {"speaker_id": 0, "text": "Bonjour."},
+            {"text": "Voilà."},
+        ],
+    }))
+    .await;
+
+    assert_eq!(turns, [turn("0", "Hum. Bonjour. Voilà.")]);
+}
+
+#[tokio::test]
+async fn segments_that_name_no_voice_or_cannot_be_read_give_no_turn() {
+    for segments in [
+        json!([{"text": "Bonjour."}, {"text": "Oui."}]),
+        json!([{"text": null}]),
+        json!("none"),
+        json!(null),
+    ] {
+        let turns = turns_from(json!({"text": "Bonjour. Oui.", "segments": segments})).await;
+        assert!(turns.is_empty(), "{segments}");
+    }
+}
+
+#[tokio::test]
+async fn segments_alone_are_enough_to_give_the_text() {
+    let fake = Fake::new(
+        200,
+        &json!({"segments": [
+            {"speaker_id": "a", "text": "Bonjour."},
+            {"speaker_id": "b", "text": "Oui."},
+        ]})
+        .to_string(),
+    );
+    let base = fake.serve().await;
+
+    let text = RigTranscribers::new()
+        .unwrap()
+        .bind(&access(ProviderKind::Mistral, "k", &base))
+        .transcribe(&model(ProviderKind::Mistral, "voxtral-mini-latest"), clip())
+        .await
+        .unwrap();
+
+    assert_eq!(text.text, "Bonjour. Oui.");
+}
+
+#[tokio::test]
+async fn a_model_that_refuses_to_separate_voices_is_asked_for_the_text_alone() {
+    let fake = Fake {
+        refuses_diarization: true,
+        ..Fake::new(200, r#"{"text":"Bonjour"}"#)
+    };
+    let base = fake.serve().await;
+
+    let text = RigTranscribers::new()
+        .unwrap()
+        .bind(&access(ProviderKind::Mistral, "k", &base))
+        .transcribe(&model(ProviderKind::Mistral, "voxtral-mini-2507"), clip())
+        .await
+        .unwrap();
+
+    assert_eq!(text.text, "Bonjour");
+    assert!(text.turns.is_empty());
+    let sizes: Vec<usize> = fake.requests().iter().map(|r| r.parts.len()).collect();
+    assert_eq!(sizes, [4, 2]);
 }
 
 #[tokio::test]
@@ -237,7 +361,7 @@ async fn an_answer_without_text_is_an_error() {
         .await
         .unwrap_err();
 
-    assert!(error.to_string().contains("illisible"), "{error}");
+    assert!(error.to_string().contains("unreadable"), "{error}");
 }
 
 #[tokio::test]
@@ -250,7 +374,7 @@ async fn an_unreachable_provider_is_an_error() {
         .unwrap_err();
 
     let message = error.to_string();
-    assert!(message.contains("injoignable"), "{message}");
+    assert!(message.contains("unreachable"), "{message}");
     assert!(!message.contains("127.0.0.1"), "{message}");
 }
 
@@ -264,6 +388,7 @@ async fn anthropic_and_a_missing_base_url_never_reach_the_network() {
         .unwrap_err();
     let no_base = factory
         .bind(&ProviderAccess {
+            key: None,
             kind: ProviderKind::OpenAiCompatible,
             secret: SecretToken::new(""),
             base_url: None,
@@ -277,8 +402,8 @@ async fn anthropic_and_a_missing_base_url_never_reach_the_network() {
 }
 
 #[tokio::test]
-async fn a_provider_answer_over_1_mib_is_refused() {
-    let fake = Fake::new(200, &format!(r#"{{"text":"{}"}}"#, "a".repeat(1_100_000)));
+async fn a_provider_answer_over_8_mib_is_refused() {
+    let fake = Fake::new(200, &format!(r#"{{"text":"{}"}}"#, "a".repeat(8_400_000)));
     let base = fake.serve().await;
 
     let error = RigTranscribers::new()
@@ -288,7 +413,7 @@ async fn a_provider_answer_over_1_mib_is_refused() {
         .await
         .unwrap_err();
 
-    assert!(error.to_string().contains("trop volumineuse"), "{error}");
+    assert!(error.to_string().contains("too large"), "{error}");
 }
 
 #[tokio::test]

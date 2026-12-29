@@ -71,6 +71,12 @@ async fn run<C: Credentials>(
         .strip_prefix(PREFIX)
         .filter(|_| registry::valid_path(decoded))
         .ok_or(ProxyError::bad_request(run_id, "the path is not allowed"))?;
+    if !grant.attachment_paths.iter().any(|path| path == raw) {
+        return Err(ProxyError::forbidden(
+            run_id,
+            "the file is not one of the run's attachments",
+        ));
+    }
     let query = uri.query().map(|q| format!("?{q}")).unwrap_or_default();
     let upstream = proxy
         .http

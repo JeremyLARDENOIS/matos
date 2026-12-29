@@ -6,6 +6,7 @@ pub(crate) fn usage_of(model: &str, usage: &RigUsage) -> Usage {
         model: model.to_owned(),
         input_tokens: usage.input_tokens.unwrap_or(0),
         output_tokens: usage.output_tokens.unwrap_or(0),
+        ..Default::default()
     }
 }
 

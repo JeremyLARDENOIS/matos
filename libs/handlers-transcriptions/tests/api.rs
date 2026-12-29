@@ -3,31 +3,39 @@
 use std::sync::{Arc, Mutex};
 
 use axum::{Extension, Router};
+use chrono::{Duration, Utc};
 use matos_auth::Identity;
-use matos_common::{CoreError, OrganizationId};
+use matos_common::{CoreError, OrganizationId, RunId};
 use matos_core::{
     MatosUseCase, Organization, OrganizationSlug,
     domain::{
         agent::SecretToken,
+        attachment::{Attachment, Upload},
         document::{
             DocumentText, MAX_PDF_BYTES, PdfDocument,
             ports::{DocumentReader, DocumentReaderFactory},
         },
+        execution::{ExecutionMode, TaskGrant},
+        github_user::GitIdentity,
         provider::{
             ModelAssignments, ModelRef, ProviderAccess, ProviderKind,
             ports::{CatalogModel, ModelCatalog},
             service::PutProvider,
         },
         transcription::{
-            AudioClip, AudioMime, MAX_AUDIO_BYTES, TranscriptionText,
+            AudioClip, AudioMime, MAX_AUDIO_BYTES, SpeakerTurn, TranscriptionText,
             ports::{Transcriber, TranscriberFactory},
         },
     },
-    infrastructure::{crypto::SecretCipher, postgres},
+    infrastructure::{
+        attachment::{AttachmentStorage, MemoryAttachmentStore},
+        crypto::SecretCipher,
+        postgres,
+    },
 };
 use matos_handlers::Caller;
 use reqwest::multipart::{Form, Part};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 use uuid::Uuid;
@@ -45,6 +53,7 @@ struct Call {
 #[derive(Clone, Default)]
 struct FakeFactory {
     reply: Arc<Mutex<Option<Result<String, String>>>>,
+    turns: Vec<SpeakerTurn>,
     calls: Arc<Mutex<Vec<Call>>>,
     gate: Option<Arc<tokio::sync::Semaphore>>,
 }
@@ -101,7 +110,10 @@ impl Transcriber for FakeTranscriber {
             gate.acquire().await.unwrap().forget();
         }
         match self.factory.reply.lock().unwrap().clone() {
-            Some(Ok(text)) => Ok(TranscriptionText(text)),
+            Some(Ok(text)) => Ok(TranscriptionText {
+                text,
+                turns: self.factory.turns.clone(),
+            }),
             Some(Err(message)) => Err(CoreError::Internal(message)),
             None => Err(CoreError::Internal("no reply".into())),
         }
@@ -194,6 +206,8 @@ impl ModelCatalog for FakeCatalog {
             embeddings,
             transcription,
             ocr: id.contains("ocr"),
+            image_input: false,
+            pdf_input: false,
             context_window: None,
             input_price_per_mtok_micros: None,
             output_price_per_mtok_micros: None,
@@ -266,6 +280,8 @@ fn caller(organization: &Organization, actor: Option<&str>) -> Caller {
                 act: None,
             }),
             roles: vec!["matos-admin".into()],
+            scopes: vec![],
+            expires_at: None,
         },
         organization: organization.clone(),
         token: SecretToken::new("token"),
@@ -292,6 +308,7 @@ async fn configure_transcriber(pool: &PgPool, organization: &Organization) {
     let chat = ModelRef {
         provider: ProviderKind::Mistral,
         model: "mistral-small".into(),
+        key: None,
     };
     let mut assignments = ModelAssignments::defaults("mistral-small", "mistral-embed");
     assignments.extractor = chat.clone();
@@ -301,6 +318,7 @@ async fn configure_transcriber(pool: &PgPool, organization: &Organization) {
     assignments.transcriber = Some(ModelRef {
         provider: ProviderKind::Mistral,
         model: "voxtral-mini-latest".into(),
+        key: None,
     });
     usecase
         .put_model_assignments(subject, assignments, &FakeCatalog)
@@ -320,6 +338,7 @@ async fn configure_reader(pool: &PgPool, organization: &Organization) {
     assignments.reader = Some(ModelRef {
         provider: ProviderKind::Mistral,
         model: "mistral-ocr-latest".into(),
+        key: None,
     });
     usecase
         .put_model_assignments(subject, assignments, &FakeCatalog)
@@ -378,13 +397,27 @@ async fn a_member_gets_the_text_and_the_model_and_the_provider_sees_the_org_key(
     let Some(pool) = pool().await else { return };
     let organization = organization(&pool).await;
     configure_transcriber(&pool, &organization).await;
-    let factory = FakeFactory::answering("Bonjour à tous");
+    let turn = |speaker: &str, text: &str| SpeakerTurn {
+        speaker: speaker.into(),
+        text: text.into(),
+    };
+    let factory = FakeFactory {
+        turns: vec![turn("speaker_0", "Bonjour"), turn("speaker_1", "à tous")],
+        ..FakeFactory::answering("Bonjour à tous")
+    };
     let url = serve(&pool, caller(&organization, None), factory.clone()).await;
 
     let (status, body) = post(&url, file("réunion.m4a", "audio/mp4", vec![7; 2048])).await;
 
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["text"], "Bonjour à tous");
+    assert_eq!(
+        body["turns"],
+        json!([
+            {"speaker": "speaker_0", "text": "Bonjour"},
+            {"speaker": "speaker_1", "text": "à tous"},
+        ])
+    );
     assert_eq!(body["model"], "voxtral-mini-latest");
     let calls = factory.calls();
     assert_eq!(calls.len(), 1);
@@ -795,7 +828,7 @@ async fn a_reader_failure_is_a_502_that_carries_its_message() {
     let url = serve_documents(
         &pool,
         caller(&organization, None),
-        FakeReaders::failing("Le service de lecture des PDF est injoignable."),
+        FakeReaders::failing("The PDF reading service is unreachable."),
     )
     .await;
 
@@ -803,10 +836,7 @@ async fn a_reader_failure_is_a_502_that_carries_its_message() {
 
     assert_eq!(status, 502);
     assert_eq!(body["code"], "bad_gateway");
-    assert_eq!(
-        body["message"],
-        "Le service de lecture des PDF est injoignable."
-    );
+    assert_eq!(body["message"], "The PDF reading service is unreachable.");
     assert!(!body.to_string().contains("mistral-secret-key"));
 }
 
@@ -846,7 +876,7 @@ async fn a_fifth_pdf_is_a_503_at_once_and_the_slot_frees_when_one_finishes() {
     assert_eq!(status, 503);
     assert_eq!(
         body["message"],
-        "Trop de PDF en cours de lecture, réessayez dans un instant."
+        "Too many PDF files are being read, retry in a moment."
     );
     assert_eq!(readers.reads().len(), 4);
     gate.add_permits(5);
@@ -884,4 +914,261 @@ async fn a_fifth_audio_is_a_503_at_once() {
     for task in running {
         assert_eq!(task.await.unwrap().0, 200);
     }
+}
+
+struct Execution {
+    usecase: MatosUseCase,
+    organization: Organization,
+    url: String,
+    readers: FakeReaders,
+    transcribers: FakeFactory,
+}
+
+const TASK_TOKEN: &str = "tt-of-the-run";
+
+async fn execution(pool: &PgPool, readers: FakeReaders) -> Execution {
+    execution_with(pool, readers, FakeFactory::default()).await
+}
+
+async fn execution_with(
+    pool: &PgPool,
+    readers: FakeReaders,
+    transcribers: FakeFactory,
+) -> Execution {
+    let organization = organization(pool).await;
+    let usecase = usecase(pool).with_attachments(
+        AttachmentStorage::Memory(MemoryAttachmentStore::default()),
+        100 * 1024 * 1024,
+    );
+    let app = matos_handlers_transcriptions::executor_router::<(), _>(
+        usecase.clone(),
+        (readers.clone(), transcribers.clone()),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    Execution {
+        usecase,
+        organization,
+        url: format!("http://{address}/executor/documents"),
+        readers,
+        transcribers,
+    }
+}
+
+impl Execution {
+    async fn upload(&self, name: &str, bytes: &'static [u8]) -> Attachment {
+        self.usecase
+            .upload_attachment(
+                caller(&self.organization, None).subject(),
+                Upload {
+                    name: name.into(),
+                    bytes: bytes.into(),
+                },
+            )
+            .await
+            .unwrap()
+    }
+
+    async fn grant(&self, pool: &PgPool, files: &[&Attachment]) -> (String, RunId) {
+        let run_id = RunId::new();
+        let transcript = Uuid::now_v7();
+        sqlx::query("INSERT INTO transcripts (id, organization_id, submitted_by, title, body, created_at) VALUES ($1, $2, 'u', 't', 'b', now())")
+            .bind(transcript)
+            .bind(self.organization.id.0)
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO runs (id, organization_id, transcript_id, initiated_by, status, pipeline, created_at) VALUES ($1, $2, $3, 'user-1', 'running', '{extract}', now())")
+            .bind(run_id.0)
+            .bind(self.organization.id.0)
+            .bind(transcript)
+            .execute(pool)
+            .await
+            .unwrap();
+        let token = format!("{TASK_TOKEN}-{run_id}");
+        let hash: Vec<u8> = sqlx::query_scalar("SELECT sha256($1::bytea)")
+            .bind(token.as_bytes())
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        self.usecase
+            .create_task_grant(
+                run_id,
+                hash.try_into().unwrap(),
+                TaskGrant {
+                    run_id,
+                    organization_id: self.organization.id,
+                    repository: "acme/web".parse().unwrap(),
+                    branch: "change/x".into(),
+                    model: "claude-sonnet-5-5".into(),
+                    mode: ExecutionMode::Change,
+                    companions: Vec::new(),
+                    writable_repositories: Vec::new(),
+                    attachment_paths: files
+                        .iter()
+                        .map(|file| format!("bucket/{}", file.storage_key))
+                        .collect(),
+                    initiated_by: Some("user-1".into()),
+                    provider_keys: Vec::new(),
+                    git_identity: GitIdentity::App,
+                    expires_at: Utc::now() + Duration::minutes(5),
+                    revoked_at: None,
+                },
+            )
+            .await
+            .unwrap();
+        (token, run_id)
+    }
+
+    async fn read(&self, token: &str, file: &Attachment, query: &str) -> (u16, Value) {
+        let response = reqwest::Client::new()
+            .get(format!("{}/{}{query}", self.url, file.id))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        let status = response.status().as_u16();
+        (status, response.json().await.unwrap_or(Value::Null))
+    }
+}
+
+#[tokio::test]
+async fn an_execution_reads_its_document_with_the_reader_and_pays_once() {
+    let Some(pool) = pool().await else { return };
+    let run = execution(&pool, FakeReaders::answering("45 jours", 2)).await;
+    configure_reader(&pool, &run.organization).await;
+    let pdf = run.upload("devis.pdf", b"%PDF-1.4 un devis").await;
+    let (token, _) = run.grant(&pool, &[&pdf]).await;
+
+    let first = run.read(&token, &pdf, "").await;
+    let second = run.read(&token, &pdf, "?part=1").await;
+    let missing = run.read(&token, &pdf, "?part=2").await;
+
+    assert_eq!(first.0, 200, "{first:?}");
+    assert_eq!(first.1["succeeded"], true);
+    let text = first.1["text"].as_str().unwrap();
+    assert!(text.contains("45 jours") && text.contains("devis.pdf, 2 page(s)"));
+    assert_eq!(first, second);
+    assert_eq!(missing.1["succeeded"], false);
+    let reads = run.readers.reads();
+    assert_eq!(reads.len(), 1);
+    assert_eq!(reads[0].model, "mistral-ocr-latest");
+    assert_eq!(reads[0].bytes, b"%PDF-1.4 un devis");
+}
+
+#[tokio::test]
+async fn an_execution_hears_a_recording_with_the_transcriber_and_pays_once() {
+    let Some(pool) = pool().await else { return };
+    let mut transcribers = FakeFactory::answering("Bonjour. Salut.");
+    transcribers.turns = [("a", "Bonjour."), ("b", "Salut.")]
+        .map(|(speaker, text)| SpeakerTurn {
+            speaker: speaker.into(),
+            text: text.into(),
+        })
+        .into();
+    let run = execution_with(&pool, FakeReaders::default(), transcribers).await;
+    let memo = run.upload("memo", b"\x00\x00\x00\x1cftypM4A son").await;
+    let (token, _) = run.grant(&pool, &[&memo]).await;
+
+    let unassigned = run.read(&token, &memo, "").await;
+    configure_transcriber(&pool, &run.organization).await;
+    let first = run.read(&token, &memo, "").await;
+    let second = run.read(&token, &memo, "").await;
+
+    assert_eq!(unassigned.1["succeeded"], false);
+    assert!(
+        unassigned.1["text"]
+            .as_str()
+            .unwrap()
+            .contains("« Transcripteur »")
+    );
+    let text = first.1["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("memo, 2 voice(s), part 1 of 1."),
+        "{first:?}"
+    );
+    assert!(text.contains("Voix 1 : Bonjour.\nVoix 2 : Salut."));
+    assert_eq!(first, second);
+    let calls = run.transcribers.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].file_name, "memo.m4a");
+    assert_eq!(calls[0].model, "voxtral-mini-latest");
+}
+
+#[tokio::test]
+async fn a_transcription_its_caller_stopped_waiting_for_is_kept() {
+    let Some(pool) = pool().await else { return };
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let mut transcribers = FakeFactory::answering("Bonjour.");
+    transcribers.gate = Some(gate.clone());
+    let run = execution_with(&pool, FakeReaders::default(), transcribers).await;
+    configure_transcriber(&pool, &run.organization).await;
+    let memo = run.upload("memo.mp3", b"ID3 son").await;
+    let (token, _) = run.grant(&pool, &[&memo]).await;
+
+    tokio::select! {
+        _ = run.read(&token, &memo, "") => panic!("the transcription is still running"),
+        () = wait_for(|| run.transcribers.calls().len(), 1) => {}
+    }
+    gate.add_permits(1);
+    for _ in 0..200 {
+        let kept: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM attachment_readings WHERE attachment_id = $1")
+                .bind(memo.id.0)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        if kept == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let again = run.read(&token, &memo, "").await;
+
+    assert_eq!(again.1["succeeded"], true);
+    assert_eq!(run.transcribers.calls().len(), 1);
+}
+
+#[tokio::test]
+async fn an_execution_learns_why_a_file_was_not_read() {
+    let Some(pool) = pool().await else { return };
+    let run = execution(&pool, FakeReaders::failing("402 Payment Required")).await;
+    let pdf = run.upload("devis.pdf", b"%PDF-1.4 un devis").await;
+    let png = run.upload("maquette.png", b"\x89PNG\r\n\x1a\n").await;
+    let (token, _) = run.grant(&pool, &[&pdf, &png]).await;
+
+    let unassigned = run.read(&token, &pdf, "").await;
+    configure_reader(&pool, &run.organization).await;
+    let refused = run.read(&token, &pdf, "").await;
+    let image = run.read(&token, &png, "").await;
+
+    for (answer, reason) in [
+        (unassigned, "no document reader"),
+        (refused, "402 Payment Required"),
+        (image, "neither a PDF nor a recording"),
+    ] {
+        assert_eq!(answer.0, 200);
+        assert_eq!(answer.1["succeeded"], false);
+        assert!(
+            answer.1["text"].as_str().unwrap().contains(reason),
+            "{answer:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_execution_only_reads_the_files_of_its_grant_while_it_lasts() {
+    let Some(pool) = pool().await else { return };
+    let run = execution(&pool, FakeReaders::answering("secret", 1)).await;
+    configure_reader(&pool, &run.organization).await;
+    let given = run.upload("a.pdf", b"%PDF-1.4 a").await;
+    let other = run.upload("b.pdf", b"%PDF-1.4 b").await;
+    let (token, run_id) = run.grant(&pool, &[&given]).await;
+
+    assert_eq!(run.read(&token, &other, "").await.0, 404);
+    assert_eq!(run.read("tt-unknown", &given, "").await.0, 401);
+    run.usecase.revoke_task_grants(run_id).await.unwrap();
+    assert_eq!(run.read(&token, &given, "").await.0, 401);
+    assert!(run.readers.reads().is_empty());
 }

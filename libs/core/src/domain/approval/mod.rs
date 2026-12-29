@@ -1,12 +1,17 @@
+pub mod envelope;
 pub mod ports;
 pub mod service;
 
 use aws_lc_rs::digest;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use matos_common::{AgentId, ApprovalId, CardId, CoreError, OrganizationId, RunId};
 use serde_json::{Value, json};
 
-use crate::domain::card::bounded_text;
+use self::envelope::OnApprove;
+use crate::domain::{
+    card::bounded_text,
+    execution::{RepositoryRef, issues::IssueDraft},
+};
 
 /// A decision an agent, or the system, asks a member to take.
 #[derive(Debug, Clone, PartialEq)]
@@ -25,6 +30,8 @@ pub struct Approval {
     pub decided_at: Option<DateTime<Utc>>,
     pub decision_note: Option<String>,
     pub created_at: DateTime<Utc>,
+    /// When a pending approval stops waiting and becomes `expired`.
+    pub expires_at: DateTime<Utc>,
     /// SHA-256 of the canonical JSON of the real (unmasked) tool arguments;
     /// what a grant and the dedupe compare, the masked detail being for display.
     pub arguments_hash: Option<String>,
@@ -76,6 +83,12 @@ pub struct PlannedChange {
     pub plan: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueProposal {
+    pub installation_id: i64,
+    pub drafts: Vec<IssueDraft>,
+}
+
 /// Author of the comments the system posts on a card about an approval.
 pub const SYSTEM_ACTOR: &str = "Matos";
 
@@ -85,6 +98,7 @@ pub enum ApprovalKind {
     AgentAction,
     /// A plan an agent wrote in a read-only run, to carry out in a change run.
     RepositoryChange,
+    IssueProposal,
 }
 
 impl ApprovalKind {
@@ -93,6 +107,7 @@ impl ApprovalKind {
             Self::ToolCall => "tool_call",
             Self::AgentAction => "agent_action",
             Self::RepositoryChange => "repository_change",
+            Self::IssueProposal => "issue_proposal",
         }
     }
 }
@@ -105,6 +120,7 @@ impl TryFrom<&str> for ApprovalKind {
             "tool_call" => Ok(Self::ToolCall),
             "agent_action" => Ok(Self::AgentAction),
             "repository_change" => Ok(Self::RepositoryChange),
+            "issue_proposal" => Ok(Self::IssueProposal),
             other => Err(CoreError::Invalid(format!("unknown approval kind {other}"))),
         }
     }
@@ -151,6 +167,10 @@ pub enum Verdict {
     Reject,
 }
 
+pub fn pending_ttl() -> Duration {
+    Duration::days(7)
+}
+
 pub const TITLE_MAX_CHARS: usize = 300;
 pub const NOTE_MAX_CHARS: usize = 2_000;
 pub const DETAIL_MAX_BYTES: usize = 64 * 1024;
@@ -191,6 +211,7 @@ impl Approval {
             decided_at: None,
             decision_note: None,
             created_at: now,
+            expires_at: now + pending_ttl(),
             arguments_hash: Some(arguments_hash(arguments)),
             resumed_run_id: None,
         }
@@ -242,9 +263,92 @@ impl Approval {
             decided_at: None,
             decision_note: None,
             created_at: now,
+            expires_at: now + pending_ttl(),
             arguments_hash: None,
             resumed_run_id: None,
         }
+    }
+
+    pub fn issue_proposal(
+        organization_id: OrganizationId,
+        agent: Option<(AgentId, &str)>,
+        card_id: CardId,
+        run_id: RunId,
+        installation_id: i64,
+        drafts: &[IssueDraft],
+        now: DateTime<Utc>,
+    ) -> Result<Self, CoreError> {
+        let count = drafts.len();
+        let noun = if count == 1 {
+            "issue proposée"
+        } else {
+            "issues proposées"
+        };
+        let by = agent.map_or("l'audit", |(_, name)| name);
+        let title: String = format!("Ouvrir {count} {noun} par {by}")
+            .chars()
+            .take(TITLE_MAX_CHARS)
+            .collect();
+        let issues: Vec<Value> = drafts
+            .iter()
+            .map(|draft| {
+                json!({
+                    "repository": draft.repository.to_string(),
+                    "title": draft.title,
+                    "body": draft.body,
+                })
+            })
+            .collect();
+        let detail = json!({"installation_id": installation_id, "issues": issues});
+        let size = serde_json::to_vec(&detail).map_or(usize::MAX, |bytes| bytes.len());
+        if size > DETAIL_MAX_BYTES {
+            return Err(CoreError::Invalid(format!(
+                "les {count} issues proposées dépassent {} Ko : aucune n'est soumise à approbation",
+                DETAIL_MAX_BYTES / 1024
+            )));
+        }
+        Ok(Self {
+            id: ApprovalId::new(),
+            organization_id,
+            kind: ApprovalKind::IssueProposal,
+            title,
+            detail,
+            requested_by_agent_id: agent.map(|(id, _)| id),
+            card_id: Some(card_id),
+            run_id: Some(run_id),
+            status: ApprovalStatus::Pending,
+            decided_by: None,
+            decided_at: None,
+            decision_note: None,
+            created_at: now,
+            arguments_hash: None,
+            resumed_run_id: None,
+            expires_at: now + pending_ttl(),
+        })
+    }
+
+    pub fn issue_proposal_detail(&self) -> Option<IssueProposal> {
+        if self.kind != ApprovalKind::IssueProposal {
+            return None;
+        }
+        let drafts = self.detail["issues"]
+            .as_array()?
+            .iter()
+            .map(|issue| {
+                Some(IssueDraft {
+                    repository: issue["repository"]
+                        .as_str()?
+                        .parse::<RepositoryRef>()
+                        .ok()?,
+                    title: issue["title"].as_str()?.to_owned(),
+                    body: issue["body"].as_str()?.to_owned(),
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(IssueProposal {
+            installation_id: self.detail["installation_id"].as_i64()?,
+            drafts,
+        })
     }
 
     /// The change a `repository_change` approval asks to make.
@@ -272,7 +376,20 @@ impl Approval {
     pub fn tool(&self) -> Option<&str> {
         match self.kind {
             ApprovalKind::ToolCall => self.detail["tool"].as_str(),
-            ApprovalKind::AgentAction | ApprovalKind::RepositoryChange => None,
+            ApprovalKind::AgentAction
+            | ApprovalKind::RepositoryChange
+            | ApprovalKind::IssueProposal => None,
+        }
+    }
+
+    pub fn on_approve(&self) -> OnApprove {
+        match self.kind {
+            ApprovalKind::ToolCall if self.card_id.is_some() && self.run_id.is_some() => {
+                OnApprove::ResumeRun
+            }
+            ApprovalKind::RepositoryChange => OnApprove::ApplyPlan,
+            ApprovalKind::IssueProposal => OnApprove::OpenIssues,
+            ApprovalKind::ToolCall | ApprovalKind::AgentAction => OnApprove::RecordOnly,
         }
     }
 
@@ -320,6 +437,9 @@ impl Approval {
                 "the approval is already {}",
                 self.status.as_str()
             )));
+        }
+        if now >= self.expires_at {
+            return Err(CoreError::Conflict("the approval has expired".into()));
         }
         let note = match note.map(|note| note.trim().to_owned()) {
             Some(note) if !note.is_empty() => {
@@ -428,6 +548,74 @@ mod tests {
         )
     }
 
+    fn drafts() -> Vec<IssueDraft> {
+        vec![
+            IssueDraft {
+                repository: "acme/web".parse().unwrap(),
+                title: "Fuite".into(),
+                body: "détails".into(),
+            },
+            IssueDraft {
+                repository: "acme/api".parse().unwrap(),
+                title: "Autre".into(),
+                body: String::new(),
+            },
+        ]
+    }
+
+    fn proposal(drafts: &[IssueDraft]) -> Result<Approval, CoreError> {
+        Approval::issue_proposal(
+            OrganizationId::new(),
+            Some((AgentId::new(), "Audit")),
+            CardId::new(),
+            RunId::new(),
+            42,
+            drafts,
+            Utc::now(),
+        )
+    }
+
+    #[test]
+    fn an_issue_proposal_round_trips_its_drafts_and_installation() {
+        let approval = proposal(&drafts()).unwrap();
+        assert_eq!(approval.kind, ApprovalKind::IssueProposal);
+        assert_eq!(approval.status, ApprovalStatus::Pending);
+        assert_eq!(approval.title, "Ouvrir 2 issues proposées par Audit");
+        let read = approval.issue_proposal_detail().unwrap();
+        assert_eq!(read.installation_id, 42);
+        assert_eq!(read.drafts, drafts());
+        assert!(pending().issue_proposal_detail().is_none());
+    }
+
+    #[test]
+    fn an_unreadable_issue_proposal_reads_as_none() {
+        let mut approval = proposal(&drafts()).unwrap();
+        approval.detail = json!({"installation_id": 42});
+        assert!(approval.issue_proposal_detail().is_none());
+    }
+
+    #[test]
+    fn issues_over_the_detail_cap_are_refused_not_cut() {
+        let big = vec![
+            IssueDraft {
+                repository: "acme/web".parse().unwrap(),
+                title: "t".into(),
+                body: "a".repeat(DETAIL_MAX_BYTES),
+            };
+            2
+        ];
+        assert!(matches!(proposal(&big), Err(CoreError::Invalid(_))));
+    }
+
+    #[test]
+    fn the_issue_proposal_kind_string_round_trips() {
+        assert_eq!(ApprovalKind::IssueProposal.as_str(), "issue_proposal");
+        assert_eq!(
+            ApprovalKind::try_from("issue_proposal").unwrap(),
+            ApprovalKind::IssueProposal
+        );
+    }
+
     #[test]
     fn a_tool_call_request_names_the_tool_and_masks_secrets() {
         let approval = pending();
@@ -482,6 +670,45 @@ mod tests {
         assert_eq!(approval.decision_note.as_deref(), Some("non"));
         let again = approval.decide(Verdict::Approve, "user-2".into(), None, now);
         assert!(matches!(again, Err(CoreError::Conflict(_))));
+    }
+
+    #[test]
+    fn a_pending_approval_waits_seven_days_and_is_not_decided_after() {
+        let now = Utc::now();
+        let mut approval = pending();
+        approval.created_at = now;
+        approval.expires_at = now + pending_ttl();
+        assert_eq!(pending_ttl(), Duration::days(7));
+        let late = now + pending_ttl() + Duration::minutes(1);
+        let error = approval.decide(Verdict::Approve, "user-1".into(), None, late);
+        assert!(matches!(error, Err(CoreError::Conflict(_))));
+        assert_eq!(approval.status, ApprovalStatus::Pending);
+        let early = now + Duration::days(6);
+        assert!(
+            approval
+                .decide(Verdict::Approve, "user-1".into(), None, early)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn what_approving_does_follows_the_kind_and_what_it_points_to() {
+        let mut call = pending();
+        assert_eq!(call.on_approve(), OnApprove::ResumeRun);
+        call.run_id = None;
+        assert_eq!(call.on_approve(), OnApprove::RecordOnly);
+        let plan = Approval::repository_change(
+            OrganizationId::new(),
+            (AgentId::new(), "Dev"),
+            CardId::new(),
+            RunId::new(),
+            &change("- x"),
+            Utc::now(),
+        );
+        assert_eq!(plan.on_approve(), OnApprove::ApplyPlan);
+        let mut action = pending();
+        action.kind = ApprovalKind::AgentAction;
+        assert_eq!(action.on_approve(), OnApprove::RecordOnly);
     }
 
     #[test]

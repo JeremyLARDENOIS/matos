@@ -1,0 +1,6 @@
+executor:
+  enabled: true
+egressProxy:
+  databaseUrlSecretKey: EGRESS_PROXY_DATABASE_URL
+networkPolicy:
+  enabled: true

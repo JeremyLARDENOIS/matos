@@ -9,6 +9,7 @@ use matos_core::domain::{
     authorization::{AccessRequest, Action, ResourceKind, Subject},
     card::Column,
     conversation::CAPTAIN_AGENT,
+    crew::Autonomy,
     execution::EXECUTOR_AGENT,
     integration::{action::Access, journal::INTEGRATOR_AGENT},
 };
@@ -16,8 +17,8 @@ use matos_core::infrastructure::authorization::{CedarPolicyEngine, actor_kind, e
 use serde_json::{Value, json};
 
 const CORPUS: &str = include_str!("fixtures/authz_parity.jsonl");
-const ACTION_NAMES: usize = 49;
-const POLICY_COUNT: usize = 22;
+const ACTION_NAMES: usize = 51;
+const POLICY_COUNT: usize = 25;
 
 struct Case {
     evaluation: Value,
@@ -269,6 +270,11 @@ fn representative_requests() -> Vec<AccessRequest> {
             initiated: true,
             granted: true,
         },
+        Action::AgentRun {
+            autonomy: Autonomy::Ask,
+            allow_writes: true,
+        },
+        Action::ApprovalEnvelopeManage { owned: true },
     ];
     let mut requests = Vec::new();
     for action in actions {
@@ -371,6 +377,141 @@ fn spoofed_actor_kinds_and_columns_are_denied() {
             denied(&with_context(&movement, "to", json!(bogus)));
         }
     }
+}
+
+#[test]
+fn managing_and_deciding_follow_the_owner_and_admin_flags() {
+    let engine = CedarPolicyEngine::new();
+    let actions = |owned: bool| {
+        [
+            (Action::RoutineManage { owned }, ResourceKind::Routine),
+            (Action::SourceManage { owned }, ResourceKind::Source),
+            (Action::ApprovalDecide { owned }, ResourceKind::Approval),
+            (
+                Action::ApprovalEnvelopeManage { owned },
+                ResourceKind::Approval,
+            ),
+            (Action::SkillManage { owned }, ResourceKind::Skill),
+        ]
+    };
+
+    for actor in actors() {
+        for owned in [false, true] {
+            for is_admin in [false, true] {
+                for same_organization in [true, false] {
+                    for (action, kind) in actions(owned) {
+                        let request =
+                            request_of(action, kind, actor.as_ref(), is_admin, same_organization);
+                        let expected = actor.is_none() && same_organization && (owned || is_admin);
+
+                        assert_eq!(
+                            engine.allows(&evaluation_of(&request)),
+                            Ok(expected),
+                            "{action:?} actor={actor:?} admin={is_admin} same={same_organization}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn reading_pre_approvals_is_a_human_member_read() {
+    let engine = CedarPolicyEngine::new();
+
+    for actor in actors() {
+        for is_admin in [false, true] {
+            for same_organization in [true, false] {
+                let request = request_of(
+                    Action::ApprovalEnvelopeRead,
+                    ResourceKind::Approval,
+                    actor.as_ref(),
+                    is_admin,
+                    same_organization,
+                );
+
+                assert_eq!(
+                    engine.allows(&evaluation_of(&request)),
+                    Ok(actor.is_none() && same_organization),
+                    "actor={actor:?} admin={is_admin} same={same_organization}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_agent_never_writes_above_its_autonomy_ceiling() {
+    let engine = CedarPolicyEngine::new();
+    let start = |autonomy: Autonomy, allow_writes: bool| {
+        [
+            Action::CardExecute {
+                autonomy,
+                allow_writes,
+            },
+            Action::AgentRun {
+                autonomy,
+                allow_writes,
+            },
+        ]
+    };
+
+    for actor in actors() {
+        for autonomy in [Autonomy::ReadOnly, Autonomy::Ask, Autonomy::Auto] {
+            for allow_writes in [false, true] {
+                for is_admin in [false, true] {
+                    for same_organization in [true, false] {
+                        for action in start(autonomy, allow_writes) {
+                            let request = request_of(
+                                action,
+                                ResourceKind::Card,
+                                actor.as_ref(),
+                                is_admin,
+                                same_organization,
+                            );
+                            let expected = actor.is_none()
+                                && same_organization
+                                && (!allow_writes || autonomy == Autonomy::Auto);
+
+                            assert_eq!(
+                                engine.allows(&evaluation_of(&request)),
+                                Ok(expected),
+                                "{action:?} actor={actor:?} admin={is_admin} same={same_organization}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_spoofed_autonomy_or_a_missing_write_flag_is_never_allowed() {
+    let engine = CedarPolicyEngine::new();
+    let request = request_of(
+        Action::AgentRun {
+            autonomy: Autonomy::Auto,
+            allow_writes: true,
+        },
+        ResourceKind::Card,
+        None,
+        true,
+        true,
+    );
+    assert_eq!(engine.allows(&evaluation_of(&request)), Ok(true));
+    for bogus in ["AUTO", "full", "", "read-only"] {
+        let body = with_context(&request, "agent_autonomy", json!(bogus));
+        assert_ne!(engine.allows(&body), Ok(true), "{body:#}");
+    }
+    for key in ["agent_autonomy", "allow_writes"] {
+        let mut body = evaluation_of(&request);
+        body["context"].as_object_mut().unwrap().remove(key);
+        assert_ne!(engine.allows(&body), Ok(true), "{body:#}");
+    }
+    let body = with_context(&request, "allow_writes", json!("false"));
+    assert_ne!(engine.allows(&body), Ok(true), "{body:#}");
 }
 
 #[test]

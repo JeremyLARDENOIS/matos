@@ -2,7 +2,7 @@ use std::{net::IpAddr, time::Duration};
 
 use k8s_openapi::api::{
     batch::v1::Job,
-    core::v1::{Pod, Secret},
+    core::v1::{PersistentVolumeClaim, Pod, Secret},
 };
 use kube::{
     Api, Client, Resource,
@@ -13,10 +13,11 @@ use matos_core::domain::execution::{TaskLine, TaskOutcome, TaskSpec, ports::Task
 use tokio::sync::mpsc;
 
 use crate::{
-    config::KubeRunnerConfig,
+    cache::{CacheClaim, CacheMount, CacheUnavailable, await_bound, build_claim, is_bound},
+    config::{CacheConfig, KubeRunnerConfig},
     error::RunnerError,
     logs::{Line, MAX_LINE_BYTES, parse_line, read_line},
-    manifest::{ProxyHost, build_job, build_secret, job_name, run_selector},
+    manifest::{ProxyHost, build_context_secret, build_job, build_secret, job_name, run_selector},
     status::{has_started, outcome},
 };
 
@@ -56,6 +57,53 @@ impl KubeTaskRunner {
         Api::namespaced(self.client.clone(), &self.config.namespace)
     }
 
+    fn claims(&self) -> Api<PersistentVolumeClaim> {
+        Api::namespaced(self.client.clone(), &self.config.namespace)
+    }
+
+    async fn prepare_cache(
+        &self,
+        cache: &CacheConfig,
+        spec: &TaskSpec,
+        claim: &CacheClaim,
+    ) -> Result<(), CacheUnavailable> {
+        let claims = self.claims();
+        if let Some(existing) = claims.get_opt(claim.name()).await? {
+            return if is_bound(&existing) {
+                Ok(())
+            } else {
+                Err(CacheUnavailable::Unbound)
+            };
+        }
+        let wanted = build_claim(cache, &self.config.namespace, &spec.repository);
+        match claims.create(&PostParams::default(), &wanted).await {
+            Ok(_) => {}
+            Err(error) if is_status(&error, 409) => {}
+            Err(error) => return Err(error.into()),
+        }
+        await_bound(cache.bind_timeout, POLL_INTERVAL, || {
+            claims.get(claim.name())
+        })
+        .await
+    }
+
+    async fn ensure_cache(&self, spec: &TaskSpec) -> Option<CacheClaim> {
+        let cache = self.config.cache.as_ref()?;
+        let claim = CacheClaim::of(&spec.repository);
+        match self.prepare_cache(cache, spec, &claim).await {
+            Ok(()) => Some(claim),
+            Err(reason) => {
+                tracing::warn!(
+                    run_id = %spec.run_id,
+                    repository = %spec.repository,
+                    %reason,
+                    "the build cache is unavailable, the run starts without it"
+                );
+                None
+            }
+        }
+    }
+
     async fn resolve_proxy(&self) -> Result<Option<ProxyHost>, RunnerError> {
         let (host, port) = self
             .config
@@ -76,7 +124,15 @@ impl KubeTaskRunner {
     async fn create_job(&self, spec: &TaskSpec) -> Result<Job, RunnerError> {
         let name = job_name(spec.run_id);
         let proxy = self.resolve_proxy().await?;
-        let job = build_job(&self.config, spec, proxy.as_ref())?;
+        let claim = self.ensure_cache(spec).await;
+        let mount = claim
+            .as_ref()
+            .zip(self.config.cache.as_ref())
+            .map(|(claim, cache)| CacheMount {
+                claim,
+                slots: cache.slots,
+            });
+        let job = build_job(&self.config, spec, proxy.as_ref(), mount)?;
         match self.jobs().create(&PostParams::default(), &job).await {
             Ok(job) => Ok(job),
             Err(error) if is_status(&error, 409) => Ok(self.jobs().get(&name).await?),
@@ -89,8 +145,16 @@ impl KubeTaskRunner {
         let owner = job
             .controller_owner_ref(&())
             .ok_or_else(|| RunnerError::NoJobUid(job_name(spec.run_id)))?;
-        let secret = build_secret(&self.config, spec, owner);
-        match self.secrets().create(&PostParams::default(), &secret).await {
+        let secret = build_secret(&self.config, spec, owner.clone());
+        self.create_secret(&secret).await?;
+        match build_context_secret(&self.config, spec, owner) {
+            Some(context) => self.create_secret(&context).await,
+            None => Ok(()),
+        }
+    }
+
+    async fn create_secret(&self, secret: &Secret) -> Result<(), RunnerError> {
+        match self.secrets().create(&PostParams::default(), secret).await {
             Ok(_) => Ok(()),
             Err(error) if is_status(&error, 409) => Ok(()),
             Err(error) => Err(error.into()),

@@ -2,10 +2,12 @@ import { type QueryClient, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import {
 	ArrowDown,
-	ArrowUp,
+	ArrowLeft,
 	ClipboardList,
 	Ellipsis,
+	Folder,
 	Layers,
+	Plug,
 	RotateCcw,
 	Trash2,
 } from 'lucide-react'
@@ -18,7 +20,7 @@ import {
 } from 'react'
 import { EmptyState } from '#/components/layout/empty-state'
 import { InlineAlert } from '#/components/layout/inline-alert'
-import { useNotice } from '#/components/layout/notice'
+import { Notice, useNotice } from '#/components/layout/notice'
 import { Page } from '#/components/layout/page'
 import { Button } from '#/components/ui/button'
 import {
@@ -30,15 +32,24 @@ import {
 import { Skeleton } from '#/components/ui/skeleton'
 import { hueOf } from '#/domain/agent-team/agent-identity'
 import { useTeamAgents } from '#/domain/agent-team/hooks/use-team-agents'
-import { TaskPlanPanel } from '#/domain/approvals/feature/task-plan-panel'
+import { useActiveRuns } from '#/domain/dashboard/hooks/use-dashboard-data'
 import { useMe } from '#/domain/identity/hooks/use-me'
-import { useProjects } from '#/domain/projects/hooks/use-projects'
+import { useGithubRepositoryChoices } from '#/domain/integrations/hooks/use-github'
+import { InterveneCardFlow } from '#/domain/integrations/intervene/intervene-card-flow'
+import { CardJournal } from '#/domain/integrations/journal/card-journal'
+import { useMembers } from '#/domain/organization/hooks/use-members'
+import { useClients, useProjects } from '#/domain/projects/hooks/use-projects'
 import { ConfirmDialog } from '#/domain/routines/ui/confirm-dialog'
 import { deleteTaskMessage } from '#/domain/tasks/attachments'
 import {
 	RunDetails,
 	RunStatusPanel,
 } from '#/domain/tasks/feature/run-status-panel'
+import {
+	TaskConsent,
+	useTaskConsents,
+} from '#/domain/tasks/feature/task-consent'
+import { TaskIssueTriage } from '#/domain/tasks/feature/task-issue-triage'
 import { TaskSession } from '#/domain/tasks/feature/task-session'
 import { useAgentOf } from '#/domain/tasks/feature/use-agent-of'
 import {
@@ -48,6 +59,7 @@ import {
 	takeHandoff,
 } from '#/domain/tasks/handoff'
 import {
+	useChangeCardAgent,
 	useInterruptCard,
 	useRefreshCard,
 	useRunCardAgent,
@@ -58,6 +70,7 @@ import {
 	useIsCancelling,
 } from '#/domain/tasks/hooks/use-cancel-run'
 import { cardDetailFilters } from '#/domain/tasks/hooks/use-comment-thread'
+import { useRunModels } from '#/domain/tasks/hooks/use-run-models'
 import { useRunningCardIds } from '#/domain/tasks/hooks/use-running-cards'
 import {
 	discardFailedComment,
@@ -70,14 +83,20 @@ import {
 	useUpdateCard,
 } from '#/domain/tasks/hooks/use-tasks'
 import { childrenOf, toTask } from '#/domain/tasks/model'
+import { cardPullRequest } from '#/domain/tasks/pull-request'
+import {
+	repositoryOffer,
+	sameRepository,
+} from '#/domain/tasks/repository-offer'
+import { changeAgentError, routingLine } from '#/domain/tasks/routing'
 import {
 	canRunAgent,
 	describeRunError,
 	initialRunPlan,
 	isActiveRun,
-	MAX_EXTRA_REPOSITORIES,
 	runIconStatus,
 	runRequest,
+	withPrimary,
 } from '#/domain/tasks/run-agent'
 import { taskPathId } from '#/domain/tasks/task-ids'
 import { AgentMenu } from '#/domain/tasks/ui/agent-menu'
@@ -85,70 +104,53 @@ import { StopButton } from '#/domain/tasks/ui/agent-turn'
 import { isAgentComment, placeRuns } from '#/domain/tasks/ui/agent-turn-model'
 import { AttachMenu } from '#/domain/tasks/ui/attach-menu'
 import { DraftChips } from '#/domain/tasks/ui/attachment-chips'
-import { fileGestures } from '#/domain/tasks/ui/composer-files'
-import { EditableTitle } from '#/domain/tasks/ui/editable-title'
+import type { CardPatch } from '#/domain/tasks/ui/card-fields'
 import {
-	RepositoryAvatar,
-	RepositoryBadge,
-} from '#/domain/tasks/ui/repository-label'
-import { StatusIcon } from '#/domain/tasks/ui/status-icon'
+	Composer,
+	ComposerChip,
+	ComposerChips,
+} from '#/domain/tasks/ui/composer'
+import { fileGestures } from '#/domain/tasks/ui/composer-files'
+import { DiffNoteDrafts } from '#/domain/tasks/ui/diff-notes'
+import { EditableTitle } from '#/domain/tasks/ui/editable-title'
+import { FixCiButton } from '#/domain/tasks/ui/fix-ci-button'
+import { RepositoryChips } from '#/domain/tasks/ui/repository-chips'
+import { RoutingLine } from '#/domain/tasks/ui/routing-line'
+import { StatusPill } from '#/domain/tasks/ui/status-icon'
 import { useStickToBottom } from '#/domain/tasks/ui/stick-to-bottom'
-import { TaskMeta } from '#/domain/tasks/ui/task-meta'
+import { TaskDetails } from '#/domain/tasks/ui/task-details'
 import {
 	type Speaker,
 	Thread,
 	ThreadMessage,
 } from '#/domain/tasks/ui/task-thread'
-import { Toast } from '#/domain/tasks/ui/toast'
 import { cn } from '#/lib/utils'
 
 interface Props {
 	pathId: string
 }
 
-const ACCENT_BANNER =
-	'border-[color-mix(in_srgb,var(--primary)_35%,var(--border))] bg-[color-mix(in_srgb,var(--primary)_9%,var(--card))]'
-
 function Banner({
 	icon: Icon,
 	title,
-	accent = false,
-	plainTitle = false,
-	action,
 	children,
 }: {
 	icon: typeof Layers
 	title: string
-	accent?: boolean
-	plainTitle?: boolean
-	action?: ReactNode
 	children: ReactNode
 }) {
 	return (
-		<div
-			className={cn(
-				'flex items-center gap-2.5 rounded-lg border px-3 py-2',
-				accent ? ACCENT_BANNER : 'bg-card',
-			)}
-		>
+		<div className="squircle flex items-center gap-2.5 rounded-xl bg-tile px-3.5 py-2.5 text-[13px]">
 			<Icon aria-hidden="true" className="size-4 shrink-0" />
 			<div className="min-w-0 flex-1">
-				<b
-					className={cn(
-						'block font-semibold',
-						plainTitle
-							? 'text-foreground'
-							: 'text-[color-mix(in_srgb,var(--primary)_80%,var(--foreground))]',
-					)}
-				>
-					{title}
-				</b>
+				<b className="block font-semibold">{title}</b>
 				<span className="text-muted-foreground">{children}</span>
 			</div>
-			{action}
 		</div>
 	)
 }
+
+const COLUMN = 'mx-auto w-full max-w-[720px] px-5 sm:px-12'
 
 function NotFound() {
 	return (
@@ -178,16 +180,24 @@ export function TaskPage({ pathId }: Props) {
 	const team = useTeamAgents().data?.items
 	const projects = useProjects(false).data?.items ?? []
 	const me = useMe().data
+	const members = useMembers().data?.items
+	const clientList = useClients().data?.items
 	const comment = useCommentCard()
 	const files = useAttachmentDrafts()
+	const installation = useGithubRepositoryChoices()
 	const deleteCard = useDeleteCard()
 	const navigate = useNavigate()
 	const [confirmDelete, setConfirmDelete] = useState(false)
+	const [intervening, setIntervening] = useState(false)
 	const interrupt = useInterruptCard()
 	const relaunch = useRunCardAgent()
+	const changeAgent = useChangeCardAgent()
 	const refresh = useRefreshCard()
 	const agentOf = useAgentOf()
+	const models = useRunModels()
 	const [message, notify] = useNotice()
+	const consents = useTaskConsents(id)
+	const activeRuns = useActiveRuns().data?.items
 	const [draft, setDraft] = useState('')
 	const [runId, setRunId] = useState<string | null>(null)
 	const [runActive, setRunActive] = useState(false)
@@ -262,20 +272,26 @@ export function TaskPage({ pathId }: Props) {
 
 	if (detail.isPending) {
 		return (
-			<div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_256px] grid-rows-[minmax(0,1fr)] leading-[1.4]">
+			<div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_320px]">
 				<section className="flex min-h-0 min-w-0 flex-col">
-					<output className="mx-auto grid w-full max-w-[820px] flex-1 content-start gap-3 px-5 pt-8 sm:px-8">
+					<output
+						className={cn(COLUMN, 'grid flex-1 content-start gap-3 pt-8')}
+					>
 						<span className="sr-only">Chargement…</span>
-						<Skeleton className="h-8 w-2/3 rounded-md" />
-						<Skeleton className="h-24 rounded-md" />
+						<Skeleton className="h-4 w-20 rounded-md" />
+						<Skeleton className="h-9 w-2/3 rounded-md" />
+						<Skeleton className="mt-5 h-24 rounded-xl" />
 					</output>
-					<div className="mx-auto w-full max-w-[820px] px-5 pb-5 sm:px-8">
-						<div className="h-[106px] rounded-2xl border bg-card shadow-sm" />
+					<div className={cn(COLUMN, 'pb-5')}>
+						<div className="squircle h-[106px] rounded-xl border bg-card" />
 					</div>
 				</section>
-				<aside aria-hidden="true" className="border-l bg-card">
-					<div className="flex h-9 items-center border-b pl-3 text-[13px] font-semibold">
-						Propriétés
+				<aside
+					aria-hidden="true"
+					className="hidden border-l px-7 py-8 lg:block"
+				>
+					<div className="text-[13px] font-semibold text-muted-foreground">
+						Détails
 					</div>
 				</aside>
 			</div>
@@ -293,7 +309,9 @@ export function TaskPage({ pathId }: Props) {
 
 	const task = toTask(detail.data.card)
 	const comments: PendingComment[] = detail.data.comments
-	const agent = agentOf(task.agentId)
+	const assigned = agentOf(task.agentId)
+	const agent = { ...assigned, model: task.card.model ?? assigned.model }
+	const generalist = team?.find((a) => a.generalist)
 	const parent = task.parentId
 		? tasks.find((t) => t.id === task.parentId)
 		: undefined
@@ -313,9 +331,34 @@ export function TaskPage({ pathId }: Props) {
 		: null
 	const thread = placeRuns(comments, detail.data.runs)
 	const runnable = canRunAgent(task.card.column, task.agentId !== null)
+	const pullRequest = cardPullRequest(comments)
+	const relaunchable = Boolean(failedRun) && !running && runnable
+	const fixable = pullRequest !== null && !running && task.agentId !== null
 	const assignee = team?.find((a) => a.id === task.agentId)
 	const repositories = task.card.repositories ?? []
 	const repositoryGrants = assignee?.repository_grants ?? []
+	const offer = repositoryOffer({
+		state: installation,
+		agent: assignee,
+		chosen: repositories,
+		restricted: task.card.created_by_agent?.startsWith('agent:') ?? false,
+	})
+	const author = speakerOf(
+		{
+			author_subject: task.card.created_by_subject,
+			author_actor: task.card.created_by_agent
+				? `agent:${task.card.created_by_agent}`
+				: null,
+		},
+		team,
+		me,
+		agentOf,
+	)
+	const usage = activeRuns?.find((r) => r.run.card_id === task.id)
+	const routing = detail.data.routing
+	const routed = routing
+		? routingLine(routing, (agentId) => agentOf(agentId).fullName)
+		: null
 
 	const send = (interrupt: boolean) => {
 		const body = draft.trim()
@@ -351,16 +394,21 @@ export function TaskPage({ pathId }: Props) {
 			(assignee?.connector_grants.length ?? 0) > 0,
 			`${task.title}\n${task.note ?? ''}`,
 		)
-		const primary = repositories[0] ?? failedRun?.repository ?? ''
+		const [chosen, ...extras] = repositories
+		const last = repositoryGrants.find((name) =>
+			sameRepository(name, failedRun?.repository ?? ''),
+		)
 		const request = runRequest(
-			primary
+			chosen
 				? {
 						...plan,
 						target: 'repository',
-						repository: primary,
-						extraRepositories: repositories.slice(1),
+						repository: chosen,
+						extraRepositories: extras,
 					}
-				: plan,
+				: last
+					? withPrimary(plan, last, repositoryGrants)
+					: plan,
 			task.version,
 		)
 		relaunch.mutate(
@@ -368,7 +416,9 @@ export function TaskPage({ pathId }: Props) {
 			{
 				onSuccess: (started) => adopt({ run_id: started.run_id }),
 				onError: (error) => {
-					const info = describeRunError(error)
+					const info = describeRunError(error, {
+						allowWrites: request.allow_writes === true,
+					})
 					notify(info.message)
 					if (info.stale) refresh()
 				},
@@ -420,6 +470,15 @@ export function TaskPage({ pathId }: Props) {
 			},
 		)
 
+	const patchCard = (patch: CardPatch) =>
+		update.mutate(
+			{
+				path: { card_id: task.id },
+				body: { ...patch, expected_version: task.version },
+			},
+			{ onError: conflictOr("L'enregistrement a échoué") },
+		)
+
 	const changeTitle = (title: string) =>
 		update.mutate(
 			{
@@ -429,6 +488,19 @@ export function TaskPage({ pathId }: Props) {
 			{
 				onSuccess: () => notify('Titre modifié'),
 				onError: conflictOr('Le changement de titre a échoué'),
+			},
+		)
+
+	const changeRoutedAgent = (agentId: string) =>
+		changeAgent.mutate(
+			{ path: { card_id: task.id }, body: { agent_id: agentId } },
+			{
+				onSuccess: (changed) => {
+					notify(`Confiée à ${agentOf(agentId).name}`)
+					adopt(changed.agent_run)
+					void refresh()
+				},
+				onError: (error) => notify(changeAgentError(error)),
 			},
 		)
 
@@ -451,41 +523,84 @@ export function TaskPage({ pathId }: Props) {
 			},
 		)
 
+	const changeModel = (model: string | null) => {
+		if (!generalist) return
+		const kept = task.agentId === generalist.id
+		update.mutate(
+			{
+				path: { card_id: task.id },
+				body: {
+					...(kept ? {} : { assignee_agent_id: generalist.id }),
+					model,
+					expected_version: task.version,
+				},
+			},
+			{
+				onSuccess: (patched) => {
+					notify(
+						kept
+							? 'Modèle modifié, à partir du prochain message'
+							: `Assignée à ${agentOf(generalist.id).name}`,
+					)
+					adopt(patched.agent_run)
+				},
+				onError: (error) =>
+					(error as { code?: string } | null)?.code === 'model_not_available'
+						? notify("Ce modèle n'est servi par aucun fournisseur connecté")
+						: conflictOr('Le changement de modèle a échoué')(error),
+			},
+		)
+	}
+
 	return (
 		<>
-			<div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] leading-[1.4]">
+			<div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] leading-[1.4] lg:grid-cols-[minmax(0,1fr)_minmax(280px,340px)]">
 				<section className="flex min-h-0 min-w-0 flex-col">
 					<div ref={follow.scrollRef} className="flex-1 overflow-auto">
 						<div
 							ref={follow.contentRef}
-							className="mx-auto grid w-full max-w-[820px] gap-6 px-5 pt-8 pb-6 sm:px-8"
+							className={cn(COLUMN, 'grid gap-5 pt-8 pb-8')}
 						>
 							<header className="grid gap-2">
-								<div className="flex items-start gap-3">
-									<StatusIcon
+								<Link
+									to="/tasks"
+									search={{ vue: 'liste', q: '' }}
+									className="inline-flex w-fit items-center gap-1 rounded-md text-[13px] text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+								>
+									<ArrowLeft aria-hidden="true" className="size-3.5" />
+									Tâches
+								</Link>
+								<div className="mt-1 flex items-center gap-2.5 font-mono text-xs text-muted-foreground">
+									{task.shortId}
+									<StatusPill
 										status={
 											runningCards.has(task.id)
 												? 'progress'
 												: runIconStatus(task.status, latestRun)
 										}
-										className="mt-[7px] size-[18px]"
 									/>
+								</div>
+								<div className="flex items-start gap-3">
 									<EditableTitle
 										title={task.title}
 										pending={update.isPending}
 										onSave={changeTitle}
 									/>
-									<span className="mt-1.5 shrink-0 font-mono text-[13px] text-muted-foreground">
-										{task.shortId}
-									</span>
 									<DropdownMenu>
 										<DropdownMenuTrigger
 											aria-label="Actions de la tâche"
-											className="mt-1 grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+											className="mt-1 grid size-8 shrink-0 cursor-pointer place-items-center rounded-sm text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
 										>
 											<Ellipsis aria-hidden="true" className="size-4" />
 										</DropdownMenuTrigger>
 										<DropdownMenuContent align="end" className="w-48">
+											<DropdownMenuItem
+												disabled={!task.card.client}
+												onSelect={() => setIntervening(true)}
+											>
+												<Plug aria-hidden="true" />
+												Intervenir
+											</DropdownMenuItem>
 											<DropdownMenuItem
 												variant="destructive"
 												onSelect={() => setConfirmDelete(true)}
@@ -496,23 +611,6 @@ export function TaskPage({ pathId }: Props) {
 										</DropdownMenuContent>
 									</DropdownMenu>
 								</div>
-								<TaskMeta
-									task={task}
-									author={
-										speakerOf(
-											{
-												author_subject: task.card.created_by_subject,
-												author_actor: task.card.created_by_agent
-													? `agent:${task.card.created_by_agent}`
-													: null,
-											},
-											team,
-											me,
-											agentOf,
-										).name
-									}
-									subtasks={kids}
-								/>
 								<TaskSession
 									cardId={task.id}
 									agentId={task.agentId}
@@ -530,40 +628,35 @@ export function TaskPage({ pathId }: Props) {
 									<Link
 										to="/tasks/$taskId"
 										params={{ taskId: taskPathId(task.parentId) }}
-										className="text-primary"
+										className="text-primary-ink"
 									>
 										{parent?.shortId ?? task.parentId.slice(0, 8)}
 									</Link>
 									. Le résultat remonte à l'agent parent.
 								</Banner>
 							) : null}
+							{routed ? (
+								<RoutingLine
+									agentName={agentOf(routed.agentId).fullName}
+									detail={routed.detail}
+									agents={(team ?? []).filter((a) => !a.paused)}
+									currentId={task.agentId ?? routed.agentId}
+									pending={changeAgent.isPending}
+									onChange={changeRoutedAgent}
+								/>
+							) : null}
 							<Thread>
 								{task.note ? (
 									<ThreadMessage
-										speaker={speakerOf(
-											{
-												author_subject: task.card.created_by_subject,
-												author_actor: task.card.created_by_agent
-													? `agent:${task.card.created_by_agent}`
-													: null,
-											},
-											team,
-											me,
-											agentOf,
-										)}
+										speaker={author}
 										body={task.note}
 										at={task.card.created_at}
 										attachments={task.card.attachments}
-										plain
 									/>
 								) : null}
 								{thread.map((item) =>
 									item.type === 'run' ? (
-										<RunDetails
-											key={`run-${item.run.id}`}
-											run={item.run}
-											agent={agent}
-										/>
+										<RunDetails key={`run-${item.run.id}`} run={item.run} />
 									) : (
 										<ThreadMessage
 											key={item.comment.id}
@@ -574,12 +667,7 @@ export function TaskPage({ pathId }: Props) {
 											activity={
 												item.runs.length > 0
 													? item.runs.map((run) => (
-															<RunDetails
-																key={run.id}
-																run={run}
-																agent={agent}
-																inline
-															/>
+															<RunDetails key={run.id} run={run} inline />
 														))
 													: undefined
 											}
@@ -623,23 +711,51 @@ export function TaskPage({ pathId }: Props) {
 									}
 								/>
 							) : null}
-							{failedRun && !running && runnable ? (
-								<div className="pl-10">
-									<Button
-										variant="outline"
-										size="sm"
-										onClick={relaunchRun}
-										disabled={relaunch.isPending}
-									>
-										<RotateCcw aria-hidden="true" className="size-3.5" />
-										Relancer
-									</Button>
+							{relaunchable || fixable ? (
+								<div className="flex flex-wrap gap-2 pl-[50px]">
+									{relaunchable ? (
+										<Button
+											variant="outline"
+											size="sm"
+											onClick={relaunchRun}
+											disabled={relaunch.isPending}
+										>
+											<RotateCcw aria-hidden="true" className="size-3.5" />
+											Relancer
+										</Button>
+									) : null}
+									{fixable ? (
+										<FixCiButton
+											cardId={task.id}
+											onStarted={(started) => {
+												adopt({ run_id: started })
+												follow.scrollToBottom()
+											}}
+											onError={notify}
+										/>
+									) : null}
 								</div>
 							) : null}
-							<TaskPlanPanel cardId={task.id} agentName={agent.name} />
+							<DiffNoteDrafts
+								cardId={task.id}
+								onSent={adopt}
+								className="ml-[50px]"
+							/>
+							<TaskIssueTriage
+								cardId={task.id}
+								runId={latestRun?.id ?? null}
+								runSettled={latestRun ? !isActiveRun(latestRun.status) : false}
+								projectId={task.card.project?.id ?? null}
+								cardRepositories={repositories}
+							/>
+							<TaskConsent cardId={task.id} />
+							<CardJournal
+								cardId={task.id}
+								polling={detail.data.runs.some((r) => isActiveRun(r.status))}
+							/>
 						</div>
 					</div>
-					<div className="relative mx-auto w-full max-w-[820px] px-5 pb-5 sm:px-8">
+					<div className={cn(COLUMN, 'relative pb-5')}>
 						{running && !follow.atBottom ? (
 							<button
 								type="button"
@@ -650,42 +766,55 @@ export function TaskPage({ pathId }: Props) {
 								Aller en bas
 							</button>
 						) : null}
-						<form
-							onSubmit={(event) => {
-								event.preventDefault()
-								send(false)
-							}}
-							{...fileGestures(files.add)}
-							className="rounded-2xl border bg-card px-4 pt-3 pb-2.5 shadow-sm focus-within:border-[color-mix(in_srgb,var(--primary)_55%,var(--border))]"
-						>
-							<DraftChips
-								drafts={files.drafts}
-								notice={files.notice}
-								onRemove={files.remove}
-							/>
-							<textarea
-								aria-label="Message"
-								placeholder={
-									task.agentId
-										? `Répondre à ${agent.name}… il reprend avec tout le fil`
-										: 'Écrire un commentaire…'
+						<Composer
+							label="Message"
+							placeholder={
+								task.agentId
+									? `Répondre à ${agent.name}… il reprend avec tout le fil`
+									: 'Écrire un commentaire…'
+							}
+							value={draft}
+							onValueChange={setDraft}
+							onSubmit={() => send(false)}
+							onKeyDown={(event) => {
+								if (event.key !== 'Enter' || event.nativeEvent.isComposing) {
+									return
 								}
-								value={draft}
-								rows={2}
-								onChange={(event) => setDraft(event.target.value)}
-								onKeyDown={(event) => {
-									if (event.key !== 'Enter' || event.nativeEvent.isComposing) {
-										return
-									}
-									const modified = event.metaKey || event.ctrlKey
-									if (modified || !event.shiftKey) {
-										event.preventDefault()
-										send(modified && event.shiftKey && stoppable)
-									}
-								}}
-								className="block max-h-60 min-h-12 w-full resize-none border-0 bg-transparent p-0 text-[14.5px] outline-none field-sizing-content placeholder:text-muted-foreground"
-							/>
-							<div className="mt-2 flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
+								const modified = event.metaKey || event.ctrlKey
+								if (modified || !event.shiftKey) {
+									event.preventDefault()
+									send(modified && event.shiftKey && stoppable)
+								}
+							}}
+							submitLabel="Envoyer"
+							submitDisabled={files.pending}
+							submitShortcuts="Control+Enter Meta+Enter"
+							submitTitle="Envoyer (⌘ Entrée)"
+							{...fileGestures(files.add)}
+							chips={
+								<>
+									<DraftChips
+										drafts={files.drafts}
+										notice={files.notice}
+										onRemove={files.remove}
+									/>
+									{task.card.project || repositories.length > 0 ? (
+										<ComposerChips>
+											{task.card.project ? (
+												<ComposerChip
+													icon={<Folder aria-hidden="true" />}
+													label={`Projet ${task.card.project.name}`}
+												/>
+											) : null}
+											<RepositoryChips
+												repositories={repositories}
+												onChange={changeRepositories}
+											/>
+										</ComposerChips>
+									) : null}
+								</>
+							}
+							attach={
 								<AttachMenu
 									projects={projects.map((p) => ({
 										value: p.project.id,
@@ -693,36 +822,25 @@ export function TaskPage({ pathId }: Props) {
 									}))}
 									project={task.card.project?.id ?? ''}
 									onProject={changeProject}
-									repositories={repositoryGrants.map((name) => ({
-										value: name,
-										label: name,
-										icon: <RepositoryAvatar name={name} />,
-									}))}
+									repositories={offer}
 									repos={repositories}
 									onRepos={changeRepositories}
-									maxRepos={1 + MAX_EXTRA_REPOSITORIES}
 									onFiles={files.add}
 								/>
-								{task.card.project ? (
-									<span className="inline-flex h-6 items-center rounded-full bg-secondary px-2 text-xs text-secondary-foreground">
-										{task.card.project.name}
-									</span>
-								) : null}
-								<RepositoryBadge
-									repositories={repositories}
-									onRemove={(name) =>
-										changeRepositories(repositories.filter((r) => r !== name))
-									}
+							}
+							agent={
+								<AgentMenu
+									agents={team ?? []}
+									value={task.agentId ?? ''}
+									onChange={changeAssignee}
+									models={generalist ? models : undefined}
+									runModel={task.card.model}
+									onRunModel={changeModel}
 								/>
-								{agent.model ? (
-									<span className="truncate">{agent.model}</span>
-								) : null}
-								<span className="ml-auto flex items-center gap-2">
-									<AgentMenu
-										agents={team ?? []}
-										value={task.agentId ?? ''}
-										onChange={changeAssignee}
-									/>
+							}
+							model={agent.model}
+							actions={
+								<>
 									{stoppable ? (
 										<StopButton cancelling={cancelling} onStop={stop} />
 									) : null}
@@ -733,26 +851,46 @@ export function TaskPage({ pathId }: Props) {
 											title="Arrêter et envoyer (⌘ ⇧ Entrée)"
 											disabled={cancelling}
 											onClick={() => send(true)}
-											className="h-8 rounded-full border px-3 text-[13px] font-medium text-foreground hover:bg-secondary disabled:opacity-60"
+											className="squircle h-[34px] rounded-md border px-3 text-[13px] font-medium text-foreground hover:bg-tile disabled:opacity-60"
 										>
 											Arrêter et envoyer
 										</button>
 									) : null}
-									<button
-										type="submit"
-										aria-label="Envoyer"
-										disabled={files.pending}
-										aria-keyshortcuts="Control+Enter Meta+Enter"
-										title="Envoyer (⌘ Entrée)"
-										className="grid size-8 cursor-pointer place-items-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-									>
-										<ArrowUp aria-hidden="true" className="size-4" />
-									</button>
-								</span>
-							</div>
-						</form>
+								</>
+							}
+						/>
 					</div>
 				</section>
+				<div className="hidden min-h-0 overflow-auto border-l px-7 py-8 lg:block">
+					<TaskDetails
+						task={task}
+						agent={task.agentId ? agent : null}
+						author={author.name}
+						parentShortId={parent?.shortId ?? null}
+						subtasks={kids}
+						startedAt={latestRun?.started_at ?? null}
+						usage={
+							usage
+								? {
+										tokens: usage.input_tokens + usage.output_tokens,
+										costMicros: usage.cost_micros,
+									}
+								: null
+						}
+						grants={
+							assignee
+								? {
+										repositories: assignee.repository_grants.length,
+										connectors: assignee.connector_grants.length,
+									}
+								: null
+						}
+						pendingDecisions={consents.length}
+						members={members ?? []}
+						clients={(clientList ?? []).map((item) => item.client)}
+						onPatch={patchCard}
+					/>
+				</div>
 			</div>
 			<ConfirmDialog
 				open={confirmDelete}
@@ -762,7 +900,18 @@ export function TaskPage({ pathId }: Props) {
 				onOpenChange={setConfirmDelete}
 				onConfirm={removeTask}
 			/>
-			<Toast message={message} />
+			{intervening ? (
+				<InterveneCardFlow
+					card={task.card}
+					onClose={() => setIntervening(false)}
+					onStarted={(startedRunId) => {
+						setIntervening(false)
+						adopt({ run_id: startedRunId })
+						notify('Intervention lancée')
+					}}
+				/>
+			) : null}
+			<Notice message={message} />
 		</>
 	)
 }

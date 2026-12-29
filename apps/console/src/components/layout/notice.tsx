@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { cn } from '#/lib/utils'
+import { createPortal } from 'react-dom'
 
 /** Message de retour après une action, effacé tout seul. Remplace les toasts des maquettes. */
 export function useNotice(
@@ -15,24 +15,20 @@ export function useNotice(
 	return [message, notify]
 }
 
-interface Props {
-	message: string | null | undefined
-	className?: string
-}
-
-/** Zone vive annoncée aux lecteurs d'écran ; invisible tant qu'il n'y a rien à dire. */
-export function Notice({ message, className }: Props) {
-	return (
+/** Zone vive annoncée aux lecteurs d'écran, posée en bas à droite de l'écran, devant les modales. */
+export function Notice({ message }: { message: string | null | undefined }) {
+	if (typeof document === 'undefined') return null
+	return createPortal(
 		<output
 			aria-live="polite"
-			className={cn(
+			className={
 				message
-					? 'block rounded-lg border bg-card px-3 py-2 text-[13px] shadow-sm'
-					: 'sr-only',
-				className,
-			)}
+					? 'pointer-events-none fixed right-4 bottom-4 z-[70] block max-w-[min(360px,calc(100vw-2rem))] animate-in rounded-lg bg-foreground px-3.5 py-2 font-medium text-[13px] text-background shadow-float fade-in-0 slide-in-from-bottom-2'
+					: 'sr-only'
+			}
 		>
 			{message}
-		</output>
+		</output>,
+		document.body,
 	)
 }

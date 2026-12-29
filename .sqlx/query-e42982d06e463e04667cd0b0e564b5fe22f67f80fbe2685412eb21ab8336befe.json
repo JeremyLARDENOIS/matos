@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO agent_memories (agent_id, organization_id, content, updated_by, updated_at)\n            VALUES ($1, $2, $3, $4, $5)\n            ON CONFLICT (agent_id) DO UPDATE\n            SET content = EXCLUDED.content,\n                updated_by = EXCLUDED.updated_by,\n                updated_at = EXCLUDED.updated_at\n            WHERE agent_memories.organization_id = EXCLUDED.organization_id\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e42982d06e463e04667cd0b0e564b5fe22f67f80fbe2685412eb21ab8336befe"
+}

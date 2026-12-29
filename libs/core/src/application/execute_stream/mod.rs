@@ -3,7 +3,10 @@ mod claude_code;
 mod codex;
 mod vibe;
 
-use std::{collections::HashMap, time::Instant};
+use std::{
+    collections::{BTreeMap, HashMap},
+    time::Instant,
+};
 
 use serde_json::Value;
 
@@ -15,6 +18,7 @@ use crate::domain::{
         report::{ReportAssembler, ReportOutcome},
     },
     run::{
+        checkpoint::{self, CheckpointAssembler, CheckpointEnd, NewCheckpoint},
         event::{
             EVENTS_MAX_PER_RUN, RunEventDraft, SequencedRunEvent, TEXT_MAX_CHARS,
             TOOL_FIELD_MAX_CHARS,
@@ -138,12 +142,16 @@ pub(super) struct StreamReader {
     report: ReportAssembler,
     plan: ReportAssembler,
     issues: ReportAssembler,
+    triage: ReportAssembler,
     contributions: HashMap<Option<String>, ReportAssembler>,
+    checkpoints: BTreeMap<u32, CheckpointAssembler>,
     blocked: Option<Vec<String>>,
     qualities: HashMap<Option<String>, Quality>,
+    setup: Option<SetupResult>,
     pushed: Vec<PushedBranch>,
     companions: Option<CompanionOutcome>,
     extra_outcome: Option<CompanionOutcome>,
+    memory: Vec<String>,
     pending: HashMap<String, PendingCall>,
     order: Vec<String>,
     events: Vec<SequencedRunEvent>,
@@ -159,12 +167,22 @@ pub(super) struct StreamReader {
 pub(super) struct Quality {
     pub(super) lint: QualityStatus,
     pub(super) excerpt: Option<String>,
+    pub(super) test: Option<QualityStatus>,
+    pub(super) test_excerpt: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SetupResult {
+    pub(super) status: QualityStatus,
+    pub(super) excerpt: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PushedBranch {
     pub(super) repository: Option<String>,
     pub(super) sha: String,
+    pub(super) files: Vec<String>,
+    pub(super) more: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -183,12 +201,16 @@ impl StreamReader {
             report: ReportAssembler::default(),
             plan: ReportAssembler::default(),
             issues: ReportAssembler::default(),
+            triage: ReportAssembler::default(),
             contributions: HashMap::new(),
+            checkpoints: BTreeMap::new(),
             blocked: None,
             qualities: HashMap::new(),
+            setup: None,
             pushed: Vec::new(),
             companions: None,
             extra_outcome: None,
+            memory: Vec::new(),
             pending: HashMap::new(),
             order: Vec::new(),
             events: Vec::new(),
@@ -206,12 +228,16 @@ impl StreamReader {
         self.report = ReportAssembler::default();
         self.plan = ReportAssembler::default();
         self.issues = ReportAssembler::default();
+        self.triage = ReportAssembler::default();
         self.contributions.clear();
+        self.checkpoints.clear();
         self.blocked = None;
         self.qualities.clear();
+        self.setup = None;
         self.pushed.clear();
         self.companions = None;
         self.extra_outcome = None;
+        self.memory.clear();
         self.pending.clear();
         self.order.clear();
         self.events.clear();
@@ -333,7 +359,22 @@ impl StreamReader {
                     .excerpt
                     .as_deref()
                     .map(|excerpt| self.redactor.apply(excerpt)),
+                test: quality.test,
+                test_excerpt: quality
+                    .test_excerpt
+                    .as_deref()
+                    .map(|excerpt| self.redactor.apply(excerpt)),
             })
+    }
+
+    pub(super) fn setup(&self) -> Option<SetupResult> {
+        self.setup.as_ref().map(|setup| SetupResult {
+            status: setup.status,
+            excerpt: setup
+                .excerpt
+                .as_deref()
+                .map(|excerpt| self.redactor.apply(excerpt)),
+        })
     }
 
     /// The extra repositories the task cloned and could not clone, redacted.
@@ -367,6 +408,16 @@ impl StreamReader {
         })
     }
 
+    /// The facts the agent proposed for its memory; one holding the task
+    /// token is left out.
+    pub(super) fn memory_facts(&self) -> Vec<&str> {
+        self.memory
+            .iter()
+            .filter(|fact| self.redactor.apply(fact) == **fact)
+            .map(String::as_str)
+            .collect()
+    }
+
     /// The audit report the output carried, redacted.
     pub(super) fn report(&self) -> ReportOutcome {
         match self.report.outcome() {
@@ -390,6 +441,10 @@ impl StreamReader {
         self.document(&self.issues, "issues")
     }
 
+    pub(super) fn triage(&self) -> Option<String> {
+        self.document(&self.triage, "triage")
+    }
+
     /// The title and body the change run wrote, redacted; `None` without a
     /// complete and intact text.
     pub(super) fn contribution(&self) -> Option<String> {
@@ -403,6 +458,43 @@ impl StreamReader {
         self.contributions
             .get(&Some(repository.to_owned()))
             .and_then(|assembler| self.document(assembler, "contribution text"))
+    }
+
+    /// The checkpoints the task sent whole and intact, in order, redacted and
+    /// within the caps; one that arrived damaged is dropped and logged.
+    pub(super) fn checkpoints(&self) -> Vec<NewCheckpoint> {
+        let mut built: Vec<NewCheckpoint> = self
+            .checkpoints
+            .iter()
+            .filter_map(|(seq, assembler)| {
+                let seq = i32::try_from(*seq).ok()?;
+                match assembler.build(seq) {
+                    Ok(mut checkpoint) => {
+                        checkpoint.patch = self.redactor.apply(&checkpoint.patch);
+                        checkpoint.files = checkpoint
+                            .files
+                            .iter()
+                            .map(|path| self.redactor.apply(path))
+                            .collect();
+                        Some(checkpoint)
+                    }
+                    Err(reason) => {
+                        tracing::warn!(seq, %reason, "a checkpoint the task sent is unusable");
+                        None
+                    }
+                }
+            })
+            .collect();
+        checkpoint::cap_total(&mut built);
+        built
+    }
+
+    fn checkpoint_slot(&mut self, seq: u32) -> Option<&mut CheckpointAssembler> {
+        if !self.checkpoints.contains_key(&seq) && self.checkpoints.len() >= checkpoint::PER_RUN_MAX
+        {
+            return None;
+        }
+        Some(self.checkpoints.entry(seq).or_default())
     }
 
     fn contribution_slot(&mut self, repository: &Option<String>) -> Option<&mut ReportAssembler> {
@@ -445,6 +537,33 @@ impl StreamReader {
                 }
                 self.dirty = true;
             }
+            TaskLine::Matos(TaskMarker::CheckpointChunk { seq, data }) => {
+                if let Some(slot) = self.checkpoint_slot(*seq) {
+                    slot.chunk(data);
+                }
+            }
+            TaskLine::Matos(TaskMarker::CheckpointEnd {
+                seq,
+                tool,
+                files,
+                insertions,
+                deletions,
+                sha256,
+                bytes,
+                truncated,
+            }) => {
+                if let Some(slot) = self.checkpoint_slot(*seq) {
+                    slot.end(CheckpointEnd {
+                        tool: tool.clone(),
+                        files: files.clone(),
+                        insertions: *insertions,
+                        deletions: *deletions,
+                        sha256: sha256.clone(),
+                        bytes: *bytes,
+                        truncated: *truncated,
+                    });
+                }
+            }
             TaskLine::Matos(TaskMarker::IssuesChunk { data }) => self.issues.chunk(data),
             TaskLine::Matos(TaskMarker::IssuesEnd {
                 sha256,
@@ -452,6 +571,15 @@ impl StreamReader {
                 truncated,
             }) => {
                 self.issues.end(sha256, *bytes, *truncated);
+                self.dirty = true;
+            }
+            TaskLine::Matos(TaskMarker::TriageChunk { data }) => self.triage.chunk(data),
+            TaskLine::Matos(TaskMarker::TriageEnd {
+                sha256,
+                bytes,
+                truncated,
+            }) => {
+                self.triage.end(sha256, *bytes, *truncated);
                 self.dirty = true;
             }
             TaskLine::Matos(TaskMarker::PlanChunk { data }) => self.plan.chunk(data),
@@ -480,14 +608,25 @@ impl StreamReader {
                 lint,
                 excerpt,
                 repository,
+                test,
+                test_excerpt,
             }) => {
                 self.qualities.insert(
                     repository.clone(),
                     Quality {
                         lint: *lint,
                         excerpt: excerpt.clone(),
+                        test: *test,
+                        test_excerpt: test_excerpt.clone(),
                     },
                 );
+                self.dirty = true;
+            }
+            TaskLine::Matos(TaskMarker::Setup { status, excerpt }) => {
+                self.setup = Some(SetupResult {
+                    status: *status,
+                    excerpt: excerpt.clone(),
+                });
                 self.dirty = true;
             }
             TaskLine::Matos(TaskMarker::ExtraRepositories { cloned, failed }) => {
@@ -497,13 +636,25 @@ impl StreamReader {
                 });
                 self.dirty = true;
             }
-            TaskLine::Matos(marker @ TaskMarker::Pushed { sha, repository }) => {
+            TaskLine::Matos(
+                marker @ TaskMarker::Pushed {
+                    sha,
+                    repository,
+                    files,
+                    more,
+                },
+            ) => {
                 self.pushed.push(PushedBranch {
                     repository: repository.clone(),
                     sha: sha.clone(),
+                    files: files.clone(),
+                    more: *more,
                 });
                 self.digest.marker = Some(marker.clone());
                 self.dirty = true;
+            }
+            TaskLine::Matos(TaskMarker::Memory { facts }) => {
+                self.memory.clone_from(facts);
             }
             TaskLine::Matos(TaskMarker::Companions { cloned, failed }) => {
                 self.companions = Some(CompanionOutcome {
@@ -729,6 +880,9 @@ mod tests {
             Some(TaskMarker::Pushed {
                 sha: "3f9c2a7d1e5b48a6c0d7e9f1a2b3c4d5e6f70812".into(),
                 repository: None,
+
+                files: vec![],
+                more: 0,
             })
         );
     }
@@ -791,6 +945,9 @@ mod tests {
             Some(TaskMarker::Pushed {
                 sha: "3f9c2a7d1e5b48a6c0d7e9f1a2b3c4d5e6f70812".into(),
                 repository: None,
+
+                files: vec![],
+                more: 0,
             })
         );
         assert_eq!(digest.cached_usage().fresh_input, 6_500);
@@ -827,6 +984,9 @@ mod tests {
             Some(TaskMarker::Pushed {
                 sha: "3f9c2a7d1e5b48a6c0d7e9f1a2b3c4d5e6f70812".into(),
                 repository: None,
+
+                files: vec![],
+                more: 0,
             })
         );
         assert_eq!(digest.cached_usage().fresh_input, 800);
@@ -865,6 +1025,9 @@ mod tests {
             Some(TaskMarker::Pushed {
                 sha: "3f9c2a7d1e5b48a6c0d7e9f1a2b3c4d5e6f70812".into(),
                 repository: None,
+
+                files: vec![],
+                more: 0,
             })
         );
         assert_eq!(digest.cached_usage().fresh_input, 1_200);
@@ -1094,6 +1257,19 @@ mod tests {
     }
 
     #[test]
+    fn memory_facts_are_kept_apart_from_the_outcome_and_never_carry_the_token() {
+        let mut reader = StreamReader::new(Harness::ClaudeCode, Redactor::new("tok-secret"));
+        reader.accept(&TaskLine::Matos(TaskMarker::NoChanges));
+        reader.accept(&TaskLine::Matos(TaskMarker::Memory {
+            facts: vec!["Tests : `make test`".into(), "le jeton tok-secret".into()],
+        }));
+        assert_eq!(reader.marker(), Some(&TaskMarker::NoChanges));
+        assert_eq!(reader.memory_facts(), ["Tests : `make test`"]);
+        reader.reset();
+        assert!(reader.memory_facts().is_empty());
+    }
+
+    #[test]
     fn deltas_are_redacted_and_reset_clears_them() {
         let mut reader = StreamReader::new(Harness::ClaudeCode, Redactor::new("tok-secret"));
         reader.accept(&delta_line("the tok-"));
@@ -1293,6 +1469,62 @@ mod tests {
         assert_eq!(reader.finish().tool_calls.len(), 3);
     }
 
+    fn checkpoint_lines(seq: u32, patch: &str, chunk: usize, damage: bool) -> Vec<TaskLine> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, patch.as_bytes());
+        let mut lines: Vec<TaskLine> = STANDARD
+            .encode(patch)
+            .as_bytes()
+            .chunks(chunk)
+            .enumerate()
+            .filter(|(index, _)| !(damage && *index == 1))
+            .map(|(_, piece)| {
+                TaskLine::Matos(TaskMarker::CheckpointChunk {
+                    seq,
+                    data: String::from_utf8(piece.to_vec()).unwrap(),
+                })
+            })
+            .collect();
+        lines.push(TaskLine::Matos(TaskMarker::CheckpointEnd {
+            seq,
+            tool: "Edit".into(),
+            files: vec!["a.txt".into()],
+            insertions: 1,
+            deletions: 0,
+            sha256: digest.as_ref().iter().map(|b| format!("{b:02x}")).collect(),
+            bytes: patch.len() as u64,
+            truncated: false,
+        }));
+        lines
+    }
+
+    #[test]
+    fn spec_ckpt_4_checkpoints_are_rebuilt_in_order_and_a_damaged_one_is_dropped() {
+        let mut reader = StreamReader::new(Harness::ClaudeCode, Redactor::new("hunter2hunter2"));
+        let second = "+token hunter2hunter2\n".repeat(20);
+        for line in checkpoint_lines(2, &second, 32, false)
+            .into_iter()
+            .chain(checkpoint_lines(1, "+un\n", 4, false))
+            .chain(checkpoint_lines(3, &"+trois\n".repeat(30), 16, true))
+        {
+            reader.accept(&line);
+        }
+
+        let checkpoints = reader.checkpoints();
+
+        assert_eq!(
+            checkpoints.iter().map(|c| c.seq).collect::<Vec<_>>(),
+            [1, 2]
+        );
+        assert_eq!(checkpoints[0].patch, "+un\n");
+        assert_eq!(checkpoints[0].tool, "Edit");
+        assert!(!checkpoints[1].patch.contains("hunter2"));
+        assert_eq!(reader.marker(), None);
+
+        reader.reset();
+        assert!(reader.checkpoints().is_empty());
+    }
+
     fn report_lines(text: &str, chunk: usize, sha: Option<String>) -> Vec<TaskLine> {
         use base64::{Engine, engine::general_purpose::STANDARD};
         let encoded = STANDARD.encode(text);
@@ -1420,6 +1652,9 @@ mod tests {
         reader.accept(&TaskLine::Matos(TaskMarker::Pushed {
             sha: "abc".into(),
             repository: None,
+
+            files: vec![],
+            more: 0,
         }));
         assert_eq!(reader.contribution().as_deref(), Some("feat: x (***)"));
         assert_eq!(reader.plan(), None);
@@ -1428,6 +1663,9 @@ mod tests {
             Some(&TaskMarker::Pushed {
                 sha: "abc".into(),
                 repository: None,
+
+                files: vec![],
+                more: 0,
             })
         );
     }
@@ -1459,16 +1697,23 @@ mod tests {
             lint: QualityStatus::Failed,
             excerpt: Some("error tok-secret".into()),
             repository: None,
+            test: None,
+            test_excerpt: None,
         }));
         reader.accept(&TaskLine::Matos(TaskMarker::Pushed {
             sha: "abc".into(),
             repository: None,
+
+            files: vec![],
+            more: 0,
         }));
         assert_eq!(
             reader.quality("acme/api", true),
             Some(Quality {
                 lint: QualityStatus::Failed,
-                excerpt: Some("error ***".into())
+                excerpt: Some("error ***".into()),
+                test: None,
+                test_excerpt: None
             })
         );
         assert_eq!(reader.blocked(), None);
@@ -1477,6 +1722,9 @@ mod tests {
             Some(&TaskMarker::Pushed {
                 sha: "abc".into(),
                 repository: None,
+
+                files: vec![],
+                more: 0,
             })
         );
         reader.accept(&TaskLine::Matos(TaskMarker::GuardBlocked {
@@ -1516,26 +1764,49 @@ mod tests {
     }
 
     #[test]
+    fn the_pushed_files_travel_with_their_branch() {
+        let mut reader = StreamReader::new(Harness::ClaudeCode, Redactor::new(""));
+        reader.accept(&TaskLine::Matos(TaskMarker::Pushed {
+            sha: "aaa".into(),
+            repository: None,
+            files: vec!["a.rs".into()],
+            more: 4,
+        }));
+        assert_eq!(reader.pushed()[0].files, ["a.rs"]);
+        assert_eq!(reader.pushed()[0].more, 4);
+    }
+
+    #[test]
     fn every_pushed_marker_is_kept_in_order_and_the_last_one_stays_the_marker() {
         let mut reader = StreamReader::new(Harness::ClaudeCode, Redactor::new(""));
         reader.accept(&TaskLine::Matos(TaskMarker::Pushed {
             sha: "aaa".into(),
             repository: None,
+
+            files: vec![],
+            more: 0,
         }));
         reader.accept(&TaskLine::Matos(TaskMarker::Pushed {
             sha: "bbb".into(),
             repository: Some("acme/sdk".into()),
+
+            files: vec![],
+            more: 0,
         }));
         assert_eq!(
             reader.pushed(),
             [
                 PushedBranch {
                     repository: None,
-                    sha: "aaa".into()
+                    sha: "aaa".into(),
+                    files: vec![],
+                    more: 0,
                 },
                 PushedBranch {
                     repository: Some("acme/sdk".into()),
-                    sha: "bbb".into()
+                    sha: "bbb".into(),
+                    files: vec![],
+                    more: 0,
                 }
             ]
         );
@@ -1570,11 +1841,15 @@ mod tests {
             lint: QualityStatus::Passed,
             excerpt: None,
             repository: None,
+            test: None,
+            test_excerpt: None,
         }));
         reader.accept(&TaskLine::Matos(TaskMarker::Quality {
             lint: QualityStatus::Failed,
             excerpt: Some("boom".into()),
             repository: Some("acme/sdk".into()),
+            test: None,
+            test_excerpt: None,
         }));
         assert_eq!(
             reader.quality("acme/api", true).map(|quality| quality.lint),

@@ -33,9 +33,21 @@ impl ModelCatalog for FakeCatalog {
                 "401 unauthorized for key {}",
                 access.secret.expose()
             ))),
-            ProviderKind::OpenAi | ProviderKind::Google | ProviderKind::OpenAiCompatible => {
-                Ok(Vec::new())
-            }
+            ProviderKind::OpenAi => Ok(vec![CatalogModel {
+                provider: ProviderKind::OpenAi,
+                id: "gpt-6-sol".into(),
+                display_name: "GPT-6 Sol".into(),
+                chat: true,
+                embeddings: false,
+                transcription: false,
+                ocr: false,
+                image_input: false,
+                pdf_input: false,
+                context_window: None,
+                input_price_per_mtok_micros: None,
+                output_price_per_mtok_micros: None,
+            }]),
+            ProviderKind::Google | ProviderKind::OpenAiCompatible => Ok(Vec::new()),
         }
     }
 }
@@ -95,6 +107,8 @@ fn caller(organization: &Organization, subject: &str, actor: Option<&str>) -> Ca
                 act: None,
             }),
             roles: Vec::new(),
+            scopes: vec![],
+            expires_at: None,
         },
         organization: organization.clone(),
         token: SecretToken::new("token"),
@@ -112,9 +126,22 @@ async fn serve(pool: &PgPool, caller: Caller) -> String {
     format!("http://{address}")
 }
 
-async fn put(base: &str, kind: &str, body: Value) -> (u16, Value) {
+async fn add_key(base: &str, kind: &str, body: Value) -> (u16, Value) {
     let response = reqwest::Client::new()
-        .put(format!("{base}/api/v1/me/providers/{kind}"))
+        .post(format!("{base}/api/v1/me/providers/{kind}/keys"))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    (
+        response.status().as_u16(),
+        response.json().await.unwrap_or(Value::Null),
+    )
+}
+
+async fn preferences(base: &str, kind: &str, body: Value) -> (u16, Value) {
+    let response = reqwest::Client::new()
+        .put(format!("{base}/api/v1/me/providers/{kind}/preferences"))
         .json(&body)
         .send()
         .await
@@ -136,76 +163,104 @@ async fn list(base: &str) -> Value {
         .unwrap()
 }
 
-#[tokio::test]
-async fn a_member_connects_a_provider_and_no_response_shows_the_key() {
-    let Some(pool) = pool().await else { return };
-    let organization = organization(&pool).await;
-    let base = serve(&pool, caller(&organization, "user-1", None)).await;
-
-    let (status, stored) = put(
-        &base,
-        "anthropic",
-        json!({"api_key": SECRET, "default_model": "claude-sonnet-5-5"}),
-    )
-    .await;
-    let listed = list(&base).await;
-
-    assert_eq!(status, 200);
-    for body in [&stored, &listed[0]] {
-        assert!(!body.to_string().contains("topsecret"), "{body}");
-        assert_eq!(body["kind"], "anthropic");
-        assert_eq!(body["preview"], "…wxyz");
-        assert_eq!(body["default_model"], "claude-sonnet-5-5");
-        assert_eq!(body["is_default"], true);
-        assert_eq!(body["base_url"], Value::Null);
-    }
-    assert_eq!(listed.as_array().unwrap().len(), 1);
+fn providers(listed: &Value) -> &Vec<Value> {
+    listed["providers"].as_array().unwrap()
 }
 
-#[tokio::test]
-async fn the_default_moves_on_request_and_follows_a_delete() {
-    let Some(pool) = pool().await else { return };
-    let organization = organization(&pool).await;
-    let base = serve(&pool, caller(&organization, "user-1", None)).await;
-    put(
-        &base,
-        "anthropic",
-        json!({"api_key": SECRET, "default_model": "claude-sonnet-5-5"}),
-    )
-    .await;
-    let (_, second) = put(
-        &base,
-        "openai_compatible",
-        json!({"base_url": GEMINI, "default_model": "gemini-3-flash", "is_default": true}),
-    )
-    .await;
-    assert_eq!(second["is_default"], true);
-    assert_eq!(second["base_url"], GEMINI);
-    assert_eq!(second["preview"], "");
+fn id_of(key: &Value) -> String {
+    key["id"].as_str().unwrap().to_owned()
+}
 
-    let listed = list(&base).await;
-    let defaults: Vec<_> = listed
-        .as_array()
-        .unwrap()
+fn defaults(listed: &Value) -> Vec<Value> {
+    providers(listed)
         .iter()
         .filter(|entry| entry["is_default"] == true)
         .map(|entry| entry["kind"].clone())
-        .collect();
-    assert_eq!(defaults, [json!("openai_compatible")]);
+        .collect()
+}
+
+#[tokio::test]
+async fn a_member_adds_two_keys_and_no_response_shows_a_secret() {
+    let Some(pool) = pool().await else { return };
+    let organization = organization(&pool).await;
+    let base = serve(&pool, caller(&organization, "user-1", None)).await;
+
+    let (status, first) = add_key(
+        &base,
+        "anthropic",
+        json!({"label": "perso", "api_key": SECRET}),
+    )
+    .await;
+    let (_, second) = add_key(
+        &base,
+        "anthropic",
+        json!({"label": "pro", "api_key": "sk-ant-api03-other-secret-4321", "priority": 3}),
+    )
+    .await;
+    let listed = list(&base).await;
+
+    assert_eq!(status, 201);
+    assert!(!first.to_string().contains("topsecret"), "{first}");
+    assert_eq!(first["preview"], "…wxyz");
+    assert_eq!(first["label"], "perso");
+    assert_eq!(first["priority"], 0);
+    assert_eq!(first["enabled"], true);
+    assert_eq!(first["base_url"], Value::Null);
+    assert_eq!(second["preview"], "…4321");
+    assert!(!listed.to_string().contains("topsecret"), "{listed}");
+    assert!(!listed.to_string().contains("other-secret"), "{listed}");
+    assert_eq!(providers(&listed).len(), 1);
+    assert_eq!(listed["providers"][0]["kind"], "anthropic");
+    assert_eq!(listed["providers"][0]["strategy"], "priority");
+    assert_eq!(listed["providers"][0]["default_model"], Value::Null);
+    let keys = listed["providers"][0]["keys"].as_array().unwrap();
+    assert_eq!(keys.len(), 2);
+    assert_eq!(keys[0]["id"], first["id"]);
+    assert_eq!(keys[1]["id"], second["id"]);
+}
+
+#[tokio::test]
+async fn the_preferences_and_the_default_follow_the_keys() {
+    let Some(pool) = pool().await else { return };
+    let organization = organization(&pool).await;
+    let base = serve(&pool, caller(&organization, "user-1", None)).await;
+    add_key(&base, "anthropic", json!({"api_key": SECRET})).await;
+    let (status, first) = preferences(
+        &base,
+        "anthropic",
+        json!({"default_model": "claude-sonnet-5-5"}),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(first["is_default"], true);
+    let (_, local) = add_key(&base, "openai_compatible", json!({"base_url": GEMINI})).await;
+    assert_eq!(local["preview"], "");
+    assert_eq!(local["base_url"], GEMINI);
+    let (_, second) = preferences(
+        &base,
+        "openai_compatible",
+        json!({"default_model": "gemini-3-flash", "is_default": true}),
+    )
+    .await;
+    assert_eq!(second["is_default"], true);
+
+    let listed = list(&base).await;
+    assert_eq!(defaults(&listed), [json!("openai_compatible")]);
+    assert_eq!(listed["providers"][1]["default_model"], "gemini-3-flash");
 
     let deleted = reqwest::Client::new()
-        .delete(format!("{base}/api/v1/me/providers/openai_compatible"))
+        .delete(format!("{base}/api/v1/me/providers/keys/{}", id_of(&local)))
         .send()
         .await
         .unwrap();
     assert_eq!(deleted.status(), 204);
     let listed = list(&base).await;
-    assert_eq!(listed.as_array().unwrap().len(), 1);
-    assert_eq!(listed[0]["kind"], "anthropic");
-    assert_eq!(listed[0]["is_default"], true);
+    assert_eq!(providers(&listed).len(), 1);
+    assert_eq!(listed["providers"][0]["kind"], "anthropic");
+    assert_eq!(listed["providers"][0]["is_default"], true);
 
     let again = reqwest::Client::new()
-        .delete(format!("{base}/api/v1/me/providers/openai_compatible"))
+        .delete(format!("{base}/api/v1/me/providers/keys/{}", id_of(&local)))
         .send()
         .await
         .unwrap();
@@ -213,91 +268,75 @@ async fn the_default_moves_on_request_and_follows_a_delete() {
 }
 
 #[tokio::test]
-async fn omitting_the_key_keeps_it_while_the_rest_changes() {
+async fn a_key_is_patched_disabled_and_routed_by_its_owner() {
     let Some(pool) = pool().await else { return };
     let organization = organization(&pool).await;
     let base = serve(&pool, caller(&organization, "user-1", None)).await;
-    put(
-        &base,
-        "anthropic",
-        json!({"api_key": SECRET, "default_model": "claude-sonnet-5-5"}),
-    )
-    .await;
-    put(
+    let (_, key) = add_key(
         &base,
         "mistral",
-        json!({"api_key": "sk-mistral-secret-9999", "default_model": "mistral-small"}),
+        json!({"api_key": "sk-mistral-secret-9999"}),
     )
     .await;
+    let client = reqwest::Client::new();
 
-    let (status, kept) = put(
-        &base,
-        "mistral",
-        json!({"default_model": "mistral-large", "is_default": true}),
-    )
-    .await;
-    assert_eq!(status, 200);
-    assert_eq!(kept["preview"], "…9999");
-    assert_eq!(kept["default_model"], "mistral-large");
-    assert_eq!(kept["is_default"], true);
-    let listed = list(&base).await;
-    let defaults: Vec<_> = listed
-        .as_array()
+    let patched: Value = client
+        .patch(format!("{base}/api/v1/me/providers/keys/{}", id_of(&key)))
+        .json(&json!({"label": "work", "priority": 12, "enabled": false}))
+        .send()
+        .await
         .unwrap()
-        .iter()
-        .filter(|entry| entry["is_default"] == true)
-        .map(|entry| entry["kind"].clone())
-        .collect();
-    assert_eq!(defaults, [json!("mistral")]);
+        .json()
+        .await
+        .unwrap();
+    let too_high = client
+        .patch(format!("{base}/api/v1/me/providers/keys/{}", id_of(&key)))
+        .json(&json!({"priority": 101}))
+        .send()
+        .await
+        .unwrap();
+    let routed = client
+        .put(format!("{base}/api/v1/me/providers/mistral/routing"))
+        .json(&json!({"strategy": "round_robin"}))
+        .send()
+        .await
+        .unwrap();
+    let listed = list(&base).await;
 
-    let (status, again) = put(
+    assert_eq!(patched["label"], "work");
+    assert_eq!(patched["priority"], 12);
+    assert_eq!(patched["enabled"], false);
+    assert_eq!(patched["preview"], "…9999");
+    assert_eq!(too_high.status(), 422);
+    assert_eq!(routed.status(), 204);
+    assert_eq!(listed["providers"][0]["strategy"], "round_robin");
+    assert_eq!(listed["providers"][0]["keys"][0]["enabled"], false);
+}
+
+#[tokio::test]
+async fn preferences_need_a_key_of_that_provider_and_a_model_id() {
+    let Some(pool) = pool().await else { return };
+    let organization = organization(&pool).await;
+    let base = serve(&pool, caller(&organization, "user-1", None)).await;
+
+    let (missing, _) = preferences(
         &base,
         "anthropic",
         json!({"default_model": "claude-haiku-5-5"}),
     )
     .await;
-    assert_eq!(status, 200);
-    assert_eq!(again["preview"], "…wxyz");
-    assert_eq!(again["is_default"], false);
+    add_key(&base, "anthropic", json!({"api_key": SECRET})).await;
+    let (invalid, _) = preferences(
+        &base,
+        "anthropic",
+        json!({"default_model": "Claude Sonnet"}),
+    )
+    .await;
+    let (empty, _) = preferences(&base, "anthropic", json!({"default_model": ""})).await;
 
-    let client = reqwest::Client::new();
-    let ok: Value = client
-        .post(format!("{base}/api/v1/me/providers/anthropic/test"))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(ok["ok"], true);
-    let failed: Value = client
-        .post(format!("{base}/api/v1/me/providers/mistral/test"))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert!(failed["error"].as_str().unwrap().contains("***"));
-}
-
-#[tokio::test]
-async fn omitting_the_key_of_a_new_hosted_connection_is_a_422() {
-    let Some(pool) = pool().await else { return };
-    let organization = organization(&pool).await;
-    let base = serve(&pool, caller(&organization, "user-1", None)).await;
-    for kind in ["anthropic", "mistral"] {
-        let (status, _) = put(&base, kind, json!({"default_model": "some-model"})).await;
-        assert_eq!(status, 422, "{kind}");
-        let (status, _) = put(
-            &base,
-            kind,
-            json!({"api_key": "", "default_model": "some-model"}),
-        )
-        .await;
-        assert_eq!(status, 422, "{kind} empty");
-    }
-    assert_eq!(list(&base).await, json!([]));
+    assert_eq!(missing, 404);
+    assert_eq!(invalid, 422);
+    assert_eq!(empty, 422);
 }
 
 #[tokio::test]
@@ -306,61 +345,142 @@ async fn invalid_input_is_a_422() {
     let organization = organization(&pool).await;
     let base = serve(&pool, caller(&organization, "user-1", None)).await;
     for (kind, body) in [
-        ("anthropic", json!({"default_model": "claude-sonnet-5-5"})),
-        ("anthropic", json!({"api_key": SECRET, "default_model": ""})),
+        ("anthropic", json!({})),
+        ("anthropic", json!({"api_key": ""})),
+        ("mistral", json!({"api_key": "  "})),
+        ("anthropic", json!({"api_key": SECRET, "priority": 101})),
+        ("anthropic", json!({"api_key": SECRET, "priority": -1})),
         (
             "anthropic",
-            json!({"api_key": SECRET, "default_model": "Claude Sonnet"}),
+            json!({"api_key": SECRET, "label": "x".repeat(101)}),
         ),
-        ("openai_compatible", json!({"default_model": "m"})),
+        ("openai_compatible", json!({})),
         (
             "openai_compatible",
-            json!({"base_url": "http://localhost:11434/v1", "default_model": "m"}),
+            json!({"base_url": "http://localhost:11434/v1"}),
         ),
         (
             "openai_compatible",
-            json!({"base_url": "https://169.254.169.254/v1", "default_model": "m"}),
+            json!({"base_url": "https://169.254.169.254/v1"}),
         ),
     ] {
-        let (status, _) = put(&base, kind, body.clone()).await;
+        let (status, _) = add_key(&base, kind, body.clone()).await;
         assert_eq!(status, 422, "{kind} {body}");
     }
-    assert_eq!(list(&base).await, json!([]));
+    assert_eq!(list(&base).await, json!({"providers": []}));
 }
 
 #[tokio::test]
-async fn users_and_organizations_never_see_each_others_connections() {
+async fn users_and_organizations_never_see_each_others_keys() {
     let Some(pool) = pool().await else { return };
     let acme = organization(&pool).await;
     let other = organization(&pool).await;
     let alice = serve(&pool, caller(&acme, "alice", None)).await;
     let bob = serve(&pool, caller(&acme, "bob", None)).await;
     let outsider = serve(&pool, caller(&other, "alice", None)).await;
-    put(
+    let (_, key) = add_key(&alice, "anthropic", json!({"api_key": SECRET})).await;
+    add_key(
         &alice,
         "anthropic",
-        json!({"api_key": SECRET, "default_model": "claude-sonnet-5-5"}),
+        json!({"api_key": "sk-ant-api03-second-0000"}),
     )
     .await;
 
-    assert_eq!(list(&bob).await, json!([]));
-    assert_eq!(list(&outsider).await, json!([]));
+    assert_eq!(list(&bob).await, json!({"providers": []}));
+    assert_eq!(list(&outsider).await, json!({"providers": []}));
     let client = reqwest::Client::new();
     for base in [&bob, &outsider] {
         let tested = client
-            .post(format!("{base}/api/v1/me/providers/anthropic/test"))
+            .post(format!(
+                "{base}/api/v1/me/providers/keys/{}/test",
+                id_of(&key)
+            ))
             .send()
             .await
             .unwrap();
         assert_eq!(tested.status(), 404);
+        let patched = client
+            .patch(format!("{base}/api/v1/me/providers/keys/{}", id_of(&key)))
+            .json(&json!({"enabled": false}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(patched.status(), 404);
         let deleted = client
-            .delete(format!("{base}/api/v1/me/providers/anthropic"))
+            .delete(format!("{base}/api/v1/me/providers/keys/{}", id_of(&key)))
             .send()
             .await
             .unwrap();
         assert_eq!(deleted.status(), 404);
     }
-    assert_eq!(list(&alice).await.as_array().unwrap().len(), 1);
+    let listed = list(&alice).await;
+    assert_eq!(listed["providers"][0]["keys"].as_array().unwrap().len(), 2);
+    assert_eq!(listed["providers"][0]["keys"][0]["enabled"], true);
+}
+
+async fn model_ids(base: &str) -> Vec<Value> {
+    let listed: Value = reqwest::get(format!("{base}/api/v1/models"))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    listed["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|model| model["id"].clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_models_of_a_personal_provider_are_listed_for_its_owner_only() {
+    let Some(pool) = pool().await else { return };
+    let acme = organization(&pool).await;
+    let alice = serve(&pool, caller(&acme, "alice", None)).await;
+    let bob = serve(&pool, caller(&acme, "bob", None)).await;
+    assert_eq!(model_ids(&alice).await, Vec::<Value>::new());
+
+    let (_, key) = add_key(&alice, "openai", json!({"api_key": "sk-openai-0000"})).await;
+    assert_eq!(model_ids(&alice).await, ["gpt-6-sol"]);
+    assert_eq!(model_ids(&bob).await, Vec::<Value>::new());
+
+    reqwest::Client::new()
+        .delete(format!("{alice}/api/v1/me/providers/keys/{}", id_of(&key)))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(model_ids(&alice).await, Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn the_organization_routes_never_reach_a_members_key() {
+    let Some(pool) = pool().await else { return };
+    let organization = organization(&pool).await;
+    let alice = serve(&pool, caller(&organization, "alice", None)).await;
+    let (_, key) = add_key(&alice, "anthropic", json!({"api_key": SECRET})).await;
+    let mut admin_caller = caller(&organization, "root", None);
+    admin_caller.identity.roles = vec!["matos-admin".into()];
+    let admin = serve(&pool, admin_caller).await;
+    let client = reqwest::Client::new();
+
+    let patched = client
+        .patch(format!("{admin}/api/v1/providers/keys/{}", id_of(&key)))
+        .json(&json!({"enabled": false}))
+        .send()
+        .await
+        .unwrap();
+    let listed: Value = client
+        .get(format!("{admin}/api/v1/providers"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
+    assert_eq!(patched.status(), 404);
+    assert_eq!(listed, json!({"providers": []}));
 }
 
 #[tokio::test]
@@ -373,11 +493,13 @@ async fn an_agent_is_refused_on_every_route_and_the_denial_is_audited() {
     )
     .await;
     let client = reqwest::Client::new();
+    let id = Uuid::now_v7();
 
-    let (put_status, _) = put(
+    let (add_status, _) = add_key(&agent, "anthropic", json!({"api_key": SECRET})).await;
+    let (prefs_status, _) = preferences(
         &agent,
         "anthropic",
-        json!({"api_key": SECRET, "default_model": "claude-sonnet-5-5"}),
+        json!({"default_model": "claude-haiku-5-5"}),
     )
     .await;
     let listed = client
@@ -385,21 +507,34 @@ async fn an_agent_is_refused_on_every_route_and_the_denial_is_audited() {
         .send()
         .await
         .unwrap();
+    let patched = client
+        .patch(format!("{agent}/api/v1/me/providers/keys/{id}"))
+        .json(&json!({"enabled": false}))
+        .send()
+        .await
+        .unwrap();
     let deleted = client
-        .delete(format!("{agent}/api/v1/me/providers/anthropic"))
+        .delete(format!("{agent}/api/v1/me/providers/keys/{id}"))
         .send()
         .await
         .unwrap();
     let tested = client
-        .post(format!("{agent}/api/v1/me/providers/anthropic/test"))
+        .post(format!("{agent}/api/v1/me/providers/keys/{id}/test"))
+        .send()
+        .await
+        .unwrap();
+    let routed = client
+        .put(format!("{agent}/api/v1/me/providers/anthropic/routing"))
+        .json(&json!({"strategy": "priority"}))
         .send()
         .await
         .unwrap();
 
-    assert_eq!(put_status, 403);
-    assert_eq!(listed.status(), 403);
-    assert_eq!(deleted.status(), 403);
-    assert_eq!(tested.status(), 403);
+    assert_eq!(add_status, 403);
+    assert_eq!(prefs_status, 403);
+    for response in [listed, patched, deleted, tested, routed] {
+        assert_eq!(response.status(), 403);
+    }
     let denied: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM authorization_decisions WHERE organization_id = $1 AND action = 'user_provider.manage' AND NOT allowed",
     )
@@ -407,7 +542,7 @@ async fn an_agent_is_refused_on_every_route_and_the_denial_is_audited() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(denied, 4);
+    assert_eq!(denied, 7);
     let stored: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM user_provider_credentials WHERE organization_id = $1",
     )
@@ -423,22 +558,20 @@ async fn the_test_reports_ok_or_an_error_without_the_key() {
     let Some(pool) = pool().await else { return };
     let organization = organization(&pool).await;
     let base = serve(&pool, caller(&organization, "user-1", None)).await;
-    put(
-        &base,
-        "anthropic",
-        json!({"api_key": SECRET, "default_model": "claude-sonnet-5-5"}),
-    )
-    .await;
-    put(
+    let (_, anthropic) = add_key(&base, "anthropic", json!({"api_key": SECRET})).await;
+    let (_, mistral) = add_key(
         &base,
         "mistral",
-        json!({"api_key": "sk-mistral-secret-9999", "default_model": "mistral-small"}),
+        json!({"api_key": "sk-mistral-secret-9999"}),
     )
     .await;
     let client = reqwest::Client::new();
 
     let ok: Value = client
-        .post(format!("{base}/api/v1/me/providers/anthropic/test"))
+        .post(format!(
+            "{base}/api/v1/me/providers/keys/{}/test",
+            id_of(&anthropic)
+        ))
         .send()
         .await
         .unwrap()
@@ -446,19 +579,25 @@ async fn the_test_reports_ok_or_an_error_without_the_key() {
         .await
         .unwrap();
     let failed = client
-        .post(format!("{base}/api/v1/me/providers/mistral/test"))
+        .post(format!(
+            "{base}/api/v1/me/providers/keys/{}/test",
+            id_of(&mistral)
+        ))
         .send()
         .await
         .unwrap();
     let failed_status = failed.status();
     let failed_text = failed.text().await.unwrap();
     let missing = client
-        .post(format!("{base}/api/v1/me/providers/openai_compatible/test"))
+        .post(format!(
+            "{base}/api/v1/me/providers/keys/{}/test",
+            Uuid::now_v7()
+        ))
         .send()
         .await
         .unwrap();
 
-    assert_eq!(ok, json!({"ok": true, "error": null}));
+    assert_eq!(ok, json!({"ok": true, "error": null, "models": []}));
     assert_eq!(failed_status, 200);
     assert!(
         !failed_text.contains("sk-mistral-secret-9999"),

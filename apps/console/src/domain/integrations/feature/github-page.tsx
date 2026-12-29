@@ -1,18 +1,17 @@
-import { CircleCheck, ExternalLink } from 'lucide-react'
+import { ExternalLink, GitBranch } from 'lucide-react'
 import { type FormEvent, type ReactNode, useState } from 'react'
 import type { Schemas } from '#/api/api.client'
 import { InlineAlert } from '#/components/layout/inline-alert'
 import { Notice, useNotice } from '#/components/layout/notice'
 import { Page } from '#/components/layout/page'
 import { PageHeader } from '#/components/layout/page-header'
-import { SectionCard } from '#/components/layout/section-card'
 import { Button } from '#/components/ui/button'
 import { Field } from '#/components/ui/field'
 import { Input } from '#/components/ui/input'
 import { RadioGroup, RadioGroupItem } from '#/components/ui/radio-group'
 import { Skeleton } from '#/components/ui/skeleton'
 import { PersonalTokenSection } from '#/domain/integrations/feature/personal-token-section'
-import { RepositoriesSection } from '#/domain/integrations/feature/repositories-section'
+import { RepositoryAccessSection } from '#/domain/integrations/feature/repository-access-section'
 import {
 	describeDeleteAppError,
 	describeDisconnectError,
@@ -37,7 +36,9 @@ import {
 	type OwnerKind,
 	postManifest,
 } from '#/domain/integrations/manifest'
+import { Chip, GithubCard } from '#/domain/integrations/ui/github-card'
 import { ConfirmDialog } from '#/domain/routines/ui/confirm-dialog'
+import { formatDate as formatInstantDate } from '#/lib/format'
 import { cn } from '#/lib/utils'
 
 interface Props {
@@ -45,16 +46,19 @@ interface Props {
 	banner?: string | undefined
 }
 
-const DATE = new Intl.DateTimeFormat('fr-FR', {
-	day: 'numeric',
-	month: 'short',
-	year: 'numeric',
-})
-
 function formatDate(value: string): string {
 	const date = new Date(value)
-	return Number.isNaN(date.getTime()) ? value : DATE.format(date)
+	return Number.isNaN(date.getTime()) ? value : formatInstantDate(date)
 }
+
+const APP_ICON = (
+	<span
+		aria-hidden="true"
+		className="squircle grid size-10 shrink-0 place-items-center rounded-lg bg-action text-action-foreground"
+	>
+		<GitBranch className="size-5" strokeWidth={1.8} />
+	</span>
+)
 
 function Step({
 	index,
@@ -70,27 +74,26 @@ function Step({
 	children: ReactNode
 }) {
 	return (
-		<SectionCard
-			title={
-				<span className="flex items-center gap-2">
-					<span
-						aria-hidden="true"
-						className={cn(
-							'grid size-5 place-items-center rounded-full border text-[11px]',
-							done && 'border-signal-success bg-signal-success text-white',
-						)}
-					>
-						{done ? '✓' : index}
-					</span>
-					{`Étape ${index} · ${title}`}
+		<li className="grid gap-2.5">
+			<h3 className="m-0 flex items-center gap-2 text-[13px] font-semibold">
+				<span
+					aria-hidden="true"
+					className={cn(
+						'grid size-5 place-items-center rounded-full border text-[11px]',
+						done && 'border-signal-success bg-signal-success text-white',
+					)}
+				>
+					{done ? '✓' : index}
 				</span>
-			}
-			description={done ? 'Terminée' : disabled ? 'En attente' : undefined}
-		>
+				{`Étape ${index} · ${title}`}
+				{done ? (
+					<span className="font-normal text-muted-foreground">Terminée</span>
+				) : null}
+			</h3>
 			<div className={cn('grid gap-3', disabled && 'opacity-60')}>
 				{children}
 			</div>
-		</SectionCard>
+		</li>
 	)
 }
 
@@ -177,13 +180,17 @@ function AppSummary({ app }: { app: Schemas.GithubAppResponse }) {
 				href={app.html_url}
 				target="_blank"
 				rel="noreferrer"
-				className="inline-flex items-center gap-1 text-primary"
+				className="inline-flex items-center gap-1 text-link hover:text-foreground"
 			>
 				Voir sur GitHub
 				<ExternalLink aria-hidden="true" className="size-3.5" />
 			</a>
 		</p>
 	)
+}
+
+function initialsOf(login: string | null | undefined): string {
+	return (login ?? '').slice(0, 2).toUpperCase() || '?'
 }
 
 function MyAccount({ onNotice }: { onNotice: (message: string) => void }) {
@@ -197,24 +204,49 @@ function MyAccount({ onNotice }: { onNotice: (message: string) => void }) {
 			onSuccess: (result) => window.location.assign(result.url),
 		})
 
+	const connected = connection.data?.connected === true
+
 	return (
-		<SectionCard title="Ton compte GitHub">
+		<GithubCard
+			icon={
+				<span
+					aria-hidden="true"
+					className="grid size-10 shrink-0 place-items-center rounded-full bg-secondary text-[13px] font-semibold"
+				>
+					{initialsOf(connection.data?.login)}
+				</span>
+			}
+			title="Ton identité GitHub"
+			subtitle="Les PR ouvertes pour toi portent ton nom"
+			state={
+				connection.data
+					? connected
+						? { tone: 'active', label: 'Liée' }
+						: { tone: 'off', label: 'Non liée' }
+					: undefined
+			}
+		>
 			{connection.isPending ? (
-				<Skeleton className="h-10 rounded-lg" />
+				<output>
+					<span className="sr-only">Chargement…</span>
+					<Skeleton className="h-10 rounded-lg" />
+				</output>
 			) : connection.isError ? (
 				<div className="grid justify-items-start gap-2">
-					<InlineAlert tone="danger">
+					<InlineAlert tone="danger" className="w-full">
 						Impossible de lire l'état de ton compte GitHub.
 					</InlineAlert>
 					<Button variant="outline" onClick={() => void connection.refetch()}>
 						Réessayer
 					</Button>
 				</div>
-			) : connection.data.connected ? (
-				<div className="flex flex-wrap items-center justify-between gap-2">
+			) : connected ? (
+				<div className="grid justify-items-start gap-3">
 					<p className="m-0">
-						Connecté en tant que{' '}
-						<b className="font-semibold">@{connection.data.login}</b>
+						Lié à{' '}
+						<span className="font-mono text-[13px]">
+							@{connection.data.login}
+						</span>
 						{connection.data.connected_at ? (
 							<span className="text-muted-foreground">
 								{' '}
@@ -223,8 +255,8 @@ function MyAccount({ onNotice }: { onNotice: (message: string) => void }) {
 						) : null}
 					</p>
 					<Button
-						size="sm"
-						variant="outline"
+						variant="secondary"
+						className="squircle h-8 rounded-sm"
 						disabled={disconnect.isPending}
 						onClick={() => setConfirming(true)}
 					>
@@ -232,17 +264,21 @@ function MyAccount({ onNotice }: { onNotice: (message: string) => void }) {
 					</Button>
 				</div>
 			) : (
-				<div className="grid justify-items-start gap-2">
+				<div className="grid justify-items-start gap-3">
 					<p className="m-0 text-muted-foreground">
 						Les pull requests et les pushes des agents seront faits en ton nom
 						sur GitHub.
 					</p>
 					{authorize.isError ? (
-						<InlineAlert tone="danger">
+						<InlineAlert tone="danger" className="w-full">
 							{describeMyAuthorizeError(authorize.error)}
 						</InlineAlert>
 					) : null}
-					<Button onClick={connect} disabled={authorize.isPending}>
+					<Button
+						className="squircle h-8 rounded-sm"
+						onClick={connect}
+						disabled={authorize.isPending}
+					>
 						{authorize.isPending
 							? 'Redirection vers GitHub…'
 							: 'Connecter mon compte GitHub'}
@@ -269,29 +305,38 @@ function MyAccount({ onNotice }: { onNotice: (message: string) => void }) {
 					setConfirming(false)
 				}}
 			/>
-		</SectionCard>
+		</GithubCard>
 	)
 }
 
 export function GithubPage({ banner }: Props) {
 	const [notice, setNotice] = useNotice()
+	const integration = useGithubIntegration()
+	const installed = Boolean(
+		integration.data?.app && integration.data.installation,
+	)
 	return (
 		<Page>
 			<PageHeader
 				title="GitHub"
-				description="Relie l'organisation à GitHub pour que les agents travaillent sur des dépôts."
+				description="Les dépôts que Matos peut lire, et ce que chaque agent a le droit d'y faire."
 			/>
-			<Notice message={notice} className="mb-2.5" />
+			<Notice message={notice} />
 			{banner ? (
-				<InlineAlert tone="success" className="mb-2.5">
+				<InlineAlert tone="success" className="mb-3">
 					{banner}
 				</InlineAlert>
 			) : null}
-			<MyAccount onNotice={setNotice} />
-			<OrganizationGithub onNotice={setNotice} />
+			<div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,300px),1fr))] items-start gap-3.5">
+				<OrganizationGithub onNotice={setNotice} />
+				<MyAccount onNotice={setNotice} />
+			</div>
+			{installed ? <RepositoryAccessSection /> : null}
 		</Page>
 	)
 }
+
+const CARD_TITLE = 'Application GitHub'
 
 function OrganizationGithub({
 	onNotice: setNotice,
@@ -306,28 +351,27 @@ function OrganizationGithub({
 
 	if (integration.isPending) {
 		return (
-			<>
-				<output className="grid gap-2.5">
+			<GithubCard icon={APP_ICON} title={CARD_TITLE}>
+				<output>
 					<span className="sr-only">Chargement…</span>
-					<Skeleton className="h-28 rounded-lg" />
-					<Skeleton className="h-28 rounded-lg" />
+					<Skeleton className="h-16 rounded-lg" />
 				</output>
-			</>
+			</GithubCard>
 		)
 	}
 
 	if (integration.isError) {
 		return (
-			<>
+			<GithubCard icon={APP_ICON} title={CARD_TITLE}>
 				<div className="grid justify-items-start gap-2">
-					<InlineAlert tone="danger">
+					<InlineAlert tone="danger" className="w-full">
 						Impossible de lire l'état de l'intégration GitHub.
 					</InlineAlert>
 					<Button variant="outline" onClick={() => void integration.refetch()}>
 						Réessayer
 					</Button>
 				</div>
-			</>
+			</GithubCard>
 		)
 	}
 
@@ -358,112 +402,129 @@ function OrganizationGithub({
 		setConfirm(null)
 	}
 
+	const dialog = (
+		<ConfirmDialog
+			open={confirm !== null}
+			title={
+				confirm === 'delete'
+					? "Oublier l'application GitHub ?"
+					: 'Déconnecter GitHub ?'
+			}
+			description={
+				confirm === 'delete'
+					? "Matos oublie l'application et son installation. L'application reste sur GitHub : supprime-la depuis sa page GitHub."
+					: "Les agents ne pourront plus travailler sur les dépôts. Les exécutions en cours gardent l'accès qu'elles ont déjà."
+			}
+			confirmLabel={confirm === 'delete' ? 'Oublier' : 'Déconnecter'}
+			onOpenChange={(open) => {
+				if (!open) setConfirm(null)
+			}}
+			onConfirm={runConfirmed}
+		/>
+	)
+
+	if (installation && app) {
+		return (
+			<GithubCard
+				icon={APP_ICON}
+				title={CARD_TITLE}
+				subtitle={`Installée sur ${installation.account_login}`}
+				state={{ tone: 'active', label: 'Active' }}
+			>
+				<div className="flex flex-wrap items-center gap-1.5">
+					<Chip>{installation.account_login}</Chip>
+					<span className="text-[12.5px] text-muted-foreground">
+						connectée par {installation.connected_by} le{' '}
+						{formatDate(installation.connected_at)}
+					</span>
+				</div>
+				<div className="flex flex-wrap gap-2">
+					<Button
+						asChild
+						variant="secondary"
+						className="squircle h-8 rounded-sm"
+					>
+						<a href={app.html_url} target="_blank" rel="noreferrer">
+							Gérer sur GitHub
+							<ExternalLink aria-hidden="true" className="size-3.5" />
+						</a>
+					</Button>
+					<Button
+						variant="ghost"
+						className="squircle h-8 rounded-sm"
+						disabled={disconnect.isPending}
+						onClick={() => setConfirm('disconnect')}
+					>
+						Déconnecter
+					</Button>
+				</div>
+				{dialog}
+			</GithubCard>
+		)
+	}
+
 	return (
-		<>
-			{installation && app ? (
-				<>
-					<SectionCard
-						title={
-							<span className="flex items-center gap-2">
-								<CircleCheck
-									aria-hidden="true"
-									className="size-4 text-signal-success"
-								/>
-								GitHub connecté
-							</span>
-						}
-						actions={
+		<GithubCard
+			icon={APP_ICON}
+			title={CARD_TITLE}
+			subtitle={
+				app
+					? `Créée sur ${app.owner_login}, pas encore installée`
+					: 'Pas encore créée'
+			}
+			state={
+				app
+					? { tone: 'pending', label: 'À installer' }
+					: { tone: 'off', label: 'Non configurée' }
+			}
+		>
+			<ol className="m-0 grid list-none gap-5 p-0">
+				<Step index={1} title="Créer l'application GitHub" done={app !== null}>
+					{app ? (
+						<div className="grid justify-items-start gap-2">
+							<AppSummary app={app} />
 							<Button
 								size="sm"
-								variant="outline"
-								disabled={disconnect.isPending}
-								onClick={() => setConfirm('disconnect')}
+								variant="ghost"
+								disabled={deleteApp.isPending}
+								onClick={() => setConfirm('delete')}
 							>
-								Déconnecter
-							</Button>
-						}
-					>
-						<div className="grid gap-1.5">
-							<p className="m-0">
-								Installée sur{' '}
-								<b className="font-semibold">{installation.account_login}</b>{' '}
-								<span className="text-muted-foreground">
-									· connectée par {installation.connected_by} le{' '}
-									{formatDate(installation.connected_at)}
-								</span>
-							</p>
-							<AppSummary app={app} />
-						</div>
-					</SectionCard>
-					<RepositoriesSection />
-				</>
-			) : (
-				<>
-					<Step
-						index={1}
-						title="Créer l'application GitHub"
-						done={app !== null}
-					>
-						{app ? (
-							<div className="grid justify-items-start gap-2">
-								<AppSummary app={app} />
-								<Button
-									size="sm"
-									variant="ghost"
-									disabled={deleteApp.isPending}
-									onClick={() => setConfirm('delete')}
-								>
-									Oublier cette application
-								</Button>
-							</div>
-						) : (
-							<CreateAppForm />
-						)}
-					</Step>
-					<Step
-						index={2}
-						title="Installer sur GitHub"
-						done={false}
-						disabled={!app}
-					>
-						<p className="m-0 text-muted-foreground">
-							Choisis sur GitHub les dépôts auxquels l'application a accès. Tu
-							reviendras ici automatiquement.
-						</p>
-						{install.isError ? (
-							<InlineAlert tone="danger">
-								{describeInstallError(install.error)}
-							</InlineAlert>
-						) : null}
-						<div>
-							<Button onClick={goInstall} disabled={!app || install.isPending}>
-								{install.isPending
-									? 'Redirection vers GitHub…'
-									: 'Installer sur GitHub'}
+								Oublier cette application
 							</Button>
 						</div>
-					</Step>
-				</>
-			)}
-
-			<ConfirmDialog
-				open={confirm !== null}
-				title={
-					confirm === 'delete'
-						? "Oublier l'application GitHub ?"
-						: 'Déconnecter GitHub ?'
-				}
-				description={
-					confirm === 'delete'
-						? "Matos oublie l'application et son installation. L'application reste sur GitHub : supprime-la depuis sa page GitHub."
-						: "Les agents ne pourront plus travailler sur les dépôts. Les exécutions en cours gardent l'accès qu'elles ont déjà."
-				}
-				confirmLabel={confirm === 'delete' ? 'Oublier' : 'Déconnecter'}
-				onOpenChange={(open) => {
-					if (!open) setConfirm(null)
-				}}
-				onConfirm={runConfirmed}
-			/>
-		</>
+					) : (
+						<CreateAppForm />
+					)}
+				</Step>
+				<Step
+					index={2}
+					title="Installer sur GitHub"
+					done={false}
+					disabled={!app}
+				>
+					<p className="m-0 text-muted-foreground">
+						Choisis sur GitHub les dépôts auxquels l'application a accès. Tu
+						reviendras ici automatiquement.
+					</p>
+					{install.isError ? (
+						<InlineAlert tone="danger">
+							{describeInstallError(install.error)}
+						</InlineAlert>
+					) : null}
+					<div>
+						<Button
+							className="squircle h-8 rounded-sm"
+							onClick={goInstall}
+							disabled={!app || install.isPending}
+						>
+							{install.isPending
+								? 'Redirection vers GitHub…'
+								: 'Installer sur GitHub'}
+						</Button>
+					</div>
+				</Step>
+			</ol>
+			{dialog}
+		</GithubCard>
 	)
 }

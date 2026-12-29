@@ -1,16 +1,20 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Schemas } from '#/api/api.client'
 import { renderAtPath } from '#/components/layout/test-router'
+import { readBundle } from '#/domain/agent-team/agent-bundle'
 import { AGENT_TABS } from '#/domain/agent-team/agent-tabs'
 import { AgentDetailPage } from '#/domain/agent-team/feature/agent-detail-page'
+import { ADMIN_ROLE } from '#/domain/identity/roles'
 import { skill } from '#/domain/skills/test-fixtures'
 import { source } from '#/domain/sources/test-fixtures'
 import { card } from '#/domain/tasks/test-fixtures'
-import { clearAuth } from '#/store/auth.store'
+import { clearAuth, setAuth } from '#/store/auth.store'
+import { agentBundle } from '#/test-utils/agent-bundle'
 import { mockApi, withQueryClient } from '#/test-utils/api-mock'
-import { HARNESS_LIST } from '#/test-utils/harnesses'
+import { chooseModel } from '#/test-utils/combobox'
+import { HARNESS_LIST, keyResponse } from '#/test-utils/harnesses'
 import { fieldValue, optionLabels, pickOption } from '#/test-utils/select'
 import {
 	DEV,
@@ -31,6 +35,8 @@ const EXTRA = [
 	'/tasks',
 	'/tasks/$taskId',
 	'/tasks/nouvelle',
+	'/skills',
+	'/providers',
 	'/runners',
 ]
 
@@ -44,6 +50,26 @@ const RUNNER: Schemas.RunnerResponse = {
 	online: true,
 }
 
+const PERSO = 'Perso · Claude Code (personnel)'
+
+const MY_PROVIDERS: Schemas.UserProviderListResponse = {
+	providers: [
+		{
+			kind: 'anthropic',
+			strategy: 'priority',
+			default_model: null,
+			is_default: false,
+			keys: [
+				keyResponse('anthropic', {
+					id: 'claude-perso',
+					label: 'Perso',
+					auth: 'subscription',
+				}),
+			],
+		},
+	],
+}
+
 type Page = Parameters<typeof AgentDetailPage>[0]
 type Routes = Parameters<typeof mockApi>[0]
 
@@ -52,9 +78,13 @@ async function open(props: Page, extra: Routes = {}, agent = DEV) {
 		...teamRoutes(agent),
 		[`PATCH /api/v1/team/agents/${agent.id}`]: { ...agent, revision: 2 },
 		'GET /api/v1/harnesses': HARNESS_LIST,
+		'GET /api/v1/me/providers': MY_PROVIDERS,
+		'GET /api/v1/providers': { providers: [] },
 		'GET /api/v1/cards': { items: [] },
 		'GET /api/v1/runs/active': { items: [] },
 		'GET /api/v1/runners': { items: [RUNNER] },
+		'GET /api/v1/runs': { items: [], total: 0 },
+		'GET /api/v1/analytics/costs/days': { rows: [], total: 0 },
 		...extra,
 	})
 	const { router } = await renderAtPath(
@@ -83,9 +113,6 @@ describe('agent detail page', () => {
 
 	it('renders header and eleven tab links with the active one marked', async () => {
 		await open({ agentId: 'a-dev', tab: 'skills' })
-		expect(
-			screen.getByRole('heading', { name: /Dev \(cycle autonome\)/ }),
-		).toBeTruthy()
 		const nav = screen.getByRole('navigation', { name: "Sections de l'agent" })
 		for (const tab of AGENT_TABS)
 			expect(within(nav).getByRole('link', { name: tab.label })).toBeTruthy()
@@ -97,24 +124,103 @@ describe('agent detail page', () => {
 		expect(
 			within(nav).getByRole('link', { name: 'Audit →' }).getAttribute('href'),
 		).toBe('/audit/runs')
-		for (const label of ['Assigner une tâche', 'Pause', "Plus d'actions"])
-			expect(screen.getByRole('button', { name: label })).toBeTruthy()
-		for (const label of ['Définir comme principal', 'Lancer'])
+		for (const label of ['Définir comme principal', 'Lancer', 'Pause'])
 			expect(screen.queryByRole('button', { name: label })).toBeNull()
 		expect(screen.queryByText(/Données de démonstration/)).toBeNull()
 	})
 
+	it('shows the header on the overview only', async () => {
+		await open({ agentId: 'a-dev' })
+		expect(
+			screen.getByRole('heading', { name: 'Dev (cycle autonome)' }),
+		).toBeTruthy()
+		expect(screen.getByRole('button', { name: "Plus d'actions" })).toBeTruthy()
+		cleanup()
+		await open({ agentId: 'a-dev', tab: 'skills' })
+		expect(
+			screen.queryByRole('heading', { name: 'Dev (cycle autonome)' }),
+		).toBeNull()
+		expect(screen.queryByText('Description Dev (cycle autonome)')).toBeNull()
+		expect(screen.queryByRole('button', { name: "Plus d'actions" })).toBeNull()
+	})
+
+	it('exports the agent to a file from its menu', async () => {
+		const saved: Array<{ name: string; blob: Blob }> = []
+		let blob = new Blob()
+		vi.spyOn(URL, 'createObjectURL').mockImplementation((source) => {
+			blob = source as Blob
+			return 'blob:agent'
+		})
+		vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
+		vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(
+			function click(this: HTMLAnchorElement) {
+				saved.push({ name: this.download, blob })
+			},
+		)
+		await open(
+			{ agentId: 'a-dev' },
+			{ 'GET /api/v1/team/agents/a-dev/export': agentBundle() },
+		)
+		await userEvent.click(
+			screen.getByRole('button', { name: "Plus d'actions" }),
+		)
+		await userEvent.click(
+			await screen.findByRole('menuitem', { name: 'Exporter' }),
+		)
+		expect(
+			await screen.findByText(/exporté, sans clé, mémoire ni historique/),
+		).toBeTruthy()
+		expect(saved.map(({ name }) => name)).toEqual(['agent-leads.json'])
+		expect(readBundle((await saved[0]?.blob.text()) ?? '')).toEqual({
+			ok: true,
+			bundle: agentBundle(),
+		})
+		vi.restoreAllMocks()
+	})
+
+	it('says why an export failed', async () => {
+		await open({ agentId: 'a-dev' })
+		await userEvent.click(
+			screen.getByRole('button', { name: "Plus d'actions" }),
+		)
+		await userEvent.click(
+			await screen.findByRole('menuitem', { name: 'Exporter' }),
+		)
+		expect(await screen.findByText("Cet agent n'existe plus.")).toBeTruthy()
+	})
+
 	it('falls back to overview and shows the real identity', async () => {
 		await open({ agentId: 'a-dev', tab: 'bogus' })
-		expect(screen.getByText('Harness / Runtime')).toBeTruthy()
+		expect(screen.getByRole('heading', { name: 'Configuration' })).toBeTruthy()
 		expect(screen.queryByText('Clé publique')).toBeNull()
 		expect(screen.getByText('Description Dev (cycle autonome)')).toBeTruthy()
-		expect(screen.getByText('Chief of Staff')).toBeTruthy()
+		expect(screen.getByRole('link', { name: 'Chief of Staff' })).toBeTruthy()
 		expect(
 			screen
 				.getByRole('link', { name: "Vue d'ensemble" })
 				.getAttribute('aria-current'),
 		).toBe('page')
+	})
+
+	it('invites to add a provider when none is available', async () => {
+		const routes = {
+			'GET /api/v1/me/providers': { providers: [] },
+			'GET /api/v1/providers': { providers: [] },
+		}
+		const agent = { ...DEV, model: 'claude-sonnet-5-5' }
+		await open({ agentId: 'a-dev' }, routes, agent)
+		expect(
+			(
+				await screen.findByRole('link', { name: 'Fournisseur LLM manquant' })
+			).getAttribute('href'),
+		).toBe('/agents/a-dev/runtime')
+		cleanup()
+		await open({ agentId: 'a-dev', tab: 'runtime' }, routes, agent)
+		expect(
+			(
+				await screen.findByRole('link', { name: 'Ajouter un fournisseur' })
+			).getAttribute('href'),
+		).toBe('/settings/providers')
 	})
 
 	it("shows the agent's FerrisKey client and its status", async () => {
@@ -183,9 +289,11 @@ describe('agent detail page', () => {
 			},
 		)
 		expect(await screen.findByText('Corriger le build')).toBeTruthy()
-		expect(await screen.findByText(/Run du build · étape 2\/3/)).toBeTruthy()
 		expect(
-			screen.getByRole('heading', { name: 'Dernière exécution' }),
+			await screen.findByRole('link', { name: /Run du build/ }),
+		).toBeTruthy()
+		expect(
+			screen.getByRole('heading', { name: 'Exécution en cours' }),
 		).toBeTruthy()
 		expect(screen.getByText('Étape 2 sur 3')).toBeTruthy()
 		expect(
@@ -205,7 +313,7 @@ describe('agent detail page', () => {
 		await open({ agentId: 'a-dev' }, { 'GET /api/v1/cards': { items } })
 		expect(await screen.findByText('+2 autres tâches')).toBeTruthy()
 		expect(
-			screen.queryByRole('heading', { name: 'Dernière exécution' }),
+			screen.queryByRole('heading', { name: 'Exécution en cours' }),
 		).toBeNull()
 	})
 
@@ -214,26 +322,172 @@ describe('agent detail page', () => {
 		expect(
 			await screen.findByText('Aucune tâche assignée à cet agent.'),
 		).toBeTruthy()
-		expect(screen.getByText('Aucun run en cours')).toBeTruthy()
+		expect(
+			screen.getByText('Aucune activité sur les 30 derniers jours.'),
+		).toBeTruthy()
+		expect(
+			screen
+				.getByRole('link', { name: 'Assigner une tâche' })
+				.getAttribute('href'),
+		).toBe('/tasks/nouvelle?agent=a-dev')
 	})
 
-	it('pauses and resumes through the API', async () => {
-		const user = userEvent.setup()
-		const fetchMock = await open({ agentId: 'a-dev' })
-		await user.click(screen.getByRole('button', { name: 'Pause' }))
-		expect(await screen.findByText('Agent mis en pause')).toBeTruthy()
-		expect(patches(fetchMock)[0]).toEqual({
-			path: '/api/v1/team/agents/a-dev',
-			body: { paused: true, change_summary: 'pause' },
+	describe('usage', () => {
+		const MINUTE = 60_000
+		const ago = (days: number, minutes = 0) =>
+			new Date(Date.now() - days * 86_400_000 + minutes * MINUTE).toISOString()
+		const run = (
+			id: string,
+			cardId: string,
+			days: number,
+			status: Schemas.RunStatusResponse = 'succeeded',
+		): Schemas.RunResponse => ({
+			id,
+			card_id: cardId,
+			created_at: ago(days),
+			started_at: ago(days),
+			finished_at: ago(days, 10),
+			initiated_by: 'u',
+			pipeline: [],
+			status,
+		})
+		const USAGE: Routes = {
+			'GET /api/v1/runs': {
+				items: [
+					run('r-1', 'c-1', 2),
+					run('r-2', 'c-1', 2, 'failed'),
+					run('r-3', 'c-2', 3),
+					run('r-4', 'c-3', 20),
+				],
+				total: 4,
+			},
+			'GET /api/v1/analytics/costs/days': {
+				rows: [
+					{
+						day: ago(2).slice(0, 10),
+						cost_micros: 1_500_000,
+						input_tokens: 1,
+						output_tokens: 1,
+					},
+				],
+				total: 1,
+			},
+		}
+
+		it('sums up the tasks, executions, time and cost of the period', async () => {
+			const user = userEvent.setup()
+			await open({ agentId: 'a-dev' }, USAGE)
+			expect(await screen.findByRole('tab', { name: 'Tâches, 3' })).toBeTruthy()
+			expect(screen.getByRole('tab', { name: 'Exécutions, 4' })).toBeTruthy()
+			expect(
+				screen.getByRole('tab', { name: 'Temps passé, 40 min' }),
+			).toBeTruthy()
+			expect(
+				await screen.findByRole('tab', { name: /Coût, 1,50/ }),
+			).toBeTruthy()
+			expect(screen.getByText(/^75/)).toBeTruthy()
+
+			await user.click(screen.getByRole('button', { name: '7 jours' }))
+			expect(await screen.findByRole('tab', { name: /Tâches, 2/ })).toBeTruthy()
+		})
+
+		it('compares with the previous period only when the agent existed', async () => {
+			const old = { ...DEV, created_at: ago(400) }
+			await open({ agentId: 'a-dev' }, USAGE, old)
+			const user = userEvent.setup()
+			await user.click(await screen.findByRole('button', { name: '7 jours' }))
+			expect(screen.queryByText(/vs 7 j avant/)).toBeNull()
+			cleanup()
+
+			const runs = [run('r-1', 'c-1', 2), run('r-2', 'c-1', 40)]
+			const routes = { 'GET /api/v1/runs': { items: runs, total: 2 } }
+			await open({ agentId: 'a-dev' }, routes, old)
+			expect(
+				await screen.findByRole('tab', {
+					name: 'Tâches, 1, stable vs 30 j avant',
+				}),
+			).toBeTruthy()
+			cleanup()
+
+			await open({ agentId: 'a-dev' }, routes, { ...DEV, created_at: ago(45) })
+			expect(await screen.findByRole('tab', { name: 'Tâches, 1' })).toBeTruthy()
+		})
+
+		it('charts the chosen measure and shows the day under the focus', async () => {
+			const user = userEvent.setup()
+			await open({ agentId: 'a-dev' }, USAGE)
+			await user.click(await screen.findByRole('tab', { name: /Temps passé/ }))
+			const chart = screen.getByRole('group', {
+				name: 'Temps passé par jour, 30 jours',
+			})
+			const bars = within(chart).getAllByRole('button')
+			expect(bars).toHaveLength(30)
+			expect(bars.at(-3)?.getAttribute('aria-label')).toMatch(/: 20 min$/)
+			act(() => bars.at(-1)?.focus())
+			await user.keyboard('{ArrowLeft}{ArrowLeft}')
+			const tooltip = within(chart).getByRole('tooltip')
+			expect(within(tooltip).getByText('Dont échouées')).toBeTruthy()
+			expect(within(tooltip).getByText('20 min')).toBeTruthy()
+		})
+
+		it('gives the same numbers as a table', async () => {
+			const user = userEvent.setup()
+			await open({ agentId: 'a-dev' }, USAGE)
+			await user.click(
+				await screen.findByRole('button', { name: 'Voir le tableau' }),
+			)
+			expect(screen.getAllByRole('row')).toHaveLength(31)
+			expect(screen.getByRole('columnheader', { name: 'Coût' })).toBeTruthy()
+		})
+
+		it('keeps the activity readable when the cost is unavailable', async () => {
+			await open(
+				{ agentId: 'a-dev' },
+				{
+					...USAGE,
+					'GET /api/v1/analytics/costs/days': {
+						status: 403,
+						body: { code: 'forbidden', message: 'no', status: 403 },
+					},
+				},
+			)
+			expect(await screen.findByRole('tab', { name: 'Coût, —' })).toBeTruthy()
+			expect(screen.getByRole('tab', { name: 'Tâches, 3' })).toBeTruthy()
+		})
+
+		it('says when the activity cannot be loaded', async () => {
+			await open(
+				{ agentId: 'a-dev' },
+				{
+					'GET /api/v1/runs': {
+						status: 500,
+						body: { code: 'internal', message: 'boom', status: 500 },
+					},
+				},
+			)
+			expect(
+				await screen.findByText("Impossible de charger l'activité."),
+			).toBeTruthy()
 		})
 	})
 
-	it('shows the resume button for a paused agent', async () => {
+	it('offers to resume only when the agent is paused', async () => {
+		const user = userEvent.setup()
+		await open({ agentId: 'a-dev' })
+		await user.click(screen.getByRole('button', { name: "Plus d'actions" }))
+		expect(
+			await screen.findByRole('menuitem', { name: 'Archiver' }),
+		).toBeTruthy()
+		expect(screen.queryByRole('menuitem', { name: 'Reprendre' })).toBeNull()
+	})
+
+	it('resumes a paused agent from the actions menu', async () => {
 		const user = userEvent.setup()
 		const paused = { ...DEV, paused: true }
 		const fetchMock = await open({ agentId: 'a-dev' }, {}, paused)
-		expect(screen.getByText('en pause')).toBeTruthy()
-		await user.click(screen.getByRole('button', { name: 'Reprendre' }))
+		expect(screen.getByText('Cet agent est en pause')).toBeTruthy()
+		await user.click(screen.getByRole('button', { name: "Plus d'actions" }))
+		await user.click(await screen.findByRole('menuitem', { name: 'Reprendre' }))
 		await waitFor(() => expect(patches(fetchMock)).toHaveLength(1))
 		expect(patches(fetchMock)[0]?.body).toEqual({
 			paused: false,
@@ -241,14 +495,87 @@ describe('agent detail page', () => {
 		})
 	})
 
-	it('opens the new task chat page with the agent preselected', async () => {
-		const user = userEvent.setup()
-		const { router } = await open({ agentId: 'a-dev' })
-		await user.click(screen.getByRole('button', { name: 'Assigner une tâche' }))
-		await waitFor(() =>
-			expect(router.state.location.pathname).toBe('/tasks/nouvelle'),
-		)
-		expect(router.state.location.search).toMatchObject({ agent: 'a-dev' })
+	describe('rename', () => {
+		const RENAMED = {
+			'PATCH /api/v1/team/agents/a-dev': { ...DEV, name: 'Relecteur' },
+		}
+
+		it('renames the agent from its header', async () => {
+			const user = userEvent.setup()
+			const fetchMock = await open({ agentId: 'a-dev' }, RENAMED)
+			await user.click(screen.getByRole('button', { name: "Renommer l'agent" }))
+			const input = screen.getByLabelText("Nom de l'agent")
+			expect(document.activeElement).toBe(input)
+			await user.keyboard('  Relecteur {Enter}')
+			expect(
+				await screen.findByText('Agent renommé en « Relecteur »'),
+			).toBeTruthy()
+			expect(patches(fetchMock)).toEqual([
+				{
+					path: '/api/v1/team/agents/a-dev',
+					body: { name: 'Relecteur', change_summary: 'nom' },
+				},
+			])
+			expect(screen.queryByLabelText("Nom de l'agent")).toBeNull()
+		})
+
+		it('starts on a double click on the name', async () => {
+			const user = userEvent.setup()
+			await open({ agentId: 'a-dev' })
+			await user.dblClick(
+				screen.getByRole('heading', { name: 'Dev (cycle autonome)' }),
+			)
+			const input = screen.getByLabelText("Nom de l'agent")
+			expect(document.activeElement).toBe(input)
+			expect((input as HTMLInputElement).value).toBe('Dev (cycle autonome)')
+		})
+
+		it('starts from the actions menu', async () => {
+			const user = userEvent.setup()
+			await open({ agentId: 'a-dev' })
+			await user.click(screen.getByRole('button', { name: "Plus d'actions" }))
+			await user.click(
+				await screen.findByRole('menuitem', { name: 'Renommer' }),
+			)
+			const input = await screen.findByLabelText("Nom de l'agent")
+			await waitFor(() => expect(document.activeElement).toBe(input))
+		})
+
+		it.each([
+			['escape', 'Autre{Escape}'],
+			['an empty name', '{Backspace}{Enter}'],
+			['the same name', '{Enter}'],
+		])('keeps the name on %s', async (_case, keys) => {
+			const user = userEvent.setup()
+			const fetchMock = await open({ agentId: 'a-dev' })
+			await user.click(screen.getByRole('button', { name: "Renommer l'agent" }))
+			await user.keyboard(keys)
+			expect(screen.queryByLabelText("Nom de l'agent")).toBeNull()
+			expect(
+				screen.getByRole('heading', { name: /Dev \(cycle autonome\)/ }),
+			).toBeTruthy()
+			expect(patches(fetchMock)).toEqual([])
+		})
+
+		it('explains a refused rename', async () => {
+			const user = userEvent.setup()
+			await open(
+				{ agentId: 'a-dev' },
+				{
+					'PATCH /api/v1/team/agents/a-dev': {
+						status: 403,
+						body: { code: 'forbidden', message: 'no', status: 403 },
+					},
+				},
+			)
+			await user.click(screen.getByRole('button', { name: "Renommer l'agent" }))
+			await user.keyboard('Autre{Enter}')
+			expect(
+				await screen.findByText(
+					'Seuls les administrateurs peuvent modifier les agents.',
+				),
+			).toBeTruthy()
+		})
 	})
 
 	it('shows a loading state, then not-found on 404', async () => {
@@ -323,6 +650,7 @@ describe('agent detail page', () => {
 		it('reads the instructions of the agent', async () => {
 			await open({ agentId: 'a-dev', tab: 'instructions', mode: 'lire' })
 			expect(screen.getByText(/^# Dev · Natalia/)).toBeTruthy()
+			expect(screen.queryByText('Fichiers')).toBeNull()
 			expect(
 				screen.getByRole('link', { name: 'Éditer' }).getAttribute('href'),
 			).toContain('mode=editer')
@@ -380,7 +708,9 @@ describe('agent detail page', () => {
 			await user.type(screen.getByLabelText('Instructions'), 'x')
 			await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
 			expect(
-				await screen.findByText("Tu n'as pas le droit de modifier les agents."),
+				await screen.findByText(
+					'Seuls les administrateurs peuvent modifier les agents.',
+				),
 			).toBeTruthy()
 			expect(screen.getByText('Modifications non enregistrées')).toBeTruthy()
 		})
@@ -460,63 +790,207 @@ describe('agent detail page', () => {
 			const fetchMock = await open({ agentId: 'a-dev', tab: 'runtime' })
 			await user.clear(screen.getByLabelText('Nom'))
 			await user.type(screen.getByLabelText('Nom'), 'Dev 2')
+			expect(screen.getByLabelText('Description').tagName).toBe('TEXTAREA')
 			await user.clear(screen.getByLabelText('Description'))
 			await user.type(screen.getByLabelText('Description'), 'Nouvelle')
 			await pickOption(screen.getByLabelText('Rôle'), 'DevOps')
-			await pickOption(screen.getByLabelText('Modèle'), 'claude-haiku-5-5')
+			await chooseModel(user, 'Modèle', PERSO, 'Claude Haiku 5.5')
 			await pickOption(screen.getByLabelText('Rapporte à'), 'a-legal')
 			await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
 			expect(await screen.findByText(/Enregistré · révision 2/)).toBeTruthy()
-			expect(patches(fetchMock)[0]?.body).toEqual({
+			expect(patches(fetchMock)[0]?.body).toMatchObject({
 				name: 'Dev 2',
 				description: 'Nouvelle',
 				role: 'DevOps',
 				model: 'claude-haiku-5-5',
 				reports_to: 'a-legal',
-				change_summary: 'nom, description, rôle, hiérarchie, modèle',
+				change_summary:
+					'nom, description, rôle, hiérarchie, modèle, fournisseur',
 			})
 		})
 
-		it('derives the adapter from the model and lists only its models', async () => {
+		it('keeps the provider chosen with the model', async () => {
+			const user = userEvent.setup()
+			const fetchMock = await open({ agentId: 'a-dev', tab: 'runtime' })
+			expect(await screen.findByText(/^Fournisseur à choisir/)).toBeTruthy()
+			await chooseModel(user, 'Modèle', PERSO, 'Claude Haiku 5.5')
+			expect(screen.queryByText(/^Fournisseur à choisir/)).toBeNull()
+			expect(screen.getByText(PERSO)).toBeTruthy()
+			expect(
+				screen.getByRole('button', {
+					name: 'Modèle : Claude Haiku 5.5, Perso',
+				}),
+			).toBeTruthy()
+			await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+			await waitFor(() => expect(patches(fetchMock)).toHaveLength(1))
+			expect(patches(fetchMock)[0]?.body).toMatchObject({
+				model: 'claude-haiku-5-5',
+				config: { providerKey: 'claude-perso' },
+			})
+		})
+
+		it('keeps a fallback model from another provider', async () => {
+			const user = userEvent.setup()
+			const fetchMock = await open(
+				{ agentId: 'a-dev', tab: 'runtime' },
+				{
+					'GET /api/v1/providers': {
+						providers: [
+							{
+								kind: 'openai',
+								strategy: 'priority',
+								keys: [keyResponse('openai', { id: 'gpt', label: 'Équipe' })],
+							},
+						],
+					},
+				},
+				{
+					...DEV,
+					model: 'claude-haiku-5-5',
+					config: { providerKey: 'claude-perso' },
+				},
+			)
+			expect(screen.getByText(/Sans repli, la tâche échoue/)).toBeTruthy()
+			await chooseModel(
+				user,
+				'Modèle de repli',
+				'Équipe · OpenAI (organisation)',
+				'GPT-6 Mini',
+			)
+			expect(
+				screen.getByRole('button', {
+					name: 'Modèle de repli : GPT-6 Mini, Équipe',
+				}),
+			).toBeTruthy()
+			await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+			await waitFor(() => expect(patches(fetchMock)).toHaveLength(1))
+			expect(patches(fetchMock)[0]?.body).toMatchObject({
+				config: {
+					providerKey: 'claude-perso',
+					fallbackProviderKey: 'gpt',
+					fallbackModel: 'gpt-6-mini',
+				},
+			})
+		})
+
+		it('offers the other models of the same provider as a fallback', async () => {
 			const user = userEvent.setup()
 			const fetchMock = await open(
 				{ agentId: 'a-dev', tab: 'runtime' },
 				{},
-				{ ...DEV, model: 'gpt-6-mini' },
+				{
+					...DEV,
+					model: 'claude-haiku-5-5',
+					config: { providerKey: 'claude-perso' },
+				},
 			)
-			await waitFor(() =>
-				expect(fieldValue(screen.getByLabelText('Adaptateur'))).toBe('Codex'),
+			await user.click(
+				await screen.findByRole('button', { name: 'Modèle de repli : Aucun' }),
 			)
-			expect(await optionLabels(screen.getByLabelText('Modèle'))).toEqual([
-				'gpt-6-sol',
-				'gpt-6-mini',
-			])
+			await screen.findByRole('option', { name: 'Claude Sonnet 5.5' })
 			expect(
-				screen.getByText(/L'adaptateur est décidé par le modèle/),
+				screen.queryByRole('option', { name: 'Claude Haiku 5.5' }),
+			).toBeNull()
+			await user.click(
+				screen.getByRole('option', { name: 'Claude Sonnet 5.5' }),
+			)
+			expect(screen.getByText(/^Même fournisseur/)).toBeTruthy()
+
+			await chooseModel(user, 'Modèle', PERSO, 'Claude Sonnet 5.5')
+			expect(
+				screen.getByRole('button', { name: 'Modèle de repli : Aucun' }),
 			).toBeTruthy()
-			expect(
-				screen
-					.getByRole('link', { name: 'Gérer mes fournisseurs' })
-					.getAttribute('href'),
-			).toBe('/providers')
-			await pickOption(screen.getByLabelText('Adaptateur'), 'Antigravity')
-			expect(fieldValue(screen.getByLabelText('Modèle'))).toBe('gemini-3-pro')
+
+			await chooseModel(user, 'Modèle de repli', PERSO, 'Claude Haiku 5.5')
 			await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
 			await waitFor(() => expect(patches(fetchMock)).toHaveLength(1))
 			expect(patches(fetchMock)[0]?.body).toMatchObject({
-				model: 'gemini-3-pro',
-				config: { adapter: 'Antigravity' },
+				model: 'claude-sonnet-5-5',
+				config: {
+					providerKey: 'claude-perso',
+					fallbackProviderKey: 'claude-perso',
+					fallbackModel: 'claude-haiku-5-5',
+				},
 			})
 		})
 
-		it('keeps an unknown current model as an extra first option', async () => {
-			await open({ agentId: 'a-dev', tab: 'runtime' })
-			const options = await optionLabels(screen.getByLabelText('Modèle'))
-			expect(options[0]).toBe('Claude Sonnet 5.5')
-			expect(options).toHaveLength(4)
-			expect(fieldValue(screen.getByLabelText('Adaptateur'))).toBe(
-				'Claude Code',
+		it('gives the fallback its own effort, dropped with the fallback', async () => {
+			const user = userEvent.setup()
+			const fetchMock = await open(
+				{ agentId: 'a-dev', tab: 'runtime' },
+				{},
+				{
+					...DEV,
+					model: 'claude-haiku-5-5',
+					config: { providerKey: 'claude-perso', effort: 'Moyen' },
+				},
 			)
+			const chooseWithEffort = async () => {
+				await user.click(
+					await screen.findByRole('button', {
+						name: 'Modèle de repli : Aucun',
+					}),
+				)
+				await user.click(
+					await screen.findByRole('option', { name: 'Claude Sonnet 5.5' }),
+				)
+				await user.click(screen.getByRole('radio', { name: 'Élevé' }))
+				await user.keyboard('{Escape}')
+			}
+			await chooseWithEffort()
+			await user.click(
+				screen.getByRole('button', {
+					name: /^Modèle de repli : Claude Sonnet 5\.5.*Élevé$/,
+				}),
+			)
+			await user.click(
+				screen.getByRole('button', { name: 'Retirer le modèle de repli' }),
+			)
+			await chooseWithEffort()
+			await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+			await waitFor(() => expect(patches(fetchMock)).toHaveLength(1))
+			expect(patches(fetchMock)[0]?.body).toMatchObject({
+				config: {
+					effort: 'Moyen',
+					fallbackModel: 'claude-sonnet-5-5',
+					fallbackEffort: 'Élevé',
+				},
+			})
+		})
+
+		it("says when the kept provider is someone else's", async () => {
+			await open(
+				{ agentId: 'a-dev', tab: 'runtime' },
+				{},
+				{ ...DEV, config: { providerKey: 'gone' } },
+			)
+			expect(
+				await screen.findByText(
+					"Fournisseur d'une autre personne, ou supprimé",
+				),
+			).toBeTruthy()
+		})
+
+		it('leaves the adapter to the model', async () => {
+			await open(
+				{ agentId: 'a-dev', tab: 'runtime' },
+				{},
+				{ ...DEV, model: 'gpt-6-mini' },
+			)
+			expect(screen.queryByLabelText('Adaptateur')).toBeNull()
+			expect(
+				screen
+					.getByRole('link', { name: 'Gérer les fournisseurs' })
+					.getAttribute('href'),
+			).toBe('/settings/providers')
+			cleanup()
+			await open({ agentId: 'a-dev' }, {}, { ...DEV, model: 'gpt-6-mini' })
+			expect(await screen.findByText('Codex')).toBeTruthy()
+		})
+
+		it('keeps showing a current model no provider lists', async () => {
+			await open({ agentId: 'a-dev', tab: 'runtime' })
+			expect(screen.getByLabelText('Modèle : Claude Sonnet 5.5')).toBeTruthy()
 		})
 
 		it('moves an agent back to the direction with a null parent', async () => {
@@ -556,7 +1030,9 @@ describe('agent detail page', () => {
 			expect(
 				screen.queryByRole('button', { name: 'Lancer le test' }),
 			).toBeNull()
-			await pickOption(screen.getByLabelText('Effort de réflexion'), 'Élevé')
+			await user.click(screen.getByLabelText(/^Modèle :/))
+			await user.click(await screen.findByRole('radio', { name: 'Élevé' }))
+			await user.keyboard('{Escape}')
 			await user.click(screen.getByRole('switch', { name: 'Activer Chrome' }))
 			await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
 			expect(
@@ -617,20 +1093,85 @@ describe('agent detail page', () => {
 			expect(config).toMatchObject({ effort: 'Auto' })
 		})
 
+		it('explains each setting and says when it is not applied yet', async () => {
+			await open({ agentId: 'a-dev', tab: 'runtime' })
+			expect(screen.getByText('Affiché partout dans Matos.')).toBeTruthy()
+			expect(screen.getByText(/^Ce que fait l'agent/)).toBeTruthy()
+			expect(screen.getByText(/^Affiché à droite du nom/)).toBeTruthy()
+			expect(screen.getByText(/^Son métier/)).toBeTruthy()
+			expect(screen.getByText(/^Responsable qui peut/)).toBeTruthy()
+			expect(screen.getByText(/^Programme qui pilote l'agent/)).toBeTruthy()
+			expect(screen.getByText(/^Donne à l'agent un navigateur/)).toBeTruthy()
+			expect(screen.getByText(/^L'agent agit sans demander/)).toBeTruthy()
+			expect(screen.getByText(/^Nombre de réponses du modèle/)).toBeTruthy()
+			expect(screen.getByText(/ne les appliquent pas encore/)).toBeTruthy()
+		})
+
 		it('reads runtime settings from the agent config', async () => {
 			await open(
 				{ agentId: 'a-dev', tab: 'runtime' },
 				{},
 				{ ...DEV, config: { effort: 'Moyen', chrome: 'oui' } },
 			)
-			expect(fieldValue(screen.getByLabelText('Effort de réflexion'))).toBe(
-				'Moyen',
-			)
+			expect(screen.getByLabelText(/^Modèle : .*Moyen$/)).toBeTruthy()
 			expect(
 				screen
 					.getByRole('switch', { name: 'Activer Chrome' })
 					.getAttribute('aria-checked'),
 			).toBe('false')
+		})
+	})
+
+	describe('autonomy', () => {
+		const adminToken = () => {
+			const b64 = (text: string) =>
+				btoa(text).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+			return `${b64('{"alg":"none"}')}.${b64(
+				JSON.stringify({ realm_access: { roles: [ADMIN_ROLE] } }),
+			)}.sig`
+		}
+
+		it('saves the autonomy into config.autonomy for an admin', async () => {
+			const fetchMock = await open({ agentId: 'a-dev', tab: 'perms' })
+			setAuth({ accessToken: adminToken(), isAuthenticated: true })
+			expect(await screen.findByLabelText('Autonomie')).toBeTruthy()
+			expect(fieldValue(screen.getByLabelText('Autonomie'))).toBe('auto')
+			expect(await optionLabels(screen.getByLabelText('Autonomie'))).toEqual([
+				'Lecture seule',
+				'Sur validation',
+				'Autonome',
+			])
+			await pickOption(screen.getByLabelText('Autonomie'), 'Sur validation')
+			expect(screen.getByText(/attend l'approbation d'un humain/)).toBeTruthy()
+			await userEvent
+				.setup()
+				.click(screen.getByRole('button', { name: 'Enregistrer' }))
+			await waitFor(() => expect(patches(fetchMock)).toHaveLength(1))
+			expect(patches(fetchMock)[0]?.body).toMatchObject({
+				config: { autonomy: 'ask' },
+				change_summary: 'autonomie',
+			})
+		})
+
+		it('reads the autonomy from the agent config', async () => {
+			setAuth({ accessToken: adminToken(), isAuthenticated: true })
+			await open(
+				{ agentId: 'a-dev', tab: 'perms' },
+				{},
+				{ ...DEV, config: { autonomy: 'read_only' } },
+			)
+			setAuth({ accessToken: adminToken(), isAuthenticated: true })
+			expect(fieldValue(await screen.findByLabelText('Autonomie'))).toBe(
+				'read_only',
+			)
+		})
+
+		it('is hidden for a non-admin', async () => {
+			await open({ agentId: 'a-dev', tab: 'perms' })
+			expect(
+				screen.getByRole('switch', { name: 'Créer des agents' }),
+			).toBeTruthy()
+			expect(screen.queryByLabelText('Autonomie')).toBeNull()
 		})
 	})
 
@@ -646,51 +1187,128 @@ describe('agent detail page', () => {
 		})
 	})
 
+	it('web access is off until it is switched on', async () => {
+		const user = userEvent.setup()
+		const fetchMock = await open({ agentId: 'a-dev', tab: 'perms' })
+		const access = screen.getByRole('switch', { name: 'Accès web' })
+		expect(access.getAttribute('aria-checked')).toBe('false')
+		await user.click(access)
+		await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+		await waitFor(() => expect(patches(fetchMock)).toHaveLength(1))
+		expect(patches(fetchMock)[0]?.body).toMatchObject({
+			config: { webAccess: true },
+			change_summary: 'accès web',
+		})
+	})
+
 	describe('skills', () => {
-		it('lists the agent skills and removes one', async () => {
+		const CATALOG = {
+			'GET /api/v1/skills': {
+				items: [skill('ui-ux'), skill('humanizer'), skill('fix')],
+			},
+		}
+
+		it('picks several skills of the organization and saves them once', async () => {
 			const user = userEvent.setup()
 			const fetchMock = await open(
 				{ agentId: 'a-dev', tab: 'skills' },
-				{},
-				{ ...DEV, skills: ['humanizer', 'fix'] },
+				CATALOG,
+				{ ...DEV, skills: ['humanizer'] },
 			)
-			expect(screen.getByText('2 activées')).toBeTruthy()
-			expect(screen.queryByText(/sur 86/)).toBeNull()
-			await user.click(screen.getByRole('button', { name: 'Retirer fix' }))
-			expect(await screen.findByText('fix désactivée')).toBeTruthy()
-			expect(patches(fetchMock)[0]?.body).toEqual({
-				skills: ['humanizer'],
-				change_summary: 'compétences',
-			})
+			expect(
+				(
+					await screen.findByRole('checkbox', { name: /humanizer/ })
+				).getAttribute('aria-checked'),
+			).toBe('true')
+			await user.click(screen.getByRole('checkbox', { name: /ui-ux/ }))
+			await user.click(screen.getByRole('checkbox', { name: /fix/ }))
+			await user.click(screen.getByRole('checkbox', { name: /humanizer/ }))
+			expect(patches(fetchMock)).toEqual([])
+			await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+			expect(await screen.findByText('Compétences enregistrées')).toBeTruthy()
+			expect(patches(fetchMock).map((call) => call.body)).toEqual([
+				{ skills: ['ui-ux', 'fix'], change_summary: 'compétences' },
+			])
 		})
 
-		it('adds a free-text skill and a suggestion from the catalog', async () => {
+		it('searches the skills by name without losing the selection', async () => {
 			const user = userEvent.setup()
 			const fetchMock = await open(
+				{ agentId: 'a-dev', tab: 'skills' },
+				CATALOG,
+				{ ...DEV, skills: [] },
+			)
+			await user.click(await screen.findByRole('checkbox', { name: /ui-ux/ }))
+			const search = screen.getByRole('searchbox', {
+				name: 'Rechercher une compétence',
+			})
+			await user.type(search, 'HUMAN')
+			expect(
+				screen.getAllByRole('checkbox').map((box) => box.textContent),
+			).toHaveLength(1)
+			await user.click(screen.getByRole('checkbox', { name: /humanizer/ }))
+			await user.clear(search)
+			await user.type(search, 'zzz')
+			expect(screen.queryByRole('checkbox')).toBeNull()
+			expect(
+				screen.getByText('Aucune compétence ne correspond à « zzz ».'),
+			).toBeTruthy()
+			await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+			await waitFor(() => expect(patches(fetchMock)).toHaveLength(1))
+			expect(patches(fetchMock)[0]?.body.skills).toEqual(['ui-ux', 'humanizer'])
+		})
+
+		it('cancels a selection without calling the API', async () => {
+			const user = userEvent.setup()
+			const fetchMock = await open({ agentId: 'a-dev', tab: 'skills' }, CATALOG)
+			const box = await screen.findByRole('checkbox', { name: /ui-ux/ })
+			await user.click(box)
+			await user.click(screen.getByRole('button', { name: 'Annuler' }))
+			expect(box.getAttribute('aria-checked')).toBe('false')
+			expect(patches(fetchMock)).toEqual([])
+		})
+
+		it('never accepts a typed name, and lets go of an unknown skill', async () => {
+			const user = userEvent.setup()
+			const fetchMock = await open(
+				{ agentId: 'a-dev', tab: 'skills' },
+				CATALOG,
+				{ ...DEV, skills: ['ggg'] },
+			)
+			const unknown = await screen.findByRole('checkbox', { name: /ggg/ })
+			expect(screen.getByText("Absente de l'organisation")).toBeTruthy()
+			expect(screen.queryByRole('textbox')).toBeNull()
+			await user.click(unknown)
+			await user.click(screen.getByRole('button', { name: 'Enregistrer' }))
+			await waitFor(() => expect(patches(fetchMock)).toHaveLength(1))
+			expect(patches(fetchMock)[0]?.body.skills).toEqual([])
+		})
+
+		it('sends to the skills page when the organization has none', async () => {
+			await open(
+				{ agentId: 'a-dev', tab: 'skills' },
+				{ 'GET /api/v1/skills': { items: [] } },
+			)
+			expect(
+				(
+					await screen.findByRole('link', { name: 'Créer une compétence' })
+				).getAttribute('href'),
+			).toBe('/skills')
+		})
+
+		it('says when the skills cannot be loaded', async () => {
+			await open(
 				{ agentId: 'a-dev', tab: 'skills' },
 				{
 					'GET /api/v1/skills': {
-						items: [skill('ui-ux'), skill('humanizer')],
+						status: 500,
+						body: { code: 'boom', message: 'boom', status: 500 },
 					},
 				},
 			)
 			expect(
-				await screen.findByRole('button', { name: 'Ajouter humanizer' }),
+				await screen.findByText('Impossible de charger les compétences.'),
 			).toBeTruthy()
-			expect(
-				screen.queryByRole('button', { name: 'Ajouter paperclip' }),
-			).toBeNull()
-			expect(screen.getByText('Aucune compétence')).toBeTruthy()
-			await user.type(
-				screen.getByLabelText('Nom de la compétence'),
-				'mon-skill',
-			)
-			await user.click(screen.getByRole('button', { name: 'Ajouter' }))
-			expect(await screen.findByText('mon-skill activée')).toBeTruthy()
-			expect(patches(fetchMock)[0]?.body.skills).toEqual(['mon-skill'])
-			await user.click(screen.getByRole('button', { name: 'Ajouter ui-ux' }))
-			await waitFor(() => expect(patches(fetchMock)).toHaveLength(2))
-			expect(patches(fetchMock)[1]?.body.skills).toEqual(['ui-ux'])
 		})
 	})
 

@@ -121,7 +121,7 @@ impl MatosUseCase {
                     authz,
                     AccessRequest::new(
                         subject.clone(),
-                        Action::CardExecute,
+                        Action::EXECUTE_UNCAPPED,
                         ResourceKind::Card,
                         Some(card.id.0),
                     ),

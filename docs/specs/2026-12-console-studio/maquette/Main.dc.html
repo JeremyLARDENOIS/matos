@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Matos — Tableau de bord</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0;background:#FAFAF9}
+a{color:#2B47D1;text-decoration:none}a:hover{color:#16181D}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #FAFAF9; color: #16181D; font-family: Inter, system-ui, sans-serif; letter-spacing: -0.01em; display: flex; flex-wrap: wrap; align-items: flex-start">
+  <dc-import name="Nav" active="accueil" page="Tableau de bord" hint-size="256px,1040px"></dc-import>
+
+  <main style="flex: 999 1 560px; min-width: 0">
+    <div style="width: 100%; max-width: 1120px; margin: 0 auto; padding: 72px 48px 80px; box-sizing: border-box; display: flex; flex-direction: column; gap: 64px">
+
+      <header style="display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 20px">
+        <div style="min-width: 0">
+          <h1 style="margin: 0; font-size: 46px; line-height: 1.05; font-weight: 600; letter-spacing: -0.045em">Proposer. Valider. Tracer.</h1>
+          <p style="margin: 16px 0 0; font-size: 16px; color: #6B6F76">Tes agents proposent le travail, tu décides, tout est audité. <span style="color: #16181D">3 agents au travail · 4 tâches attendent ta validation.</span></p>
+        </div>
+        <span style="display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; border-radius: 10px; background: #F0F0ED; font-size: 13px; color: #3B4049"><span aria-hidden="true" style="width: 6px; height: 6px; border-radius: 50%; background: #187A40"></span>Temps réel</span>
+      </header>
+
+      <section aria-label="Nouvelle tâche" style="margin-top: -24px">
+        <dc-import name="Composer" agent="Bernard" hue="109" start-open="{{false}}" rows="2" hint-size="100%,130px"></dc-import>
+      </section>
+
+      <section aria-labelledby="start-h">
+        <h2 id="start-h" style="margin: 0; font-size: 21px; font-weight: 600; letter-spacing: -0.025em">Commencer <span style="font-weight: 400; color: #6B6F76; margin-left: 6px">Choisis un point de départ.</span></h2>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-top: 24px">
+          <sc-for list="{{starts}}" as="s" hint-placeholder-count="4">
+            <a href="{{s.href}}" style="position: relative; display: flex; flex-direction: column; justify-content: flex-end; height: 300px; padding: 22px; box-sizing: border-box; border-radius: 14px; corner-shape: squircle; background: #F2F2EF; overflow: hidden; color: #16181D">
+              <span aria-hidden="true" style="position: absolute; left: 0; right: 0; top: 112px; height: 1px; background: #E3E3DF"></span>
+              <span aria-hidden="true" style="position: absolute; top: 0; bottom: 96px; left: {{s.vx}}; width: 1px; background: #E3E3DF"></span>
+              <span aria-hidden="true" style="position: absolute; top: 108px; left: 24px; width: 9px; height: 9px; background: #E3E3DF; transform: rotate(45deg)"></span>
+              <span aria-hidden="true" style="position: absolute; top: 48px; right: 30px; width: 4px; height: 4px; border-radius: 50%; background: #16181D"></span>
+              <span aria-hidden="true" style="position: absolute; top: 150px; left: 40px; width: 4px; height: 4px; border-radius: 50%; background: #16181D"></span>
+              <span aria-hidden="true" style="position: absolute; left: 50%; top: 38px; width: 120px; height: 120px; margin-left: -60px; background: #FFFFFF; border-radius: 6px; box-shadow: 0 1px 0 #E3E3DF, 0 8px 18px rgba(22,24,29,0.06); transform: rotate({{s.tilt}}); display: flex; align-items: center; justify-content: center">
+                <dc-import name="PixelCrab" hue="{{s.hue}}" gear="{{s.gear}}" scale="4" hint-size="80px,76px"></dc-import>
+              </span>
+              <span style="position: relative; font-size: 16px; font-weight: 500">{{s.title}}</span>
+              <span style="position: relative; font-size: 13px; color: #6B6F76; margin-top: 4px">{{s.sub}}</span>
+            </a>
+          </sc-for>
+        </div>
+      </section>
+
+      <section aria-labelledby="todo-h">
+        <h2 id="todo-h" style="margin: 0; font-size: 21px; font-weight: 600; letter-spacing: -0.025em">À traiter <span style="font-weight: 400; color: #6B6F76; margin-left: 6px">Ce qui attend une décision humaine.</span></h2>
+        <ul style="margin: 18px 0 0; padding: 0; list-style: none; border-top: 1px solid #E8E8E4">
+          <sc-for list="{{attention}}" as="t" hint-placeholder-count="3">
+            <li style="display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 16px 0; border-bottom: 1px solid #E8E8E4">
+              <span aria-hidden="true" style="flex: none; width: 8px; height: 8px; border-radius: 50%; background: {{t.dot}}"></span>
+              <span style="flex: 1 1 320px; min-width: 0"><span style="display: block; font-size: 15px; font-weight: 500">{{t.title}}</span><span style="display: block; font-size: 13px; color: #6B6F76; margin-top: 2px">{{t.detail}}</span></span>
+              <a href="{{t.href}}" style="flex: none; min-height: 34px; display: inline-flex; align-items: center; padding: 0 14px; border-radius: 9px; corner-shape: squircle; background: #F0F0ED; color: #16181D; font-size: 13px; font-weight: 500">{{t.action}}</a>
+            </li>
+          </sc-for>
+        </ul>
+      </section>
+
+      <section aria-labelledby="act-h">
+        <div style="display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 12px">
+          <h2 id="act-h" style="margin: 0; font-size: 21px; font-weight: 600; letter-spacing: -0.025em">Activité <span style="font-weight: 400; color: #6B6F76; margin-left: 6px">Les 14 derniers jours.</span></h2>
+          <div role="tablist" aria-label="Mesure" style="display: flex; padding: 2px; border-radius: 9px; background: #F0F0ED">
+            <sc-for list="{{modes}}" as="m" hint-placeholder-count="3">
+              <button type="button" role="tab" aria-selected="{{m.sel}}" onClick="{{m.pick}}" style="min-height: 30px; padding: 0 12px; border-radius: 7px; border: none; background: {{m.bg}}; box-shadow: {{m.shadow}}; color: #16181D; font: {{m.font}}; cursor: pointer">{{m.name}}</button>
+            </sc-for>
+          </div>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 24px; margin-top: 24px">
+          <sc-for list="{{kpis}}" as="k" hint-placeholder-count="4">
+            <div><div style="font-size: 13px; color: #6B6F76">{{k.label}}</div><div style="font-size: 32px; font-weight: 600; letter-spacing: -0.04em; margin-top: 6px; color: {{k.ink}}; font-variant-numeric: tabular-nums">{{k.value}}</div><div style="font-size: 13px; color: #6B6F76; margin-top: 2px">{{k.sub}}</div></div>
+          </sc-for>
+        </div>
+        <div style="margin-top: 28px; padding: 22px; border-radius: 14px; corner-shape: squircle; background: #F2F2EF">
+          <div style="font-size: 13px; color: #3B4049">{{caption}}</div>
+          <div role="img" aria-label="{{chartLabel}}" style="display: flex; align-items: flex-end; gap: 8px; height: 150px; margin-top: 16px">
+            <sc-for list="{{bars}}" as="b" hint-placeholder-count="14">
+              <div style="flex: 1; height: {{b.h}}; border-radius: 4px; background: {{b.fill}}"></div>
+            </sc-for>
+          </div>
+          <div style="display: flex; justify-content: space-between; margin-top: 10px; font-size: 12px; color: #6B6F76"><span>7 déc.</span><span>13 déc.</span><span>Aujourd'hui</span></div>
+        </div>
+      </section>
+
+      <section aria-labelledby="team-h">
+        <h2 id="team-h" style="margin: 0; font-size: 21px; font-weight: 600; letter-spacing: -0.025em">Équipe <span style="font-weight: 400; color: #6B6F76; margin-left: 6px">Qui travaille, sur quoi, avec quel modèle.</span></h2>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-top: 24px">
+          <sc-for list="{{team}}" as="a" hint-placeholder-count="4">
+            <a href="Agents.dc.html" style="display: flex; flex-direction: column; gap: 14px; padding: 20px; border-radius: 14px; corner-shape: squircle; background: #F2F2EF; color: #16181D">
+              <span style="display: flex; align-items: center; justify-content: space-between">
+                <span style="width: 52px; height: 52px; border-radius: 8px; background: #FFFFFF; display: flex; align-items: center; justify-content: center; box-shadow: 0 1px 0 #E3E3DF"><dc-import name="PixelCrab" hue="{{a.hue}}" scale="2" hint-size="40px,38px"></dc-import></span>
+                <span style="font-size: 12px; color: {{a.stateInk}}; display: flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 6px; height: 6px; border-radius: 50%; background: {{a.stateDot}}"></span>{{a.state}}</span>
+              </span>
+              <span><span style="display: block; font-size: 15px; font-weight: 600">{{a.name}}</span><span style="display: block; font-size: 13px; color: #6B6F76; margin-top: 2px">{{a.doing}}</span></span>
+              <span style="display: flex; justify-content: space-between; font-size: 12px; color: #6B6F76; border-top: 1px solid #E3E3DF; padding-top: 12px"><span>{{a.model}}</span><span>{{a.cost}}</span></span>
+            </a>
+          </sc-for>
+        </div>
+      </section>
+
+      <footer style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 28px; padding-top: 20px; border-top: 1px solid #E8E8E4; font-size: 13px; color: #6B6F76">
+        <span style="color: #16181D; font-weight: 500">Garde-fous · 14 jours</span>
+        <span><span style="color: #16181D; font-weight: 600">1 284</span> décisions de politique</span>
+        <span><span style="color: #16181D; font-weight: 600">3</span> écritures refusées</span>
+        <span><span style="color: #16181D; font-weight: 600">100 %</span> des écritures auditées</span>
+        <a href="Audit.dc.html" style="margin-left: auto">Journal d'audit</a>
+      </footer>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":2060}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { mode: 'exec' }; }
+  renderVals() {
+    const runs = [18,22,13,24,27,8,5,22,26,26,24,31,11,15];
+    const tok = runs.map((r) => r * 8.82);
+    const cost = runs.map((r) => r * 0.0456);
+    const mode = this.state.mode;
+    const set = mode === 'tok' ? tok : mode === 'cost' ? cost : runs;
+    const max = Math.max(...set);
+    const meta = {
+      exec: ['272 exécutions, 31 au plus haut le 18 déc.', 'Exécutions par jour sur 14 jours'],
+      tok: ['2,4 M jetons, dont 62 % en entrée', 'Jetons par jour sur 14 jours'],
+      cost: ['12,40 €, soit 0,89 € par jour en moyenne', 'Coût par jour en euros sur 14 jours']
+    }[mode];
+    const modes = [['exec', 'Exécutions'], ['tok', 'Jetons'], ['cost', 'Coût']];
+    return {
+      caption: meta[0], chartLabel: meta[1],
+      modes: modes.map(([id, name]) => {
+        const on = id === mode;
+        return { name, sel: on ? 'true' : 'false', bg: on ? '#FFFFFF' : 'transparent', shadow: on ? '0 1px 2px rgba(22,24,29,0.1)' : 'none', font: (on ? '600' : '500') + ' 13px Inter, sans-serif', pick: () => this.setState({ mode: id }) };
+      }),
+      bars: set.map((v, i) => ({ h: Math.max(5, Math.round(v / max * 150)) + 'px', fill: i === set.length - 1 ? '#3D5DF0' : '#D9D9D4' })),
+      starts: [
+        { title: 'Déposer un transcript', sub: 'Les agents en tirent des cartes', hue: 286, gear: 'paper', tilt: '-6deg', vx: '28%', href: 'TaskThread.dc.html' },
+        { title: 'Lancer un chantier', sub: 'Confier une carte à l\u2019Exécutant', hue: 124, gear: 'hat', tilt: '0deg', vx: '72%', href: 'TaskThread.dc.html' },
+        { title: 'Créer une routine', sub: 'Réagir à un événement', hue: 80, gear: 'clock', tilt: '0deg', vx: '22%', href: '#' },
+        { title: 'Recruter un agent', sub: 'Rôle, modèle, permissions', hue: 46, gear: 'badge', tilt: '7deg', vx: '64%', href: 'Agents.dc.html' }
+      ],
+      attention: [
+        { title: '4 tâches proposées à valider', detail: 'Documenter l\u2019import de realm · cité du transcript du 18 déc., 00:14:32', action: 'Voir les tâches', href: 'Tasks.dc.html', dot: '#D49A2A' },
+        { title: '1 exécution récente en échec', detail: 'Exécutant · les tests e2e de realm échouent après 2 tentatives', action: 'Voir les exécutions', href: 'TaskThread.dc.html', dot: '#C8414A' },
+        { title: '2 approbations en attente', detail: 'Ouvrir la PR de MAT-138 · fusionner la PR #418 de FerrisKey', action: 'Décider', href: 'Approvals.dc.html', dot: '#3D5DF0' }
+      ],
+      kpis: [
+        { label: 'Exécutions', value: '272', sub: '96,3 % abouties', ink: '#16181D' },
+        { label: 'Tâches ouvertes', value: '10', sub: '3 en cours, 7 à faire', ink: '#16181D' },
+        { label: 'Proposées', value: '4', sub: 'attendent un humain', ink: '#8A6008' },
+        { label: 'Dépense', value: '12,40 €', sub: '2,4 M jetons, 85 % en local', ink: '#16181D' }
+      ],
+      team: [
+        { name: 'Exécutant', doing: 'Corrige le test e2e de realm', model: 'Claude Code · cloud', cost: '8,10 €', hue: 124, state: 'Au travail', stateDot: '#3D5DF0', stateInk: '#2B47D1' },
+        { name: 'Rédacteur', doing: 'Rédige les cartes du 18 déc.', model: 'Qwen 3 · local', cost: '1,70 €', hue: 286, state: 'Au travail', stateDot: '#3D5DF0', stateInk: '#2B47D1' },
+        { name: 'Extracteur', doing: 'Extrait les actions du transcript', model: 'Mistral Small · local', cost: '1,50 €', hue: 80, state: 'Au travail', stateDot: '#3D5DF0', stateInk: '#2B47D1' },
+        { name: 'Bernard', doing: 'Capitaine · attend une mission', model: 'Mistral Small · local', cost: '1,10 €', hue: 109, state: 'Disponible', stateDot: '#9AA0AA', stateInk: '#6B6F76' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

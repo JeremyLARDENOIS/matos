@@ -7,6 +7,10 @@ use crate::domain::provider::ModelRef;
 
 pub const MAX_AUDIO_BYTES: usize = 25 * 1024 * 1024;
 
+const EBML_HEADER_BYTES: usize = 64;
+const WEBM_DOCTYPE: &[u8] = b"webm";
+const MP4_BRANDS: [&[u8]; 6] = [b"M4A ", b"M4B ", b"mp4", b"iso", b"3gp", b"dash"];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioMime {
     Mpeg,
@@ -35,11 +39,21 @@ impl std::fmt::Debug for AudioClip {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TranscriptionText(pub String);
+pub struct SpeakerTurn {
+    pub speaker: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TranscriptionText {
+    pub text: String,
+    pub turns: Vec<SpeakerTurn>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Transcription {
     pub text: String,
+    pub turns: Vec<SpeakerTurn>,
     pub model: ModelRef,
 }
 
@@ -62,6 +76,38 @@ impl AudioMime {
             Self::Webm => "audio/webm",
             Self::Ogg => "audio/ogg",
             Self::Aac => "audio/aac",
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Mpeg => "mp3",
+            Self::Mp4 => "m4a",
+            Self::Wav => "wav",
+            Self::Webm => "webm",
+            Self::Ogg => "ogg",
+            Self::Aac => "aac",
+        }
+    }
+
+    pub fn sniff(bytes: &[u8]) -> Option<Self> {
+        match bytes {
+            _ if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE") => Some(Self::Wav),
+            [b'O', b'g', b'g', b'S', ..] => Some(Self::Ogg),
+            [b'I', b'D', b'3', ..] => Some(Self::Mpeg),
+            [0x1a, 0x45, 0xdf, 0xa3, header @ ..] => header[..EBML_HEADER_BYTES.min(header.len())]
+                .windows(WEBM_DOCTYPE.len())
+                .any(|window| window == WEBM_DOCTYPE)
+                .then_some(Self::Webm),
+            [_, _, _, _, b'f', b't', b'y', b'p', brand @ ..] => MP4_BRANDS
+                .iter()
+                .any(|known| brand.starts_with(known))
+                .then_some(Self::Mp4),
+            [0xff, second, third, ..] if second & 0xf6 == 0xf0 && (third >> 2) & 0xf <= 12 => {
+                Some(Self::Aac)
+            }
+            [0xff, second, third, ..] if is_mp3_frame(*second, *third) => Some(Self::Mpeg),
+            _ => None,
         }
     }
 
@@ -97,9 +143,70 @@ impl AudioMime {
     }
 }
 
+fn is_mp3_frame(second: u8, third: u8) -> bool {
+    let synchronized = second & 0xe0 == 0xe0;
+    let known_version = second & 0x18 != 0x08;
+    let layer_three = second & 0x06 == 0x02;
+    let known_bitrate = !matches!(third >> 4, 0x0 | 0xf);
+    let known_rate = third & 0x0c != 0x0c;
+    synchronized && known_version && layer_three && known_bitrate && known_rate
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_content_names_the_format() {
+        let heard: [(&[u8], AudioMime); 10] = [
+            (b"ID3\x04\x00\x00", AudioMime::Mpeg),
+            (b"\xff\xfb\x90\x64", AudioMime::Mpeg),
+            (b"\xff\xf3\x40\xc0", AudioMime::Mpeg),
+            (b"\xff\xf1\x50\x80", AudioMime::Aac),
+            (b"\x00\x00\x00\x1cftypM4A \x00", AudioMime::Mp4),
+            (b"\x00\x00\x00\x18ftypmp42\x00", AudioMime::Mp4),
+            (b"\x00\x00\x00\x18ftypisom\x00", AudioMime::Mp4),
+            (b"RIFF\x24\x00\x00\x00WAVEfmt ", AudioMime::Wav),
+            (b"OggS\x00\x02", AudioMime::Ogg),
+            (
+                b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01\x42\x82\x84webm",
+                AudioMime::Webm,
+            ),
+        ];
+        for (bytes, mime) in heard {
+            assert_eq!(AudioMime::sniff(bytes), Some(mime), "{bytes:x?}");
+        }
+        let silent: [&[u8]; 10] = [
+            b"",
+            b"\xff",
+            b"\xff\xd8\xff\xe0",
+            b"\xff\xfeh\x00i\x00",
+            b"\xff\xff\xff\xff",
+            b"\x00\x00\x00\x18ftypheic\x00",
+            b"\x00\x00\x00\x18ftypavif\x00",
+            b"\x00\x00\x00\x14ftypqt  \x00",
+            b"\x1a\x45\xdf\xa3\x42\x82\x88matroska",
+            b"MZ\x90\x00",
+        ];
+        for bytes in silent {
+            assert_eq!(AudioMime::sniff(bytes), None, "{bytes:x?}");
+        }
+    }
+
+    #[test]
+    fn each_format_has_the_extension_it_is_recognized_by() {
+        for mime in [
+            AudioMime::Mpeg,
+            AudioMime::Mp4,
+            AudioMime::Wav,
+            AudioMime::Webm,
+            AudioMime::Ogg,
+            AudioMime::Aac,
+        ] {
+            let name = format!("a.{}", mime.extension());
+            assert_eq!(AudioMime::from_file_name(&name), Some(mime));
+        }
+    }
 
     #[test]
     fn debug_shows_the_name_the_type_and_the_length_but_never_the_bytes() {

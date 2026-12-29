@@ -41,7 +41,7 @@ export function RunsTable({ runs, hueOf }: Props) {
 			<tbody>
 				{runs.map((run) => {
 					const agent = runAgent(run)
-					const status = runStatusOf(run.status)
+					const status = runStatusOf(run.status, run.paused_reason)
 					return (
 						<Tr key={run.id}>
 							<Td>

@@ -87,6 +87,7 @@ async fn receive(State(fake): State<Fake>, uri: Uri, headers: HeaderMap, body: B
 
 fn access(kind: ProviderKind, secret: &str, base: &str) -> ProviderAccess {
     ProviderAccess {
+        key: None,
         kind,
         secret: SecretToken::new(secret),
         base_url: Some(base.to_owned()),
@@ -97,6 +98,7 @@ fn model() -> ModelRef {
     ModelRef {
         provider: ProviderKind::Mistral,
         model: "mistral-ocr-latest".into(),
+        key: None,
     }
 }
 
@@ -211,7 +213,7 @@ async fn an_answer_without_pages_is_unreadable() {
 
     let error = read(&fake, "k").await.unwrap_err();
 
-    assert!(error.to_string().contains("illisible"), "{error}");
+    assert!(error.to_string().contains("unreadable"), "{error}");
 }
 
 #[tokio::test]
@@ -225,7 +227,7 @@ async fn an_unreachable_provider_is_a_generic_error() {
 
     let message = error.to_string();
     assert!(
-        matches!(&error, CoreError::Internal(inner) if inner == "Le service de lecture des PDF est injoignable."),
+        matches!(&error, CoreError::Internal(inner) if inner == "The PDF reading service is unreachable."),
         "{message}"
     );
     assert!(!message.contains("127.0.0.1"), "{message}");
@@ -258,10 +260,7 @@ async fn a_provider_answer_over_8_mib_is_refused_and_one_under_it_is_read() {
     let refused = read(&big, "k").await.unwrap_err();
     let accepted = read(&large, "k").await.unwrap();
 
-    assert!(
-        refused.to_string().contains("trop volumineuse"),
-        "{refused}"
-    );
+    assert!(refused.to_string().contains("too large"), "{refused}");
     assert_eq!(accepted.text.len(), 2 * 1024 * 1024);
 }
 

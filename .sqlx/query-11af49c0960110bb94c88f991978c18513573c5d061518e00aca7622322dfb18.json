@@ -1,0 +1,107 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT id, organization_id, card_id, routed_by, agent_id, reason, fallback,\n                   router_model, input_tokens, output_tokens, cost_micros,\n                   changed_agent_id, changed_by, changed_at, created_at\n            FROM card_routings\n            WHERE organization_id = $1 AND card_id = $2\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "organization_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "card_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 3,
+        "name": "routed_by",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "agent_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 5,
+        "name": "reason",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "fallback",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "router_model",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "input_tokens",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 9,
+        "name": "output_tokens",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 10,
+        "name": "cost_micros",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 11,
+        "name": "changed_agent_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 12,
+        "name": "changed_by",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 13,
+        "name": "changed_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 14,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "11af49c0960110bb94c88f991978c18513573c5d061518e00aca7622322dfb18"
+}

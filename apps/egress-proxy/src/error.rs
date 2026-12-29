@@ -6,6 +6,40 @@ use matos_common::RunId;
 
 use crate::credentials::CredentialsError;
 
+const BUDGET_MESSAGE: &str = "The organization's monthly budget is reached. An admin can grant an override to let the run go on.";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorWire {
+    Anthropic,
+    OpenAi,
+    Google,
+}
+
+impl ErrorWire {
+    fn budget_body(self) -> serde_json::Value {
+        match self {
+            Self::Anthropic => serde_json::json!({
+                "type": "error",
+                "error": {"type": "budget_exceeded", "message": BUDGET_MESSAGE},
+            }),
+            Self::OpenAi => serde_json::json!({
+                "error": {
+                    "type": "budget_exceeded",
+                    "code": "budget_exceeded",
+                    "message": BUDGET_MESSAGE,
+                },
+            }),
+            Self::Google => serde_json::json!({
+                "error": {
+                    "code": 402,
+                    "status": "RESOURCE_EXHAUSTED",
+                    "message": BUDGET_MESSAGE,
+                },
+            }),
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ProxyError {
     #[error("unauthorized: {reason}")]
@@ -18,6 +52,10 @@ pub enum ProxyError {
     TooLarge { run_id: RunId },
     #[error("too many requests in flight")]
     TooManyRequests { run_id: RunId },
+    #[error("budget spent")]
+    BudgetSpent { run_id: RunId, wire: ErrorWire },
+    #[error("budget check unavailable")]
+    BudgetUnavailable { run_id: RunId },
     #[error("credentials backend failed: {0}")]
     Credentials(#[from] CredentialsError),
     #[error("upstream unreachable: {0}")]
@@ -47,6 +85,12 @@ impl ProxyError {
             Self::TooManyRequests { run_id } => {
                 tracing::warn!(run_id = %run_id, %method, class, reason = "too many requests in flight", "request denied")
             }
+            Self::BudgetSpent { run_id, .. } => {
+                tracing::warn!(run_id = %run_id, %method, class, reason = "budget spent", "request denied")
+            }
+            Self::BudgetUnavailable { run_id } => {
+                tracing::error!(run_id = %run_id, %method, class, "budget check failed, request refused")
+            }
             Self::Credentials(error) => tracing::error!(%method, class, %error, "lookup failed"),
             Self::Upstream(error) => tracing::error!(%method, class, %error, "upstream failed"),
         }
@@ -70,6 +114,12 @@ impl IntoResponse for ProxyError {
             }
             Self::TooManyRequests { .. } => {
                 (StatusCode::TOO_MANY_REQUESTS, "too many requests in flight").into_response()
+            }
+            Self::BudgetSpent { wire, .. } => {
+                (StatusCode::PAYMENT_REQUIRED, axum::Json(wire.budget_body())).into_response()
+            }
+            Self::BudgetUnavailable { .. } => {
+                (StatusCode::SERVICE_UNAVAILABLE, "budget check unavailable").into_response()
             }
             Self::Credentials(_) => {
                 (StatusCode::BAD_GATEWAY, "credentials unavailable").into_response()

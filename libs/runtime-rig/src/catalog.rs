@@ -151,6 +151,12 @@ fn base_of<'a>(access: &'a ProviderAccess, default: &'a str) -> &'a str {
         .map_or(default, |url| url.trim_end_matches('/'))
 }
 
+#[derive(Default)]
+struct Reads {
+    image: bool,
+    pdf: bool,
+}
+
 fn model(
     provider: ProviderKind,
     id: &str,
@@ -158,8 +164,11 @@ fn model(
     embeddings: bool,
     chat: bool,
     context_window: Option<u64>,
+    reads: Reads,
 ) -> CatalogModel {
-    let price = price_of(provider, id);
+    let price = Some(price_of(provider, id))
+        .filter(|(_, estimated)| !estimated)
+        .map(|(price, _)| price);
     let ocr = provider == ProviderKind::Mistral && is_ocr_model(id);
     CatalogModel {
         provider,
@@ -169,6 +178,8 @@ fn model(
         embeddings: embeddings && !ocr,
         transcription: !ocr && provider != ProviderKind::Anthropic && is_transcription_model(id),
         ocr,
+        image_input: reads.image,
+        pdf_input: reads.pdf || ocr,
         context_window,
         input_price_per_mtok_micros: price.map(|price| price.input_per_mtok_micros),
         output_price_per_mtok_micros: price.map(|price| price.output_per_mtok_micros),
@@ -201,6 +212,11 @@ fn anthropic_models(page: &Value) -> Vec<CatalogModel> {
         .flatten()
         .filter_map(|entry| {
             let id = entry["id"].as_str()?;
+            let supports = |capability: &str| {
+                entry["capabilities"][capability]["supported"]
+                    .as_bool()
+                    .unwrap_or(false)
+            };
             Some(model(
                 ProviderKind::Anthropic,
                 id,
@@ -208,6 +224,10 @@ fn anthropic_models(page: &Value) -> Vec<CatalogModel> {
                 false,
                 true,
                 entry["max_input_tokens"].as_u64(),
+                Reads {
+                    image: supports("image_input"),
+                    pdf: supports("pdf_input"),
+                },
             ))
         })
         .collect()
@@ -233,6 +253,10 @@ fn mistral_models(page: &Value) -> Vec<CatalogModel> {
                     embeddings,
                     chat,
                     entry["max_context_length"].as_u64(),
+                    Reads {
+                        image: entry["capabilities"]["vision"].as_bool().unwrap_or(false),
+                        pdf: false,
+                    },
                 ))
             })
             .collect(),
@@ -255,7 +279,15 @@ fn openai_models(page: &Value, kind: ProviderKind) -> Vec<CatalogModel> {
             .filter_map(|entry| {
                 let id = entry["id"].as_str()?;
                 let embeddings = is_embedding_model(id);
-                Some(model(kind, id, None, embeddings, !embeddings, None))
+                Some(model(
+                    kind,
+                    id,
+                    None,
+                    embeddings,
+                    !embeddings,
+                    None,
+                    Reads::default(),
+                ))
             })
             .collect(),
     )

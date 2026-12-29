@@ -6,6 +6,7 @@ import {
 } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { tanstackApi } from '#/api'
+import { useIdempotentMutation } from '#/api/idempotency'
 import { useAccessToken } from '#/domain/identity/hooks/use-access-token'
 
 function invalidateSkills(client: QueryClient) {
@@ -33,7 +34,7 @@ export function useSkillCatalog(enabled = true): ReadonlyArray<string> {
 
 export function useCreateSkill() {
 	const client = useQueryClient()
-	return useMutation({
+	return useIdempotentMutation({
 		...tanstackApi.mutation('post', '/api/v1/skills').mutationOptions,
 		onSuccess: () => invalidateSkills(client),
 	})

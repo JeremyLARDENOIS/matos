@@ -1,6 +1,6 @@
 import type { Schemas } from '#/api/api.client'
 import { slugify } from '#/domain/agent-team/agent-identity'
-import { relativeAge } from '#/domain/dashboard/format'
+import { githubText } from '#/domain/routines/github'
 import {
 	defaultSchedule,
 	type ScheduleDraft,
@@ -10,6 +10,11 @@ import {
 } from '#/domain/routines/schedule'
 import type { SevTone } from '#/domain/sources/ui/kit'
 import { PRIORITY_LABEL } from '#/domain/tasks/model'
+import {
+	formatDateTimeWeekday,
+	formatDurationTrimmed,
+	relativeTime,
+} from '#/lib/format'
 
 export type Routine = Schemas.RoutineResponse
 export type RoutineRun = Schemas.RoutineRunResponse
@@ -86,6 +91,7 @@ export const ORIGIN_LABEL: Record<Schemas.RunOriginDto, string> = {
 	planning: 'Planning',
 	manual: 'Manuel',
 	webhook: 'Webhook',
+	github: 'GitHub',
 }
 
 const FALLBACK_TIMEZONES = [
@@ -250,11 +256,14 @@ export function filterRoutines(
 	)
 }
 
-/** Résumé des déclencheurs : plannings d'abord, puis webhook, sinon lancement manuel. */
+/** Résumé des déclencheurs dans leur ordre, sinon lancement manuel. */
 export function triggersSummary(routine: Routine): string {
-	const parts = routine.triggers.map((t) =>
-		t.kind === 'planning' && t.schedule ? scheduleText(t.schedule) : 'Webhook',
-	)
+	const parts = routine.triggers.map((t) => {
+		if (t.kind === 'planning' && t.schedule) return scheduleText(t.schedule)
+		if (t.kind === 'github' && t.github)
+			return `GitHub · ${githubText(t.github)}`
+		return 'Webhook'
+	})
 	return parts.length > 0 ? parts.join(' · ') : 'Manuelle'
 }
 
@@ -281,50 +290,18 @@ export function runOutcome(run: RoutineRun): RunOutcome {
 	}
 }
 
-function formatDuration(ms: number): string {
-	const seconds = Math.max(0, Math.round(ms / 1000))
-	if (seconds < 60) return `${seconds} s`
-	const minutes = Math.floor(seconds / 60)
-	if (minutes < 60) {
-		const rest = seconds % 60
-		return rest > 0
-			? `${minutes} min ${String(rest).padStart(2, '0')}`
-			: `${minutes} min`
-	}
-	const hours = Math.floor(minutes / 60)
-	const rest = minutes % 60
-	return rest > 0 ? `${hours} h ${String(rest).padStart(2, '0')}` : `${hours} h`
-}
-
 /** Durée de l'exécution de l'agent : « en cours » tant qu'elle n'est pas finie. */
 export function runDuration(run: RoutineRun): string {
 	if (!run.run_started_at) return '—'
 	if (!run.run_finished_at) return 'en cours'
 	const ms = Date.parse(run.run_finished_at) - Date.parse(run.run_started_at)
-	return Number.isNaN(ms) ? '—' : formatDuration(ms)
+	return Number.isNaN(ms) ? '—' : formatDurationTrimmed(ms)
 }
 
-/** « dans 3 h » pour une date future, « il y a 2 j » pour une date passée. */
-export function relativeTime(iso: string, now: number = Date.now()): string {
-	const delta = Date.parse(iso) - now
-	if (Number.isNaN(delta)) return ''
-	if (delta <= 0) return relativeAge(iso, now)
-	const minutes = Math.round(delta / 60_000)
-	if (minutes < 1) return "dans moins d'une minute"
-	if (minutes < 60) return `dans ${minutes} min`
-	const hours = Math.round(minutes / 60)
-	if (hours < 24) return `dans ${hours} h`
-	return `dans ${Math.round(hours / 24)} j`
-}
+export { relativeTime }
 
 export const formatDateTime = (iso: string): string =>
-	new Date(iso).toLocaleString('fr-FR', {
-		weekday: 'short',
-		day: 'numeric',
-		month: 'short',
-		hour: '2-digit',
-		minute: '2-digit',
-	})
+	formatDateTimeWeekday(iso)
 
 export function describeRoutineError(error: unknown): string {
 	const status = (error as { status?: number } | null)?.status
@@ -332,7 +309,8 @@ export function describeRoutineError(error: unknown): string {
 	if (status === 409) return 'Une routine porte déjà ce slug.'
 	if (status === 422)
 		return `Routine refusée${message ? ` : ${message}` : '.'} Vérifie le slug, le fuseau, le planning, l'agent et le projet.`
-	if (status === 403) return "Tu n'as pas le droit de modifier cette routine."
+	if (status === 403)
+		return 'Seuls le créateur de la routine et les administrateurs peuvent la modifier ou la lancer.'
 	if (status === 404) return "Cette routine n'existe plus."
 	return "L'opération a échoué. Réessaie."
 }

@@ -70,18 +70,25 @@ impl<E: Embedder> CardIndexer<E> {
     }
 
     async fn consume(&self) {
-        let envelopes = match self.bus.poll(Topic::Cards, CONSUMER_GROUP, BATCH).await {
-            Ok(envelopes) => envelopes,
+        let polled = match self.bus.poll(Topic::Cards, CONSUMER_GROUP, BATCH).await {
+            Ok(polled) => polled,
             Err(error) => {
                 tracing::warn!(%error, "polling cards failed");
                 return;
             }
         };
-        for (organization_id, card_id) in touched_cards(&envelopes) {
+        for (organization_id, card_id) in touched_cards(&polled.envelopes) {
             let (organization_id, card_id) = (OrganizationId(organization_id), CardId(card_id));
             if let Err(error) = self.index(organization_id, card_id).await {
                 tracing::warn!(%card_id, %error, "indexing a card failed");
             }
+        }
+        if let Err(error) = self
+            .bus
+            .commit(Topic::Cards, CONSUMER_GROUP, &polled.offsets)
+            .await
+        {
+            tracing::warn!(%error, "committing card offsets failed");
         }
     }
 
@@ -243,8 +250,11 @@ mod tests {
             model: ModelRef {
                 provider: ProviderKind::OpenAiCompatible,
                 model: "bge-m3".into(),
+                key: None,
             },
             access: None,
+            fallbacks: Vec::new(),
+            effort: None,
         }
     }
 

@@ -5,6 +5,10 @@ import {
 	useQueryClient,
 } from '@tanstack/react-query'
 import { tanstackApi } from '#/api'
+import { useIdempotentMutation } from '#/api/idempotency'
+
+export { useClients } from '#/domain/clients/hooks/use-clients'
+
 import { useAccessToken } from '#/domain/identity/hooks/use-access-token'
 
 function invalidatePath(client: QueryClient, path: string) {
@@ -25,14 +29,6 @@ export function useProjects(archived: boolean) {
 	})
 }
 
-export function useClients() {
-	const accessToken = useAccessToken()
-	return useQuery({
-		...tanstackApi.get('/api/v1/clients', { query: {} }).queryOptions,
-		enabled: Boolean(accessToken),
-	})
-}
-
 export function useProjectCards() {
 	const accessToken = useAccessToken()
 	return useQuery({
@@ -43,7 +39,7 @@ export function useProjectCards() {
 
 export function useCreateProject() {
 	const client = useQueryClient()
-	return useMutation({
+	return useIdempotentMutation({
 		...tanstackApi.mutation('post', '/api/v1/projects').mutationOptions,
 		onSuccess: () => invalidatePath(client, '/api/v1/projects'),
 	})

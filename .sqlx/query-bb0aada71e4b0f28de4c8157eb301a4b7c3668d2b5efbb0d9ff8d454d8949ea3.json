@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT provider, model, input_per_mtok_micros, output_per_mtok_micros\n            FROM model_prices\n            WHERE organization_id = $1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "provider",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "model",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "input_per_mtok_micros",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "output_per_mtok_micros",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "bb0aada71e4b0f28de4c8157eb301a4b7c3668d2b5efbb0d9ff8d454d8949ea3"
+}

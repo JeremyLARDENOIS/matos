@@ -76,12 +76,67 @@ impl CrewRepository for PgCrewRepository<'_> {
             r#"
             SELECT id, organization_id, slug, name, role, description, model, status, hue,
                    reports_to, archived, instructions, connector_grants, config, skills, paused, revision,
-                   created_by, created_at, updated_at, repository_grants
+                   created_by, created_at, updated_at, repository_grants, generalist
             FROM agents
             WHERE organization_id = $1 AND id = $2
             "#,
             organization_id.0,
             id.0,
+        )
+        .fetch_optional(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?
+        .map(CrewAgent::try_from)
+        .transpose()
+    }
+
+    async fn insert_generalist(&mut self, agent: &CrewAgent) -> Result<bool, CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query!(
+            r#"
+            INSERT INTO agents (
+                id, organization_id, slug, name, role, description, model, status, hue,
+                instructions, revision, created_by, created_at, updated_at, generalist
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, TRUE)
+            ON CONFLICT DO NOTHING
+            "#,
+            agent.id.0,
+            agent.organization_id.0,
+            agent.slug.as_str(),
+            agent.name,
+            agent.role,
+            agent.description,
+            agent.model,
+            agent.status.as_str(),
+            agent.hue.get(),
+            agent.instructions,
+            agent.revision,
+            agent.created_by,
+            agent.created_at,
+            agent.updated_at,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map(|inserted| inserted.rows_affected() == 1)
+        .map_err(map_sqlx_error)
+    }
+
+    async fn find_generalist(
+        &mut self,
+        organization_id: OrganizationId,
+    ) -> Result<Option<CrewAgent>, CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query_as!(
+            AgentRow,
+            r#"
+            SELECT id, organization_id, slug, name, role, description, model, status, hue,
+                   reports_to, archived, instructions, connector_grants, config, skills, paused, revision,
+                   created_by, created_at, updated_at, repository_grants, generalist
+            FROM agents
+            WHERE organization_id = $1 AND generalist
+            "#,
+            organization_id.0,
         )
         .fetch_optional(&mut ***tx)
         .await
@@ -141,7 +196,7 @@ impl CrewRepository for PgCrewRepository<'_> {
             r#"
             SELECT id, organization_id, slug, name, role, description, model, status, hue,
                    reports_to, archived, instructions, connector_grants, config, skills, paused, revision,
-                   created_by, created_at, updated_at, repository_grants
+                   created_by, created_at, updated_at, repository_grants, generalist
             FROM agents
             WHERE organization_id = $1 AND ($2::bool IS NULL OR archived = $2)
             ORDER BY lower(name), id
@@ -300,6 +355,7 @@ struct AgentRow {
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
     repository_grants: Vec<String>,
+    generalist: bool,
 }
 
 impl TryFrom<AgentRow> for CrewAgent {
@@ -326,6 +382,7 @@ impl TryFrom<AgentRow> for CrewAgent {
             config: AgentConfig::try_from(row.config).map_err(stored)?,
             skills: Skills::try_from(row.skills).map_err(stored)?,
             paused: row.paused,
+            generalist: row.generalist,
             revision: row.revision,
             created_by: row.created_by,
             created_at: row.created_at,

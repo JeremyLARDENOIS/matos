@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE diff_notes\n            SET body = $3, start_line = $4, end_line = $5, status = $6, updated_at = $7,\n                sent_at = $8, resolved_at = $9\n            WHERE organization_id = $1 AND id = $2\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Int4",
+        "Int4",
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "738aeaedfab75ce6db21897bc934c6ba1f6925db886640f332b791e51a0b6c20"
+}

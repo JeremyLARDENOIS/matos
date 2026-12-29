@@ -4,13 +4,15 @@ use matos_common::CoreError;
 use uuid::Uuid;
 
 use super::{
-    Actor, ActorKind, ActorRef, AuditEntry, AuditFilter, AuditPage, actor_of, crew_slug,
+    Actor, ActorKind, ActorRef, AuditEntry, AuditFilter, AuditPage, AuditSummary, actor_of,
+    crew_slug,
     ports::{AuditRepository, NamedAgent},
     severity, summary, uuid_in,
 };
 use crate::domain::authorization::{
     AccessRequest, Action, ResourceKind, Subject, ports::Authorizer, require,
 };
+use crate::domain::cost::Period;
 
 pub struct AuditService<'a, R, A> {
     events: R,
@@ -112,6 +114,20 @@ impl<'a, R: AuditRepository, A: Authorizer> AuditService<'a, R, A> {
             items,
             next_cursor: next_cursor.flatten(),
         })
+    }
+
+    pub async fn summary(
+        mut self,
+        subject: Subject,
+        period: Period,
+    ) -> Result<AuditSummary, CoreError> {
+        let organization_id = subject.organization_id;
+        require(
+            self.authorizer,
+            AccessRequest::new(subject, Action::AuditRead, ResourceKind::Audit, None),
+        )
+        .await?;
+        self.events.summary(organization_id, &period).await
     }
 
     async fn names(

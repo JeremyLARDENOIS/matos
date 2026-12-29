@@ -138,6 +138,7 @@ impl MatosUseCase {
         let command = StartAgentRun {
             expected_version: card.version,
             allow_writes: source.task.allow_writes,
+            model: None,
         };
         let started = if arguments.repositories.is_empty() {
             self.start_subtask_run(delegating, card.id, command)

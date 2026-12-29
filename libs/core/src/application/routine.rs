@@ -8,11 +8,11 @@ use crate::domain::{
     authorization::Subject,
     card::service::CreateTask,
     routine::{
-        IssuedTrigger, Routine, RoutineListing, RoutineRun, RoutineRunView, Trigger,
+        IssuedTrigger, Routine, RoutineListing, RoutineRun, RoutineRunView, Trigger, github,
         ports::RoutineRepository,
         service::{
-            AddTrigger, CreateRoutine, Job, JobOutcome, RoutineRunService, RoutineScheduler,
-            RoutineService, Triggered, UpdateRoutine, UpdateTrigger,
+            AddTrigger, CreateRoutine, Job, JobOutcome, RoutineHookRefusal, RoutineRunService,
+            RoutineScheduler, RoutineService, Triggered, UpdateRoutine, UpdateTrigger,
         },
     },
 };
@@ -175,13 +175,17 @@ impl MatosUseCase {
 
     /// The public hook: the token alone designates the routine and trigger.
     /// Returns the passage, or the queued or skipped one when `if_open` held it.
-    pub async fn receive_routine_hook(&self, token: &str) -> Result<RoutineRun, CoreError> {
+    pub async fn receive_routine_hook(
+        &self,
+        token: &str,
+    ) -> Result<Result<RoutineRun, RoutineHookRefusal>, CoreError> {
         match self.store_hook(token).await? {
-            Triggered::Run(job) => self.run_routine_job(*job).await,
-            Triggered::Held(Some(run)) => Ok(run),
-            Triggered::Held(None) => Err(CoreError::Internal(
+            Ok(Triggered::Run(job)) => Ok(Ok(self.run_routine_job(*job).await?)),
+            Ok(Triggered::Held(Some(run))) => Ok(Ok(run)),
+            Ok(Triggered::Held(None)) => Err(CoreError::Internal(
                 "a held routine passage has no record".into(),
             )),
+            Err(refusal) => Ok(Err(refusal)),
         }
     }
 
@@ -218,7 +222,10 @@ impl MatosUseCase {
     }
 
     #[transactional(routine, routine_run, emitter, authz)]
-    async fn store_hook(&self, token: &str) -> Result<Triggered, CoreError> {
+    async fn store_hook(
+        &self,
+        token: &str,
+    ) -> Result<Result<Triggered, RoutineHookRefusal>, CoreError> {
         let (routine, trigger): (Routine, Trigger) =
             RoutineService::new(routine_repository.clone(), authz)
                 .by_token(token)
@@ -231,8 +238,17 @@ impl MatosUseCase {
     /// Creates the card on behalf of the routine's creator, then starts the
     /// agent's run exactly as `start_agent_run` does. A refused run keeps the
     /// card and records why.
-    async fn run_routine_job(&self, job: Job) -> Result<RoutineRun, CoreError> {
+    pub(super) async fn run_routine_job(&self, job: Job) -> Result<RoutineRun, CoreError> {
         let routine = &job.routine;
+        let title = routine.card_title(job.run.scheduled_for);
+        let (title, description, repositories) = match job.signal.as_deref() {
+            Some(signal) => (
+                github::card_title(&title, routine.title_template.as_str(), signal),
+                github::card_description(&routine.prompt, signal),
+                vec![signal.repository.to_string()],
+            ),
+            None => (title, routine.prompt.clone(), Vec::new()),
+        };
         let subject = Subject {
             id: routine.created_by.clone(),
             organization_id: routine.organization_id,
@@ -243,14 +259,15 @@ impl MatosUseCase {
             .create_task(
                 subject.clone(),
                 CreateTask {
-                    title: routine.card_title(job.run.scheduled_for),
-                    description: routine.prompt.clone(),
+                    title,
+                    description,
                     priority: routine.priority,
                     client: None,
                     project: routine.project_id,
                     assignee_agent: Some(routine.agent_id),
                     parent: None,
-                    repositories: Vec::new(),
+                    repositories,
+                    model: None,
                     attachment_ids: Vec::new(),
                 },
             )
@@ -265,6 +282,7 @@ impl MatosUseCase {
                         StartAgentRun {
                             expected_version: card.version,
                             allow_writes: routine.allow_writes,
+                            model: None,
                         },
                     )
                     .await;

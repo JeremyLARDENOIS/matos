@@ -1,0 +1,132 @@
+name: Executor
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - deploy/executor/**
+      - libs/runner-kube/**
+      - .github/workflows/executor.yaml
+  pull_request:
+    paths:
+      - deploy/executor/**
+      - libs/runner-kube/**
+      - .github/workflows/executor.yaml
+
+concurrency:
+  group: executor-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  SQLX_OFFLINE: "true"
+  RUST_TOOLCHAIN: "1.97.1"
+  K3D_VERSION: v5.9.0
+  K3D_SHA256: 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0
+
+jobs:
+  shell:
+    name: shell (tests, shellcheck)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Install the tools the scripts need
+        run: |
+          missing=()
+          for tool in jq curl git node shellcheck; do
+            command -v "$tool" >/dev/null || missing+=("$tool")
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "installing: ${missing[*]}"
+            sudo apt-get update
+            for tool in "${missing[@]}"; do
+              [ "$tool" = node ] && tool=nodejs
+              sudo apt-get install -y --no-install-recommends "$tool"
+            done
+          fi
+          git config --global user.email ci@example.invalid
+          git config --global user.name ci
+      - name: Run the shell tests
+        working-directory: deploy/executor
+        run: |
+          failed=()
+          for suite in ./*_test.sh; do
+            echo "::group::$suite"
+            bash "$suite" || failed+=("$suite")
+            echo "::endgroup::"
+          done
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "failed suites: ${failed[*]}" >&2
+            exit 1
+          fi
+      - name: Shellcheck
+        run: |
+          (cd deploy/executor && shellcheck -x -S warning ./*.sh)
+          shellcheck -x -S warning scripts/*.sh
+
+  isolation:
+    name: isolation (k3d, NetworkPolicy)
+    runs-on: ubuntu-24.04
+    needs: shell
+    timeout-minutes: 40
+    env:
+      REQUIRE_KUBE: "1"
+      KUBE_TEST_NAMESPACE: matos-tasks
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Install k3d
+        run: |
+          curl -fsSL -o /tmp/k3d "https://github.com/k3d-io/k3d/releases/download/${K3D_VERSION}/k3d-linux-amd64"
+          echo "${K3D_SHA256}  /tmp/k3d" | sha256sum -c -
+          sudo install -m 0755 /tmp/k3d /usr/local/bin/k3d
+      - name: Create a cluster that enforces NetworkPolicy
+        run: |
+          k3d cluster create matos-ci --wait --timeout 300s
+          kubectl wait --for=condition=Ready nodes --all --timeout=180s
+      - name: Check that a NetworkPolicy is enforced
+        run: |
+          kubectl create namespace netpol-check
+          kubectl -n netpol-check run server --image=busybox:1.37 --labels=app=server --port=8080 \
+            --command -- sh -c 'mkdir -p /www && echo ok >/www/index.html && httpd -f -p 8080 -h /www'
+          kubectl -n netpol-check wait --for=condition=Ready pod/server --timeout=120s
+          server_ip="$(kubectl -n netpol-check get pod server -o jsonpath='{.status.podIP}')"
+          probe() {
+            kubectl -n netpol-check run "probe-$1" --rm -i --restart=Never --image=busybox:1.37 \
+              --command -- wget -q -T 5 -O - "http://${server_ip}:8080/" >/dev/null 2>&1
+          }
+          probe before || { echo "the server is unreachable before the policy" >&2; exit 1; }
+          kubectl -n netpol-check apply -f - <<'POLICY'
+          apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata:
+            name: deny-ingress
+          spec:
+            podSelector:
+              matchLabels:
+                app: server
+            policyTypes: [Ingress]
+          POLICY
+          for attempt in 1 2 3 4 5 6; do
+            sleep 10
+            probe "after-$attempt" || exit 0
+          done
+          echo "the NetworkPolicy is not enforced by this cluster" >&2
+          exit 1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: Install protoc (LanceDB build dependency)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: isolation
+      - name: Run the Kubernetes runner tests
+        run: cargo test -p matos-runner-kube --locked --test kube
+      - name: Cluster state on failure
+        if: failure()
+        run: |
+          kubectl get pods,jobs,networkpolicies -A || true
+          kubectl -n matos-tasks describe pods || true

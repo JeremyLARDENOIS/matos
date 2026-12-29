@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use matos_common::{ConversationId, CoreError, OrganizationId};
 
-use super::{Conversation, Message, MessageContent, MessageRole, MessageStatus};
+use super::{Conversation, ConversationCost, Message, MessageContent, MessageRole, MessageStatus};
 
 #[cfg_attr(any(test, feature = "mock"), mockall::automock)]
 pub trait ConversationRepository: Send {
@@ -38,6 +38,11 @@ pub trait ConversationRepository: Send {
         now: DateTime<Utc>,
         lease_secs: i64,
     ) -> impl Future<Output = Result<bool, CoreError>> + Send;
+
+    fn record_cost(
+        &mut self,
+        cost: &ConversationCost,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
 
     /// Frees the turn slot only if it is still the one `leased_at` took: a
     /// turn whose lease expired and was taken over must not free the new one.

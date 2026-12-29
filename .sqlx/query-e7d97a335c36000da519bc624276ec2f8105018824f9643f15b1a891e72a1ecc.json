@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE routine_runs SET reply_claimed_at = $1\n            WHERE id IN (\n                SELECT rr.id\n                FROM routine_runs rr\n                JOIN routine_triggers t ON t.id = rr.trigger_id\n                LEFT JOIN runs r ON r.id = rr.run_id\n                WHERE rr.origin = 'github' AND rr.status = 'created' AND rr.replied_at IS NULL\n                  AND rr.card_id IS NOT NULL AND rr.subject IS NOT NULL\n                  AND rr.started_at > $3 AND rr.reply_attempts < $4\n                  AND (rr.reply_claimed_at IS NULL OR rr.reply_claimed_at < $2)\n                  AND t.kind = 'github'\n                  AND COALESCE((t.github_config ->> 'reply')::boolean, FALSE)\n                  AND (rr.run_id IS NULL OR r.status IN ('succeeded', 'failed', 'cancelled'))\n                ORDER BY rr.started_at, rr.id\n                LIMIT $5\n                FOR UPDATE OF rr SKIP LOCKED\n            )\n            RETURNING id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz",
+        "Int2",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e7d97a335c36000da519bc624276ec2f8105018824f9643f15b1a891e72a1ecc"
+}

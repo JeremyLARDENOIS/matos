@@ -7,7 +7,10 @@ use matos_common::{AgentId, CardId, OrganizationId};
 use matos_core::{
     MatosUseCase, Organization, OrganizationSlug,
     domain::{
-        agent::SecretToken, authorization::Subject, card::service::CreateCard,
+        agent::SecretToken,
+        agent_task::{AgentRunError, AgentRunRefusal, StartAgentRun},
+        authorization::Subject,
+        card::service::CreateCard,
         crew::service::CreateAgent,
     },
     infrastructure::postgres,
@@ -105,6 +108,8 @@ async fn fixture(who: Who) -> Option<Fixture> {
                 Who::Member => vec![],
                 Who::Admin | Who::Agent => vec!["matos-admin".into()],
             },
+            scopes: vec![],
+            expires_at: None,
         },
         organization: organization.clone(),
         token: SecretToken::new("user-token"),
@@ -163,7 +168,10 @@ impl Fixture {
     async fn agent(&self, slug: &str, name: &str) -> AgentId {
         self.usecase
             .create_crew_agent(
-                self.human(),
+                Subject {
+                    is_admin: true,
+                    ..self.human()
+                },
                 CreateAgent {
                     slug: slug.into(),
                     name: name.into(),
@@ -224,7 +232,7 @@ impl Fixture {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO run_steps (id, run_id, organization_id, seq, kind, status, attempt, cost_micros, started_at) VALUES ($1, $2, $3, 0, 'agent_task', 'succeeded', 1, $4, now())",
+            "INSERT INTO run_steps (id, run_id, organization_id, seq, kind, status, attempt, cost_micros, started_at) VALUES ($1, $2, $3, 0, 'agent_task', 'succeeded', 1, $4, now() - interval '1 minute')",
         )
         .bind(Uuid::now_v7())
         .bind(run_id)
@@ -391,6 +399,68 @@ async fn an_agent_reads_no_log_and_no_budget() {
 }
 
 #[tokio::test]
+async fn a_spent_monthly_budget_refuses_a_new_run_of_the_agent() {
+    let Some(fixture) = fixture(Who::Admin).await else {
+        return;
+    };
+    let story = fixture.story(3_000_000).await;
+    let version: i32 = sqlx::query_scalar(
+        "UPDATE cards SET assignee_agent_id = $1 WHERE id = $2 RETURNING version",
+    )
+    .bind(story.agent_id.0)
+    .bind(story.card_id.0)
+    .fetch_one(&fixture.pool)
+    .await
+    .unwrap();
+    let refusal_under = async |budgets: Value| {
+        let (status, saved) = fixture.put("/api/v1/budgets", budgets).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        let started = fixture
+            .usecase
+            .start_agent_run(
+                fixture.human(),
+                story.card_id,
+                StartAgentRun {
+                    expected_version: version,
+                    allow_writes: false,
+                    model: None,
+                },
+            )
+            .await;
+        match started {
+            Err(AgentRunError::Refused(refusal)) => refusal,
+            other => panic!("the run was not refused: {other:?}"),
+        }
+    };
+
+    let by_the_agent = refusal_under(json!({
+        "organization": null,
+        "agents": [{"agent_id": story.agent_id.0, "monthly_limit_cents": 250}],
+    }))
+    .await;
+    let by_the_organization = refusal_under(json!({
+        "organization": {"monthly_limit_cents": 300},
+        "agents": [],
+    }))
+    .await;
+    let with_room = refusal_under(json!({
+        "organization": {"monthly_limit_cents": 301},
+        "agents": [{"agent_id": story.agent_id.0, "monthly_limit_cents": 301}],
+    }))
+    .await;
+
+    assert_eq!(
+        by_the_agent,
+        AgentRunRefusal::BudgetSpent("agent Iris".into())
+    );
+    assert_eq!(
+        by_the_organization,
+        AgentRunRefusal::BudgetSpent("the organization".into())
+    );
+    assert!(!matches!(with_room, AgentRunRefusal::BudgetSpent(_)));
+}
+
+#[tokio::test]
 async fn an_admin_sets_budgets_and_the_month_spend_is_measured_against_them() {
     let Some(fixture) = fixture(Who::Admin).await else {
         return;
@@ -481,6 +551,71 @@ async fn invalid_budgets_are_refused_and_change_nothing() {
     assert!(list["items"].as_array().unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn spec_117_an_admin_sets_a_member_budget_measured_on_that_members_spend() {
+    let Some(fixture) = fixture(Who::Admin).await else {
+        return;
+    };
+    fixture.story(3_000_000).await;
+
+    let (status, saved) = fixture
+        .put(
+            "/api/v1/budgets",
+            json!({
+                "organization": {"monthly_limit_cents": 40000},
+                "members": [{"member_subject": USER, "monthly_limit_cents": 250}],
+            }),
+        )
+        .await;
+
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let items = saved["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["scope"], "organization");
+    assert_eq!(items[0]["member_subject"], serde_json::Value::Null);
+    assert_eq!(items[1]["scope"], "member");
+    assert_eq!(items[1]["member_subject"], USER);
+    assert_eq!(items[1]["member_name"], "Alice Martin");
+    assert_eq!(items[1]["agent_id"], serde_json::Value::Null);
+    assert_eq!(items[1]["spent_micros"], 3_000_000);
+    assert_eq!(items[1]["percent"], 120);
+    assert_eq!(items[1]["exceeded"], true);
+    assert_eq!(items[0]["percent"], 0);
+}
+
+#[tokio::test]
+async fn spec_117_a_member_budget_names_a_member_of_the_organization_once() {
+    let Some(fixture) = fixture(Who::Admin).await else {
+        return;
+    };
+    let (status, _) = fixture
+        .put(
+            "/api/v1/budgets",
+            json!({"members": [{"member_subject": "stranger", "monthly_limit_cents": 100}]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = fixture
+        .put(
+            "/api/v1/budgets",
+            json!({"members": [
+                {"member_subject": USER, "monthly_limit_cents": 100},
+                {"member_subject": USER, "monthly_limit_cents": 200},
+            ]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = fixture
+        .put(
+            "/api/v1/budgets",
+            json!({"members": [{"member_subject": USER, "monthly_limit_cents": 0}]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (_, list) = fixture.get("/api/v1/budgets").await;
+    assert!(list["items"].as_array().unwrap().is_empty());
+}
+
 async fn fixture_agent_elsewhere() -> Option<AgentId> {
     let other = fixture(Who::Admin).await?;
     Some(other.agent("iris", "Iris").await)
@@ -502,7 +637,7 @@ async fn a_member_reads_budgets_but_only_an_admin_sets_them() {
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
-const COST_ROUTES: [&str; 5] = ["projects", "agents", "tasks", "users", "days"];
+const COST_ROUTES: [&str; 6] = ["projects", "agents", "tasks", "users", "models", "days"];
 
 #[tokio::test]
 async fn costs_require_a_human_member() {
@@ -649,6 +784,163 @@ async fn costs_are_narrowed_by_agent_and_task() {
 }
 
 #[tokio::test]
+async fn model_costs_sum_to_the_user_costs() {
+    let Some(fixture) = fixture(Who::Member).await else {
+        return;
+    };
+    fixture.story(1_500).await;
+    sqlx::query("UPDATE run_steps SET model = 'm1', started_at = started_at - interval '1 hour' WHERE organization_id = $1")
+        .bind(fixture.organization.id.0)
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+
+    let (status, models) = fixture.get("/api/v1/analytics/costs/models").await;
+    let (_, users) = fixture.get("/api/v1/analytics/costs/users").await;
+
+    assert_eq!(status, StatusCode::OK, "{models}");
+    let rows = models["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["model"], "m1");
+    assert_eq!(rows[0]["cost_micros"], 1_500);
+    assert_eq!(models["total"], users["total"]);
+}
+
+#[tokio::test]
+async fn the_audit_summary_requires_a_human_member() {
+    let Some(fixture) = fixture(Who::Agent).await else {
+        return;
+    };
+    let (status, _) = fixture.get("/api/v1/audit/summary").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn the_audit_summary_rejects_an_empty_window() {
+    let Some(fixture) = fixture(Who::Member).await else {
+        return;
+    };
+    let (status, _) = fixture
+        .get("/api/v1/audit/summary?from=2026-11-02T00:00:00Z&to=2026-11-01T00:00:00Z")
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn the_audit_summary_counts_the_last_fourteen_days_of_the_organization() {
+    let Some(fixture) = fixture(Who::Member).await else {
+        return;
+    };
+    fixture.story(10).await;
+    let org = fixture.organization.id.0;
+    sqlx::query(
+        "UPDATE runs SET created_at = created_at - interval '1 hour' WHERE organization_id = $1",
+    )
+    .bind(org)
+    .execute(&fixture.pool)
+    .await
+    .unwrap();
+    let other = Uuid::now_v7();
+    let events = [
+        (org, "approval.decided", json!({"status": "rejected"}), 3),
+        (org, "approval.decided", json!({"status": "approved"}), 3),
+        (org, "approval.decided", json!({"status": "approved"}), 20),
+        (org, "approval.requested", json!({}), 1),
+        (other, "approval.decided", json!({"status": "rejected"}), 1),
+    ];
+    for (organization, kind, payload, days_ago) in events {
+        sqlx::query(
+            "INSERT INTO outbox_events (id, organization_id, topic, kind, partition_key, envelope, created_at, published_at)
+             VALUES ($1, $2, 'approvals', $3, $4, $5, now() - make_interval(days => $6), now())",
+        )
+        .bind(Uuid::now_v7())
+        .bind(organization)
+        .bind(kind)
+        .bind(Uuid::now_v7())
+        .bind(full_envelope(organization, "approvals", kind, payload, chrono::Utc::now()))
+        .bind(days_ago)
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    }
+
+    let (status, summary) = fixture.get("/api/v1/audit/summary").await;
+
+    assert_eq!(status, StatusCode::OK, "{summary}");
+    assert_eq!(summary["approvals_decided"], 2);
+    assert_eq!(summary["approvals_rejected"], 1);
+    assert_eq!(summary["approvals_pending_created"], 1);
+    assert_eq!(summary["runs_total"], 1);
+    assert_eq!(summary["runs_read_only"], 1);
+}
+
+#[tokio::test]
+async fn card_flow_requires_a_human_member() {
+    let Some(fixture) = fixture(Who::Agent).await else {
+        return;
+    };
+    let (status, _) = fixture.get("/api/v1/analytics/cards").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn card_flow_rejects_an_empty_window() {
+    let Some(fixture) = fixture(Who::Member).await else {
+        return;
+    };
+    let (status, _) = fixture
+        .get("/api/v1/analytics/cards?from=2026-11-02T00:00:00Z&to=2026-11-01T00:00:00Z")
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn card_flow_counts_the_cards_of_the_organization_only() {
+    let Some(fixture) = fixture(Who::Member).await else {
+        return;
+    };
+    let org = fixture.organization.id.0;
+    let other = Uuid::now_v7();
+    let events = [
+        (org, "card.proposed", json!({})),
+        (org, "card.moved", json!({"from": "proposed", "to": "todo"})),
+        (org, "card.moved", json!({"from": "todo", "to": "done"})),
+        (other, "card.proposed", json!({})),
+        (other, "card.moved", json!({"from": "todo", "to": "done"})),
+    ];
+    let card = Uuid::now_v7();
+    for (organization, kind, mut payload) in events {
+        payload["card_id"] = json!(if organization == org {
+            card
+        } else {
+            Uuid::now_v7()
+        });
+        sqlx::query(
+            "INSERT INTO outbox_events (id, organization_id, topic, kind, partition_key, envelope, created_at, published_at)
+             VALUES ($1, $2, 'cards', $3, $4, $5, now() - interval '1 hour', now())",
+        )
+        .bind(Uuid::now_v7())
+        .bind(organization)
+        .bind(kind)
+        .bind(card)
+        .bind(full_envelope(organization, "cards", kind, payload, chrono::Utc::now()))
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+    }
+
+    let (status, flow) = fixture.get("/api/v1/analytics/cards").await;
+
+    assert_eq!(status, StatusCode::OK, "{flow}");
+    assert_eq!(flow["finished"], 1);
+    assert_eq!(flow["finished_first_time"], 1);
+    assert_eq!(flow["proposed"], 1);
+    assert_eq!(flow["proposed_validated"], 1);
+    assert_eq!(flow["proposed_rejected"], 0);
+    assert!(flow["decision_delay_median_seconds"].is_i64());
+}
+
+#[tokio::test]
 async fn day_costs_return_the_daily_spend() {
     let Some(fixture) = fixture(Who::Member).await else {
         return;
@@ -663,4 +955,133 @@ async fn day_costs_return_the_daily_spend() {
     assert!(rows[0]["day"].as_str().unwrap().len() == 10);
     assert_eq!(rows[0]["cost_micros"], 1_500);
     assert_eq!(report["total"]["cost_micros"], 1_500);
+}
+
+#[tokio::test]
+async fn spec_budget_6_a_member_asking_for_an_override_gets_403_and_the_decision_is_audited() {
+    let Some(fixture) = fixture(Who::Member).await else {
+        return;
+    };
+    let budget_id = Uuid::now_v7();
+    sqlx::query("INSERT INTO budgets (id, organization_id, monthly_limit_cents, updated_by, updated_at) VALUES ($1, $2, 100, 'admin-1', now())")
+        .bind(budget_id)
+        .bind(fixture.organization.id.0)
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+
+    let (status, _) = fixture
+        .call(
+            Method::POST,
+            &format!("/api/v1/budgets/{budget_id}/overrides"),
+            Some(json!({ "extra_cents": 100, "reason": "launch" })),
+        )
+        .await;
+
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM authorization_decisions WHERE organization_id = $1 AND action = 'budget.manage' AND subject = $2 AND NOT allowed",
+    )
+    .bind(fixture.organization.id.0)
+    .bind(USER)
+    .fetch_one(&fixture.pool)
+    .await
+    .unwrap();
+    assert_eq!(audited, 1);
+    let overrides: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM budget_overrides WHERE budget_id = $1")
+            .bind(budget_id)
+            .fetch_one(&fixture.pool)
+            .await
+            .unwrap();
+    assert_eq!(overrides, 0);
+}
+
+#[tokio::test]
+async fn an_admin_grants_an_override_and_the_budgets_show_it() {
+    let Some(fixture) = fixture(Who::Admin).await else {
+        return;
+    };
+    let (status, saved) = fixture
+        .put(
+            "/api/v1/budgets",
+            json!({ "organization": { "monthly_limit_cents": 100 } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let budget_id = saved["items"][0]["id"].as_str().unwrap().to_owned();
+
+    let (status, granted) = fixture
+        .call(
+            Method::POST,
+            &format!("/api/v1/budgets/{budget_id}/overrides"),
+            Some(json!({ "extra_cents": 250, "reason": "  launch week  " })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(granted["extra_cents"], 250);
+    assert_eq!(granted["reason"], "launch week");
+    assert_eq!(granted["granted_by"], USER);
+    assert_eq!(granted["resumed_run_ids"], json!([]));
+
+    let (status, listed) = fixture.get("/api/v1/budgets").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listed["items"][0]["override_cents"], 250);
+    assert_eq!(listed["overrides"][0]["reason"], "launch week");
+    assert_eq!(listed["reserved_micros"], 0);
+
+    let (status, _) = fixture
+        .call(
+            Method::POST,
+            &format!("/api/v1/budgets/{budget_id}/overrides"),
+            Some(json!({ "extra_cents": 0, "reason": "none" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = fixture
+        .call(
+            Method::POST,
+            &format!("/api/v1/budgets/{}/overrides", Uuid::now_v7()),
+            Some(json!({ "extra_cents": 5, "reason": "ghost" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+fn full_envelope(
+    organization: Uuid,
+    topic: &str,
+    kind: &str,
+    payload: serde_json::Value,
+    at: chrono::DateTime<chrono::Utc>,
+) -> serde_json::Value {
+    let mut payload = payload;
+    if let Some(fields) = payload.as_object_mut() {
+        let defaults = [
+            ("organization_id", serde_json::json!(organization)),
+            ("approval_id", serde_json::json!(Uuid::now_v7())),
+            ("card_id", serde_json::Value::Null),
+            ("run_id", serde_json::Value::Null),
+            ("version", serde_json::json!(1)),
+            ("decided_by", serde_json::json!("u")),
+            ("kind", serde_json::json!("tool_call")),
+            ("requested_by_agent_id", serde_json::Value::Null),
+            ("author", serde_json::json!({"subject": "u", "actor": null})),
+            ("title", serde_json::json!("t")),
+            ("transcript_id", serde_json::Value::Null),
+        ];
+        for (key, value) in defaults {
+            fields.entry(key).or_insert(value);
+        }
+    }
+    serde_json::json!({
+        "id": Uuid::now_v7(),
+        "kind": kind,
+        "topic": topic,
+        "organization_id": organization,
+        "partition_key": Uuid::now_v7(),
+        "occurred_at": at,
+        "traceparent": null,
+        "payload": payload,
+    })
 }

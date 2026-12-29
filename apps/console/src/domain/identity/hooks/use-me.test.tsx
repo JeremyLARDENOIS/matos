@@ -59,6 +59,22 @@ describe('useMe', () => {
 		expect(new Headers(init.headers).get('Authorization')).toBe('Bearer tok')
 	})
 
+	it('has no data when a web page answers in place of the API', async () => {
+		setAuth({ accessToken: 'tok', isAuthenticated: true })
+		fetchMock.mockResolvedValue(
+			new Response('<!DOCTYPE html>', {
+				status: 200,
+				headers: { 'Content-Type': 'text/html' },
+			}),
+		)
+
+		const { result } = renderHook(() => useMe(), { wrapper })
+
+		await waitFor(() => expect(fetchMock).toHaveBeenCalled())
+		await waitFor(() => expect(result.current.failureCount).toBe(1))
+		expect(result.current.data).toBeUndefined()
+	})
+
 	it('fetches once the token appears', async () => {
 		const { result } = renderHook(() => useMe(), { wrapper })
 

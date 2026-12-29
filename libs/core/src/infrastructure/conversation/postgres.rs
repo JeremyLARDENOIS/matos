@@ -6,7 +6,7 @@ use sqlx::types::Json;
 use super::model::{ConversationRow, MessageRow, stored_counter};
 use crate::{
     domain::conversation::{
-        Conversation, Message, MessageContent, MessageRole, MessageStatus,
+        Conversation, ConversationCost, Message, MessageContent, MessageRole, MessageStatus,
         ports::{ConversationRepository, MessageRepository},
     },
     infrastructure::postgres::{SharedTx, map_sqlx_error},
@@ -32,9 +32,10 @@ impl ConversationRepository for PgConversationRepository<'_> {
             r#"
             INSERT INTO conversations (
                 id, organization_id, owner_subject, title, model,
-                input_tokens, output_tokens, cost_micros, created_at, updated_at, archived_at
+                input_tokens, output_tokens, cost_micros, created_at, updated_at, archived_at,
+                repositories
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
             "#,
             conversation.id.0,
             conversation.organization_id.0,
@@ -48,6 +49,7 @@ impl ConversationRepository for PgConversationRepository<'_> {
             conversation.created_at,
             conversation.updated_at,
             conversation.archived_at,
+            conversation.repositories.as_slice(),
         )
         .execute(&mut ***tx)
         .await
@@ -67,6 +69,7 @@ impl ConversationRepository for PgConversationRepository<'_> {
             r#"
             SELECT id, organization_id, owner_subject, title,
                    model AS "model: Json<crate::domain::provider::ModelRef>",
+                   repositories,
                    input_tokens, output_tokens, cost_micros, created_at, updated_at, archived_at
             FROM conversations
             WHERE organization_id = $1 AND owner_subject = $2 AND id = $3
@@ -93,6 +96,7 @@ impl ConversationRepository for PgConversationRepository<'_> {
             r#"
             SELECT id, organization_id, owner_subject, title,
                    model AS "model: Json<crate::domain::provider::ModelRef>",
+                   repositories,
                    input_tokens, output_tokens, cost_micros, created_at, updated_at, archived_at
             FROM conversations
             WHERE organization_id = $1 AND owner_subject = $2 AND archived_at IS NULL
@@ -118,7 +122,8 @@ impl ConversationRepository for PgConversationRepository<'_> {
             r#"
             UPDATE conversations
             SET title = $3, model = $4, input_tokens = $5, output_tokens = $6,
-                cost_micros = $7, updated_at = $8, archived_at = $9
+                cost_micros = $7, updated_at = $8, archived_at = $9,
+                repositories = $10
             WHERE organization_id = $1 AND id = $2
             "#,
             conversation.organization_id.0,
@@ -131,6 +136,7 @@ impl ConversationRepository for PgConversationRepository<'_> {
             conversation.cost_micros,
             conversation.updated_at,
             conversation.archived_at,
+            conversation.repositories.as_slice(),
         )
         .execute(&mut ***tx)
         .await
@@ -164,6 +170,32 @@ impl ConversationRepository for PgConversationRepository<'_> {
         .await
         .map_err(map_sqlx_error)?;
         Ok(taken.rows_affected() == 1)
+    }
+
+    async fn record_cost(&mut self, cost: &ConversationCost) -> Result<(), CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query!(
+            r#"
+            INSERT INTO conversation_costs (
+                id, organization_id, conversation_id, owner_subject, model,
+                input_tokens, output_tokens, cost_micros, created_at
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            "#,
+            cost.id,
+            cost.organization_id.0,
+            cost.conversation_id.0,
+            cost.owner_subject,
+            cost.model,
+            cost.input_tokens,
+            cost.output_tokens,
+            cost.cost_micros,
+            cost.created_at,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map(|_| ())
+        .map_err(map_sqlx_error)
     }
 
     async fn end_turn(

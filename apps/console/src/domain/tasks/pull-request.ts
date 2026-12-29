@@ -26,3 +26,15 @@ export function pullRequestLinks(body: string): PullRequestLink[] {
 export function pullRequestLink(body: string): PullRequestLink | null {
 	return pullRequestLinks(body)[0] ?? null
 }
+
+/** La dernière pull request que Matos ou un agent cite sur la tâche. */
+export function cardPullRequest(
+	comments: ReadonlyArray<{ author_actor?: string | null; body: string }>,
+): PullRequestLink | null {
+	return (
+		comments
+			.filter((comment) => Boolean(comment.author_actor))
+			.flatMap((comment) => pullRequestLinks(comment.body))
+			.at(-1) ?? null
+	)
+}

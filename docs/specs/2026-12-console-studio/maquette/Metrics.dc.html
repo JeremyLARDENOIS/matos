@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Matos — Métriques</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#FAFAF9}
+a{color:#2B47D1;text-decoration:none}a:hover{color:#16181D}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #FAFAF9; color: #16181D; font-family: Inter, system-ui, sans-serif; letter-spacing: -0.01em; display: flex; flex-wrap: wrap; align-items: flex-start">
+  <dc-import name="Nav" page="Métriques" hint-size="256px,1040px"></dc-import>
+  <main style="flex: 999 1 560px; min-width: 0">
+    <div style="width: 100%; max-width: 1120px; margin: 0 auto; padding: 56px 48px 72px; box-sizing: border-box">
+      <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
+        <div>
+          <h1 style="margin: 0; font-size: 34px; font-weight: 600; letter-spacing: -0.04em">Métriques</h1>
+          <p style="margin: 8px 0 0; font-size: 15px; color: #6B6F76">Ce que ton équipe produit, à quel rythme, et pour combien.</p>
+        </div>
+        <button type="button" style="min-height: 36px; padding: 0 14px; border-radius: 10px; border: 1px solid #E8E8E4; background: #FFFFFF; font: 400 13px Inter, sans-serif; color: #3B4049">7 → 20 déc. ⌄</button>
+      </header>
+
+      <div role="tablist" aria-label="Vues des métriques" style="display: inline-flex; padding: 2px; border-radius: 9px; background: #F0F0ED; margin-top: 28px">
+        <sc-for list="{{tabs}}" as="t" hint-placeholder-count="4">
+          <button type="button" role="tab" aria-selected="{{t.cur}}" onClick="{{t.pick}}" style="min-height: 30px; padding: 0 12px; border-radius: 7px; border: none; background: {{t.bg}}; box-shadow: {{t.shadow}}; color: #16181D; font: {{t.font}}; cursor: pointer">{{t.name}}</button>
+        </sc-for>
+      </div>
+
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 24px; margin-top: 32px">
+        <sc-for list="{{kpis}}" as="k" hint-placeholder-count="4">
+          <div><div style="font-size: 13px; color: #6B6F76">{{k.label}}</div><div style="font-size: 32px; font-weight: 600; letter-spacing: -0.04em; margin-top: 6px; font-variant-numeric: tabular-nums">{{k.value}}</div><div style="font-size: 13px; color: #6B6F76; margin-top: 2px">{{k.sub}}</div></div>
+        </sc-for>
+      </div>
+
+      <section aria-label="Répartition du coût" style="margin-top: 36px; padding: 20px 22px; border-radius: 14px; corner-shape: squircle; background: #F2F2EF">
+        <div style="display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px"><h2 style="margin: 0; font-size: 15px; font-weight: 600">Coût par {{dim}}</h2><span style="font-size: 13px; color: #3B4049">12,40 € · 2,4 M jetons · 272 exécutions</span></div>
+        <div role="img" aria-label="{{barLabel}}" style="display: flex; gap: 3px; height: 14px; margin-top: 14px">
+          <sc-for list="{{rows}}" as="r" hint-placeholder-count="4"><span style="flex: {{r.flex}}; min-width: {{r.minw}}; border-radius: 4px; background: {{r.color}}"></span></sc-for>
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 12px; font-size: 13px; color: #3B4049">
+          <sc-for list="{{rows}}" as="r" hint-placeholder-count="4"><span style="display: inline-flex; align-items: center; gap: 7px"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 3px; background: {{r.color}}"></span>{{r.name}} <span style="color: #6B6F76">{{r.pct}}</span></span></sc-for>
+        </div>
+      </section>
+
+      <div style="overflow-x: auto; margin-top: 24px">
+        <table style="width: 100%; min-width: 860px; border-collapse: collapse; font-size: 13.5px">
+          <thead><tr style="text-align: left; color: #6B6F76; font-size: 12.5px">
+            <th scope="col" style="padding: 10px 8px 10px 0; font-weight: 500; border-bottom: 1px solid #E8E8E4">{{dimTitle}}</th>
+            <sc-for list="{{heads}}" as="h" hint-placeholder-count="6"><th scope="col" style="padding: 10px 8px; font-weight: 500; border-bottom: 1px solid #E8E8E4; text-align: right">{{h.label}}</th></sc-for>
+          </tr></thead>
+          <tbody>
+            <sc-for list="{{rows}}" as="r" hint-placeholder-count="4">
+              <tr>
+                <td style="padding: 13px 8px 13px 0; border-bottom: 1px solid #EFEFEB">
+                  <span style="display: flex; align-items: center; gap: 10px">
+                    <sc-if value="{{r.isCrab}}" hint-placeholder-val="{{false}}"><span style="width: 28px; height: 28px; border-radius: 8px; background: #F2F2EF; display: flex; align-items: center; justify-content: center"><dc-import name="PixelCrab" hue="{{r.hue}}" scale="1" hint-size="20px,19px"></dc-import></span></sc-if>
+                    <sc-if value="{{r.isTile}}" hint-placeholder-val="{{true}}"><span aria-hidden="true" style="width: 28px; height: 28px; border-radius: {{r.radius}}; background: {{r.tileBg}}; color: {{r.tileInk}}; display: flex; align-items: center; justify-content: center; font-size: 11.5px; font-weight: 700">{{r.initial}}</span></sc-if>
+                    <span style="min-width: 0"><span style="display: block; font-weight: 500; font-family: {{r.font}}; font-size: {{r.size}}">{{r.name}}</span><span style="display: block; font-size: 12px; color: #6B6F76; margin-top: 1px">{{r.sub}}</span></span>
+                  </span>
+                </td>
+                <sc-for list="{{r.cells}}" as="c" hint-placeholder-count="6"><td style="padding: 13px 8px; border-bottom: 1px solid #EFEFEB; text-align: right; font-variant-numeric: tabular-nums; font-weight: {{c.w}}; color: {{c.ink}}">{{c.v}}</td></sc-for>
+              </tr>
+            </sc-for>
+          </tbody>
+          <tfoot><tr style="font-weight: 600"><td style="padding: 13px 8px 13px 0">Total</td><sc-for list="{{totals}}" as="t" hint-placeholder-count="6"><td style="padding: 13px 8px; text-align: right; font-variant-numeric: tabular-nums">{{t.v}}</td></sc-for></tr></tfoot>
+        </table>
+      </div>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1080}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { tab: 'agents' }; }
+  renderVals() {
+    const tab = this.state.tab;
+    const C = ['#3D5DF0', '#EB6834', '#1BAF7A', '#EDA100', '#9AA0AA'];
+    const cell = (v, strong, muted) => ({ v, w: strong ? 600 : 400, ink: muted ? '#6B6F76' : '#16181D' });
+    const local = (w) => w === 'Local' ? '#187A40' : '#3B4049';
+    const T = {
+      projets: { dim: 'projet', dimTitle: 'Projet', heads: ['Tâches terminées', 'Exécutions', 'Réussite', 'Jetons', 'Coût'], totals: ['38', '272', '96,3 %', '2,4 M', '12,40 €'], rows: [
+        { name: 'FerrisKey', sub: '3 dépôts · 4 agents', initial: 'F', tileBg: '#E7ECFE', tileInk: '#2B47D1', cost: 7.20, cells: ['21', '151', '95,4 %', '1,38 M', '7,20 €'] },
+        { name: 'Matos', sub: '1 dépôt · 4 agents', initial: 'M', tileBg: '#FDE7DD', tileInk: '#B4500F', cost: 3.10, cells: ['11', '82', '97,6 %', '0,64 M', '3,10 €'] },
+        { name: 'Freelance · Ascor', sub: 'Jira, Teams · Bernard', initial: 'A', tileBg: '#DDF3E9', tileInk: '#187A40', cost: 1.20, cells: ['4', '21', '95,2 %', '0,20 M', '1,20 €'] },
+        { name: 'Mestier', sub: '1 dépôt · 2 agents', initial: 'M', tileBg: '#FBF0D4', tileInk: '#8A6008', cost: 0.90, cells: ['2', '18', '100 %', '0,18 M', '0,90 €'] }
+      ] },
+      agents: { dim: 'agent', dimTitle: 'Agent', heads: ['Exécutions', 'Réussite', 'Durée médiane', 'Jetons', 'Coût'], totals: ['272', '96,3 %', '', '2,4 M', '12,40 €'], rows: [
+        { name: 'Exécutant', sub: 'claude-code · cloud', hue: 124, cost: 8.10, cells: ['119', '93,3 %', '9 min', '1,21 M', '8,10 €'] },
+        { name: 'Rédacteur', sub: 'qwen3-32b · local', hue: 286, cost: 1.70, cells: ['58', '98,3 %', '1 min 10', '0,45 M', '1,70 €'] },
+        { name: 'Extracteur', sub: 'mistral-small-3.2 · local', hue: 80, cost: 1.50, cells: ['64', '98,4 %', '41 s', '0,52 M', '1,50 €'] },
+        { name: 'Bernard', sub: 'mistral-small-3.2 · local', hue: 109, cost: 1.10, cells: ['31', '100 %', '18 s', '0,22 M', '1,10 €'] },
+        { name: 'Veille légale', sub: 'en veille', hue: 233, cost: 0, cells: ['0', '—', '—', '0', '0,00 €'] }
+      ] },
+      modeles: { dim: 'modèle', dimTitle: 'Modèle', heads: ['Fournisseur', 'Exécutions', 'Latence p50', 'Entrée', 'Sortie', 'Coût'], totals: ['', '272', '', '1,49 M', '0,91 M', '12,40 €'], rows: [
+        { name: 'claude-code', sub: 'Exécutant · cloud', mono: true, initial: 'A', tileBg: '#FDE7DD', tileInk: '#B4500F', cost: 8.10, cells: ['Anthropic', '119', '2,3 s', '0,74 M', '0,47 M', '8,10 €'] },
+        { name: 'mistral-small-3.2', sub: 'Bernard, Extracteur, Veille · local', mono: true, initial: 'v', tileBg: '#16181D', tileInk: '#FFFFFF', cost: 2.60, cells: ['vLLM (DGX)', '95', '0,9 s', '0,47 M', '0,27 M', '2,60 €'] },
+        { name: 'qwen3-32b', sub: 'Rédacteur · local', mono: true, initial: 'v', tileBg: '#16181D', tileInk: '#FFFFFF', cost: 1.70, cells: ['vLLM (DGX)', '58', '1,6 s', '0,28 M', '0,17 M', '1,70 €'] },
+        { name: 'mistral-large', sub: 'Secours · jamais sollicité', mono: true, initial: 'M', tileBg: '#ECEEF2', tileInk: '#3B4049', cost: 0, cells: ['Mistral', '0', '—', '0', '0', '0,00 €'] }
+      ] },
+      utilisateurs: { dim: 'personne', dimTitle: 'Personne', heads: ['Rôle', 'Tâches confiées', 'Exécutions', 'Jetons', 'Coût'], totals: ['', '38', '272', '2,4 M', '12,40 €'], rows: [
+        { name: 'Nathael', sub: 'nathael@autharie.fr', initial: 'NB', tileBg: '#EAEAE6', tileInk: '#16181D', round: true, cost: 7.90, cells: ['Admin', '24', '168', '1,52 M', '7,90 €'] },
+        { name: 'Camille', sub: 'camille@autharie.fr', initial: 'CL', tileBg: '#EAEAE6', tileInk: '#16181D', round: true, cost: 2.70, cells: ['Admin', '9', '61', '0,51 M', '2,70 €'] },
+        { name: 'Routines', sub: 'Déclenchées par les sources', initial: '↻', tileBg: '#F2F2EF', tileInk: '#3B4049', cost: 1.80, cells: ['Système', '5', '43', '0,37 M', '1,80 €'] },
+        { name: 'Inès', sub: 'ines@autharie.fr · invitée le 17 déc.', initial: 'IM', tileBg: '#EAEAE6', tileInk: '#16181D', round: true, cost: 0, cells: ['Membre', '0', '0', '0', '0,00 €'] }
+      ] }
+    }[tab];
+    const total = 12.4;
+    const rows = T.rows.map((r, i) => ({
+      name: r.name, sub: r.sub, isCrab: r.hue !== undefined, isTile: r.hue === undefined, hue: r.hue ?? 0,
+      initial: r.initial || '', tileBg: r.tileBg || '#F2F2EF', tileInk: r.tileInk || '#16181D', radius: r.round ? '50%' : '8px',
+      font: r.mono ? "'JetBrains Mono', monospace" : 'Inter, sans-serif', size: r.mono ? '12.5px' : '13.5px',
+      color: C[Math.min(i, C.length - 1)], flex: String(Math.max(r.cost, 0.0001)), minw: r.cost > 0 ? '6px' : '0px',
+      pct: Math.round(r.cost / total * 100) + ' %',
+      cells: r.cells.map((v, j) => cell(v, j === r.cells.length - 1, false))
+    }));
+    const tabs = [['projets', 'Projets'], ['agents', 'Agents'], ['modeles', 'Modèles'], ['utilisateurs', 'Utilisateurs']];
+    return {
+      dim: T.dim, dimTitle: T.dimTitle, rows,
+      heads: T.heads.map((label) => ({ label })), totals: T.totals.map((v) => ({ v })),
+      barLabel: 'Coût réparti par ' + T.dim + ' : ' + rows.map((r) => r.name + ' ' + r.pct).join(', '),
+      tabs: tabs.map(([id, name]) => ({ name, cur: id === tab ? 'true' : 'false', bg: id === tab ? '#FFFFFF' : 'transparent', shadow: id === tab ? '0 1px 2px rgba(22,24,29,0.1)' : 'none', font: (id === tab ? '600' : '500') + ' 13px Inter, sans-serif', pick: () => this.setState({ tab: id }) })),
+      kpis: [
+        { label: 'Tâches terminées', value: '38', sub: 'dont 31 validées du premier coup' },
+        { label: 'Cartes proposées', value: '52', sub: '44 validées, 8 rejetées' },
+        { label: 'Délai avant décision', value: '23 min', sub: 'médiane, proposition → humain' },
+        { label: 'Coût par tâche', value: '0,33 €', sub: '12,40 € pour 38 tâches' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-use matos_handlers::{errors::ApiErrorResponse, health};
+use matos_handlers::{auth_config, errors::ApiErrorResponse, health, version};
 use matos_handlers_analytics::{
     self as analytics,
     agents::AgentResponse,
@@ -7,9 +7,10 @@ use matos_handlers_analytics::{
 use matos_handlers_approvals::{
     self as approvals,
     decide_approval::{ApprovalDecisionDto, DecideApprovalRequest},
+    envelopes::{CreateEnvelopeRequest, EnvelopeListResponse, EnvelopeResponse, EnvelopeStatusDto},
     response::{
         ApprovalKindDto, ApprovalListResponse, ApprovalResponse, ApprovalStatusDto,
-        DecideApprovalResponse,
+        DecideApprovalResponse, OnApproveDto,
     },
 };
 use matos_handlers_artifacts as artifacts;
@@ -21,19 +22,26 @@ use matos_handlers_cards::{
     self as cards,
     comment_card::CommentCardRequest,
     create_card::CreateCardRequest,
+    create_diff_note::CreateDiffNoteRequest,
     execute_card::{ExecuteCardRequest, ExecuteCardResponse},
+    fix_ci::FixCiResponse,
+    github_webhook::{GithubWebhookOutcome, GithubWebhookResponse},
     interrupt_card::InterruptCardResponse,
     intervene_card::{
         GrantAccessDto, InstanceGrantRequest, InterveneCardRequest, InterveneCardResponse,
     },
     list_cards::CardListResponse,
+    list_diff_notes::DiffNoteListResponse,
     move_card::MoveCardRequest,
     patch_card::PatchCardRequest,
+    patch_diff_note::PatchDiffNoteRequest,
     response::{
-        CardDetailResponse, CardResponse, ColumnDto, CommentResponse, CriterionDto, EstimateDto,
-        PriorityDto, ProvenanceResponse,
+        CardDetailResponse, CardResponse, ColumnDto, CommentResponse, CriterionDto,
+        DiffNoteResponse, DiffNoteSideDto, DiffNoteStatusDto, EstimateDto, PriorityDto,
+        ProvenanceResponse,
     },
     run_agent::{RunAgentRequest, RunAgentResponse},
+    send_diff_notes::SentDiffNotesResponse,
     worksites::{
         LaunchWorksitesRequest, LaunchWorksitesResponse, LaunchedWorksiteResponse,
         WorksiteListResponse, WorksiteResponse,
@@ -63,9 +71,12 @@ use matos_handlers_conversations::{
 use matos_handlers_identity::{
     self as identity,
     attachment_limit::{AttachmentLimitResponse, SetAttachmentLimitRequest},
+    currency::{CurrencyResponse, SetCurrencyRequest},
     default_agent::{DefaultAgentResponse, SetDefaultAgentRequest},
     list_members::{MemberListResponse, MemberResponse},
     me::{MeOrganization, MeResponse},
+    notifications::{NotificationSettingsResponse, UpdateNotificationSettingsRequest},
+    tokens::{CreateTokenRequest, CreatedTokenResponse, TokenListResponse, TokenResponse},
 };
 use matos_handlers_inbox as inbox;
 use matos_handlers_integrations::{
@@ -93,23 +104,22 @@ use matos_handlers_mcp::{
 use matos_handlers_providers::{
     self as providers,
     dto::{
-        CapabilitiesResponse, HarnessDto, HarnessListResponse, HarnessResponse,
-        ModelAssignmentsDto, ModelAssignmentsResponse, ModelCatalogResponse, ModelRefDto,
-        ModelResponse, PriceResponse, ProviderErrorResponse, ProviderKindDto, ProviderListResponse,
-        ProviderResponse, UserProviderResponse,
+        AddKeyRequest, CapabilitiesResponse, HarnessDto, HarnessListResponse, HarnessResponse,
+        KeyResponse, ModelAssignmentsDto, ModelAssignmentsResponse, ModelCatalogResponse,
+        ModelPriceResponse, ModelRefDto, ModelResponse, PreferencesRequest, PreferencesResponse,
+        PriceResponse, ProviderErrorResponse, ProviderGroupResponse, ProviderKindDto,
+        ProviderListResponse, RoutingRequest, RoutingStrategyDto, TestKeyResponse,
+        UpdateKeyRequest, UpdateModelPriceRequest, UserProviderGroupResponse,
+        UserProviderListResponse,
     },
-    put_provider::PutProviderRequest,
-    put_user_provider::PutUserProviderRequest,
-    test_provider::TestProviderResponse,
-    test_user_provider::TestUserProviderResponse,
 };
 use matos_handlers_routines::{
     self as routines,
     response::{
-        AgentRunStatusDto, CardColumnDto, FrequencyDto, IfMissedDto, IfOpenDto,
-        IssuedTriggerResponse, RoutineListResponse, RoutineResponse, RoutineRunListResponse,
-        RoutineRunResponse, RoutineRunStatusDto, RunCountsResponse, RunOriginDto, ScheduleDto,
-        TriggerKindDto, TriggerResponse,
+        AgentRunStatusDto, CardColumnDto, FrequencyDto, GithubEventDto, GithubTriggerDto,
+        IfMissedDto, IfOpenDto, IssuedTriggerResponse, RoutineListResponse, RoutineResponse,
+        RoutineRunListResponse, RoutineRunResponse, RoutineRunStatusDto, RunCountsResponse,
+        RunOriginDto, ScheduleDto, TriggerKindDto, TriggerResponse,
     },
     routines::{CreateRoutineRequest, UpdateRoutineRequest},
     triggers::{AddTriggerRequest, UpdateTriggerRequest},
@@ -117,6 +127,7 @@ use matos_handlers_routines::{
 use matos_handlers_runs::{
     self as runs,
     cancel::CancelRunResponse,
+    checkpoints::{CheckpointListResponse, CheckpointResponse, CheckpointSummaryResponse},
     events::{RunEventResponse, RunEventsResponse},
     integrate_session::{IntegrateSessionRequest, IntegrationModeRequest},
     list_active_runs::{ActiveRunListResponse, ActiveRunResponse, ActiveStepResponse},
@@ -151,11 +162,14 @@ use matos_handlers_sources::{
 };
 use matos_handlers_team::{
     self as team,
+    agent_bundle::{AgentBundleDto, BundledAgentDto, BundledSkillDto},
     agent_identity::{TeamAgentIdentityResponse, TeamAgentIdentityStatusDto},
+    agent_memory::{ReplaceTeamAgentMemoryRequest, TeamAgentMemoryResponse},
     create_agent::CreateTeamAgentRequest,
     response::{
         TeamAgentListResponse, TeamAgentResponse, TeamAgentRevisionListResponse,
-        TeamAgentRevisionResponse, TeamAgentStatusDto,
+        TeamAgentRevisionResponse, TeamAgentStatusDto, TeamAgentTemplateListResponse,
+        TeamAgentTemplateResponse,
     },
     update_agent::UpdateTeamAgentRequest,
 };
@@ -166,7 +180,11 @@ use matos_handlers_transcriptions::{
 };
 use utoipa::{
     Modify, OpenApi,
-    openapi::security::{Http, HttpAuthScheme, SecurityScheme},
+    openapi::{
+        ObjectBuilder, Required, Type,
+        path::{Operation, Parameter, ParameterBuilder, ParameterIn},
+        security::{Http, HttpAuthScheme, SecurityScheme},
+    },
 };
 
 #[derive(OpenApi)]
@@ -175,18 +193,29 @@ use utoipa::{
     paths(
         health::live,
         health::ready,
+        version::handler,
+        auth_config::handler,
         identity::me::handler,
         identity::list_members::handler,
         identity::default_agent::get_handler,
         identity::default_agent::put_handler,
         identity::attachment_limit::get_handler,
         identity::attachment_limit::put_handler,
+        identity::currency::get_handler,
+        identity::currency::put_handler,
+        identity::tokens::create_handler,
+        identity::tokens::list_handler,
+        identity::tokens::revoke_handler,
+        identity::notifications::get_handler,
+        identity::notifications::put_handler,
         runs::submit_transcript::handler,
         runs::list_runs::handler,
         runs::list_active_runs::handler,
         runs::get_run::handler,
         runs::timeline::handler,
         runs::events::handler,
+        runs::checkpoints::list_handler,
+        runs::checkpoints::get_handler,
         runs::cancel::handler,
         runs::list_runners::handler,
         runs::list_sessions::handler,
@@ -201,9 +230,17 @@ use utoipa::{
         cards::patch_card::handler,
         cards::comment_card::handler,
         cards::interrupt_card::handler,
+        cards::change_agent::handler,
         cards::execute_card::handler,
         cards::intervene_card::handler,
         cards::run_agent::handler,
+        cards::fix_ci::handler,
+        cards::github_webhook::handler,
+        cards::list_diff_notes::handler,
+        cards::create_diff_note::handler,
+        cards::patch_diff_note::handler,
+        cards::delete_diff_note::handler,
+        cards::send_diff_notes::handler,
         cards::worksites::list_handler,
         cards::worksites::launch_handler,
         clients::list_clients::handler,
@@ -215,10 +252,15 @@ use utoipa::{
         clients::get_project::handler,
         clients::update_project::handler,
         team::list_agents::handler,
+        team::list_agent_templates::handler,
         team::create_agent::handler,
         team::get_agent::handler,
         team::update_agent::handler,
+        team::export_agent::handler,
+        team::import_agent::handler,
         team::agent_identity::handler,
+        team::agent_memory::get_handler,
+        team::agent_memory::put_handler,
         team::agent_revisions::list_handler,
         team::agent_revisions::restore_handler,
         skills::list_skills::handler,
@@ -229,14 +271,22 @@ use utoipa::{
         approvals::list_approvals::handler,
         approvals::get_approval::handler,
         approvals::decide_approval::handler,
+        approvals::envelopes::list_handler,
+        approvals::envelopes::create_handler,
+        approvals::envelopes::revoke_handler,
+        approvals::slack_interactions::handler,
         audit::events::handler,
+        audit::summary::handler,
         audit::budgets::get_handler,
         audit::budgets::put_handler,
+        audit::budgets::override_handler,
         audit::costs::projects_handler,
         audit::costs::agents_handler,
         audit::costs::tasks_handler,
         audit::costs::users_handler,
+        audit::costs::models_handler,
         audit::costs::days_handler,
+        audit::cards::handler,
         inbox::list_handler,
         inbox::read_handler,
         artifacts::list_handler,
@@ -278,17 +328,23 @@ use utoipa::{
         transcriptions::create_transcription::handler,
         transcriptions::read_document::handler,
         providers::list_providers::handler,
-        providers::put_provider::handler,
-        providers::delete_provider::handler,
-        providers::test_provider::handler,
+        providers::add_provider_key::handler,
+        providers::update_provider_key::handler,
+        providers::delete_provider_key::handler,
+        providers::test_provider_key::handler,
+        providers::put_provider_routing::handler,
         providers::list_models::handler,
+        providers::update_model_price::handler,
         providers::list_harnesses::handler,
         providers::get_assignments::handler,
         providers::put_assignments::handler,
         providers::list_user_providers::handler,
-        providers::put_user_provider::handler,
-        providers::delete_user_provider::handler,
-        providers::test_user_provider::handler,
+        providers::add_user_provider_key::handler,
+        providers::update_user_provider_key::handler,
+        providers::delete_user_provider_key::handler,
+        providers::test_user_provider_key::handler,
+        providers::put_user_provider_routing::handler,
+        providers::put_user_provider_preferences::handler,
         integrations::get_integration::handler,
         integrations::disconnect::handler,
         integrations::install_url::handler,
@@ -321,11 +377,21 @@ use utoipa::{
     ),
     components(schemas(
         ApiErrorResponse,
+        version::VersionResponse,
+        auth_config::AuthConfigResponse,
         MeResponse,
         MeOrganization,
         DefaultAgentResponse,
         SetDefaultAgentRequest,
         AttachmentLimitResponse,
+        CurrencyResponse,
+        SetCurrencyRequest,
+        CreateTokenRequest,
+        CreatedTokenResponse,
+        TokenListResponse,
+        TokenResponse,
+        NotificationSettingsResponse,
+        UpdateNotificationSettingsRequest,
         SetAttachmentLimitRequest,
         AttachmentResponse,
         UploadAttachmentRequest,
@@ -354,6 +420,9 @@ use utoipa::{
         RunTimelineResponse,
         RunEventsResponse,
         RunEventResponse,
+        CheckpointListResponse,
+        CheckpointResponse,
+        CheckpointSummaryResponse,
         CancelRunResponse,
         StepResponse,
         StepStatusResponse,
@@ -404,6 +473,16 @@ use utoipa::{
         InterveneCardResponse,
         RunAgentRequest,
         RunAgentResponse,
+        FixCiResponse,
+        GithubWebhookOutcome,
+        GithubWebhookResponse,
+        DiffNoteResponse,
+        DiffNoteListResponse,
+        DiffNoteSideDto,
+        DiffNoteStatusDto,
+        CreateDiffNoteRequest,
+        PatchDiffNoteRequest,
+        SentDiffNotesResponse,
         CostsResponse,
         CostRowResponse,
         CostTotals,
@@ -421,12 +500,19 @@ use utoipa::{
         TeamAgentResponse,
         TeamAgentListResponse,
         TeamAgentStatusDto,
+        AgentBundleDto,
+        BundledAgentDto,
+        BundledSkillDto,
         CreateTeamAgentRequest,
         UpdateTeamAgentRequest,
         TeamAgentRevisionResponse,
         TeamAgentRevisionListResponse,
         TeamAgentIdentityResponse,
+        TeamAgentMemoryResponse,
+        ReplaceTeamAgentMemoryRequest,
         TeamAgentIdentityStatusDto,
+        TeamAgentTemplateResponse,
+        TeamAgentTemplateListResponse,
         SkillResponse,
         SkillListResponse,
         CreateSkillRequest,
@@ -438,6 +524,11 @@ use utoipa::{
         ApprovalStatusDto,
         ApprovalDecisionDto,
         DecideApprovalRequest,
+        OnApproveDto,
+        EnvelopeResponse,
+        EnvelopeListResponse,
+        EnvelopeStatusDto,
+        CreateEnvelopeRequest,
         SourceResponse,
         SourceListResponse,
         SourceKindDto,
@@ -458,6 +549,8 @@ use utoipa::{
         ScheduleDto,
         FrequencyDto,
         TriggerKindDto,
+        GithubTriggerDto,
+        GithubEventDto,
         IfOpenDto,
         IfMissedDto,
         RunOriginDto,
@@ -473,14 +566,21 @@ use utoipa::{
         ReadDocumentRequest,
         DocumentTextResponse,
         ProviderKindDto,
-        ProviderResponse,
+        ProviderGroupResponse,
         ProviderListResponse,
-        PutProviderRequest,
-        PutUserProviderRequest,
-        UserProviderResponse,
-        TestUserProviderResponse,
-        TestProviderResponse,
+        UserProviderGroupResponse,
+        UserProviderListResponse,
+        KeyResponse,
+        AddKeyRequest,
+        UpdateKeyRequest,
+        RoutingRequest,
+        RoutingStrategyDto,
+        PreferencesRequest,
+        PreferencesResponse,
+        TestKeyResponse,
         ModelResponse,
+        ModelPriceResponse,
+        UpdateModelPriceRequest,
         CapabilitiesResponse,
         PriceResponse,
         ProviderErrorResponse,
@@ -533,9 +633,11 @@ use utoipa::{
         ProposedCardResponse,
         ChatToolCallResponse,
     )),
-    modifiers(&BearerAuth),
+    modifiers(&BearerAuth, &IdempotencyKey),
     tags(
+        (name = auth_config::TAG, description = "How a client signs in"),
         (name = health::TAG, description = "Liveness and readiness probes"),
+        (name = version::TAG, description = "The version of the API"),
         (name = identity::TAG, description = "The authenticated caller"),
         (name = runs::TAG, description = "Transcripts and the runs processing them"),
         (name = runs::RUNNERS_TAG, description = "The runners that drive Claude Code or Codex on people's machines, and the sessions a card's agent keeps on them"),
@@ -560,6 +662,10 @@ use utoipa::{
 )]
 pub struct ApiDoc;
 
+pub fn document() -> anyhow::Result<String> {
+    Ok(ApiDoc::openapi().to_pretty_json()?)
+}
+
 struct BearerAuth;
 
 impl Modify for BearerAuth {
@@ -572,9 +678,81 @@ impl Modify for BearerAuth {
     }
 }
 
+const IDEMPOTENCY_KEY_HEADER: &str = "Idempotency-Key";
+const IDEMPOTENCY_KEY_DESCRIPTION: &str = "Optional, 1 to 255 visible ASCII characters, kept 24 hours per member. The same key with the same method, path and body replays the first response (`Idempotent-Replayed: true`); while the first request runs it is a 409 `idempotency_in_progress`; with another body a 422 `idempotency_key_reused`. 5xx responses are not kept.";
+
+struct IdempotencyKey;
+
+impl Modify for IdempotencyKey {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        for item in openapi.paths.paths.values_mut() {
+            let writes = [
+                item.post.as_mut(),
+                item.put.as_mut(),
+                item.patch.as_mut(),
+                item.delete.as_mut(),
+            ];
+            for operation in writes.into_iter().flatten() {
+                document_idempotency_key(operation);
+            }
+        }
+    }
+}
+
+fn document_idempotency_key(operation: &mut Operation) {
+    operation
+        .parameters
+        .get_or_insert_with(Vec::new)
+        .push(idempotency_key_parameter().into());
+}
+
+fn idempotency_key_parameter() -> Parameter {
+    ParameterBuilder::new()
+        .name(IDEMPOTENCY_KEY_HEADER)
+        .parameter_in(ParameterIn::Header)
+        .required(Required::False)
+        .description(Some(IDEMPOTENCY_KEY_DESCRIPTION))
+        .schema(Some(
+            ObjectBuilder::new()
+                .schema_type(Type::String)
+                .min_length(Some(1))
+                .max_length(Some(255)),
+        ))
+        .build()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_committed_spec_is_current() {
+        let committed: serde_json::Value =
+            serde_json::from_str(include_str!("../../../openapi/matos.json")).unwrap();
+        let current: serde_json::Value = serde_json::from_str(&document().unwrap()).unwrap();
+        assert!(
+            committed == current,
+            "openapi/matos.json is stale: run `cargo run -p matos-api -- openapi > openapi/matos.json`"
+        );
+    }
+
+    #[test]
+    fn every_write_operation_documents_the_idempotency_key() {
+        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
+        for (path, operations) in spec["paths"].as_object().unwrap() {
+            for (method, operation) in operations.as_object().unwrap() {
+                let documented = operation["parameters"]
+                    .as_array()
+                    .is_some_and(|parameters| {
+                        parameters
+                            .iter()
+                            .any(|p| p["in"] == "header" && p["name"] == IDEMPOTENCY_KEY_HEADER)
+                    });
+                let write = matches!(method.as_str(), "post" | "put" | "patch" | "delete");
+                assert_eq!(documented, write, "{method} {path}");
+            }
+        }
+    }
 
     #[test]
     fn every_operation_has_an_operation_id() {
@@ -726,6 +904,15 @@ mod tests {
     }
 
     #[test]
+    fn the_version_is_documented_without_authentication() {
+        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
+        let operation = &spec["paths"]["/api/v1/version"]["get"];
+        assert_eq!(operation["operationId"], "getVersion");
+        assert!(operation["security"].is_null());
+        assert!(spec["components"]["schemas"]["VersionResponse"].is_object());
+    }
+
+    #[test]
     fn the_sources_and_their_public_hook_are_documented() {
         let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
         let paths = &spec["paths"];
@@ -774,6 +961,22 @@ mod tests {
     }
 
     #[test]
+    fn the_github_webhook_and_the_ci_fix_are_documented() {
+        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
+        let paths = &spec["paths"];
+        let hook = &paths["/api/v1/github/webhook"]["post"];
+        assert!(hook.is_object());
+        assert!(hook["security"].is_null());
+        assert!(hook["responses"]["401"].is_object());
+        let fix = &paths["/api/v1/cards/{card_id}/fix-ci"]["post"];
+        assert_eq!(fix["operationId"], "fixCardCi");
+        assert!(fix["responses"]["422"].is_object());
+        let schemas = &spec["components"]["schemas"];
+        assert!(schemas["FixCiResponse"]["properties"]["run_id"].is_object());
+        assert!(schemas["GithubWebhookResponse"]["properties"]["outcome"].is_object());
+    }
+
+    #[test]
     fn the_skills_and_approvals_are_documented() {
         let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
         let paths = &spec["paths"];
@@ -786,12 +989,49 @@ mod tests {
         assert!(paths["/api/v1/approvals"]["get"].is_object());
         assert!(paths["/api/v1/approvals/{approval_id}"]["get"].is_object());
         assert!(paths["/api/v1/approvals/{approval_id}/decide"]["post"].is_object());
+        assert!(paths["/api/v1/approval-envelopes"]["get"].is_object());
+        assert!(paths["/api/v1/approval-envelopes"]["post"].is_object());
+        assert!(paths["/api/v1/approval-envelopes/{envelope_id}"]["delete"].is_object());
         let schemas = &spec["components"]["schemas"];
         assert!(schemas["SkillResponse"]["properties"]["used_by"].is_object());
         assert!(schemas["ApprovalListResponse"]["properties"]["pending"].is_object());
         assert!(schemas["DecideApprovalRequest"]["properties"]["decision"].is_object());
         assert!(schemas["ApprovalResponse"]["properties"]["resumed_run_id"].is_object());
+        assert!(schemas["ApprovalResponse"]["properties"]["on_approve"].is_object());
+        assert!(schemas["ApprovalResponse"]["properties"]["expires_at"].is_object());
         assert!(schemas["DecideApprovalResponse"].is_object());
+    }
+
+    #[test]
+    fn the_notification_settings_and_the_slack_hook_are_documented() {
+        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
+        let paths = &spec["paths"];
+        assert!(paths["/api/v1/me/notifications"]["get"].is_object());
+        assert!(paths["/api/v1/me/notifications"]["put"].is_object());
+        let hook = &paths["/api/v1/slack/interactions"]["post"];
+        assert_eq!(hook["operationId"], "receiveSlackInteraction");
+        assert!(hook["security"].is_null());
+        assert!(hook["requestBody"]["content"]["application/x-www-form-urlencoded"].is_object());
+        assert!(hook["responses"]["401"].is_object());
+        let schemas = &spec["components"]["schemas"];
+        let settings = &schemas["NotificationSettingsResponse"]["properties"];
+        for field in [
+            "email",
+            "email_enabled",
+            "slack_user_id",
+            "slack_enabled",
+            "notify_approvals",
+            "notify_questions",
+            "notify_failed_runs",
+            "include_content",
+            "updated_at",
+        ] {
+            assert!(settings[field].is_object(), "{field}");
+        }
+        assert!(
+            schemas["UpdateNotificationSettingsRequest"]["properties"]["include_content"]
+                .is_object()
+        );
     }
 
     #[test]
@@ -799,11 +1039,15 @@ mod tests {
         let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
         let paths = &spec["paths"];
         assert!(paths["/api/v1/audit/events"]["get"].is_object());
+        assert!(paths["/api/v1/audit/summary"]["get"].is_object());
+        assert!(paths["/api/v1/models/price"]["patch"].is_object());
         assert!(paths["/api/v1/budgets"]["get"].is_object());
         assert!(paths["/api/v1/budgets"]["put"].is_object());
-        for route in ["projects", "agents", "tasks", "users", "days"] {
+        assert!(paths["/api/v1/budgets/{budget_id}/overrides"]["post"].is_object());
+        for route in ["projects", "agents", "tasks", "users", "models", "days"] {
             assert!(paths[format!("/api/v1/analytics/costs/{route}")]["get"].is_object());
         }
+        assert!(paths["/api/v1/analytics/cards"]["get"].is_object());
         assert!(paths["/api/v1/inbox"]["get"].is_object());
         assert!(paths["/api/v1/inbox/read"]["post"].is_object());
         assert!(paths["/api/v1/artifacts"]["get"].is_object());
@@ -811,6 +1055,8 @@ mod tests {
         let schemas = &spec["components"]["schemas"];
         assert!(schemas["AuditEventResponse"]["properties"]["summary"].is_object());
         assert!(schemas["BudgetsResponse"]["properties"]["spent_micros"].is_object());
+        assert!(schemas["BudgetsResponse"]["properties"]["overrides"].is_object());
+        assert!(schemas["GrantOverrideRequest"]["properties"]["extra_cents"].is_object());
         assert!(schemas["ProjectCostsResponse"]["properties"]["rows"].is_object());
         assert!(schemas["InboxResponse"]["properties"]["unread"].is_object());
         assert!(schemas["ArtifactListResponse"]["properties"]["next_cursor"].is_object());
@@ -827,6 +1073,11 @@ mod tests {
         assert!(paths["/api/v1/cards/{card_id}"]["delete"].is_object());
         assert!(paths["/api/v1/organization/attachment-limit"]["get"].is_object());
         assert!(paths["/api/v1/organization/attachment-limit"]["put"].is_object());
+        assert!(paths["/api/v1/organization/currency"]["get"].is_object());
+        assert!(paths["/api/v1/organization/currency"]["put"].is_object());
+        assert!(paths["/api/v1/tokens"]["post"].is_object());
+        assert!(paths["/api/v1/tokens"]["get"].is_object());
+        assert!(paths["/api/v1/tokens/{token_id}"]["delete"].is_object());
         let schemas = &spec["components"]["schemas"];
         for field in ["id", "name", "media_type", "size_bytes", "created_at"] {
             assert!(
@@ -849,15 +1100,56 @@ mod tests {
     }
 
     #[test]
+    fn the_diff_notes_of_a_card_are_documented() {
+        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
+        let paths = &spec["paths"];
+        let notes = &paths["/api/v1/cards/{card_id}/diff-notes"];
+        assert!(notes["get"].is_object());
+        assert!(notes["post"].is_object());
+        let note = &paths["/api/v1/cards/{card_id}/diff-notes/{note_id}"];
+        assert!(note["patch"].is_object());
+        assert!(note["delete"].is_object());
+        assert!(paths["/api/v1/cards/{card_id}/diff-notes/send"]["post"].is_object());
+        let schemas = &spec["components"]["schemas"];
+        for field in [
+            "path",
+            "start_line",
+            "end_line",
+            "side",
+            "status",
+            "sent_at",
+        ] {
+            assert!(
+                schemas["DiffNoteResponse"]["properties"][field].is_object(),
+                "{field}"
+            );
+        }
+        assert!(schemas["SentDiffNotesResponse"]["properties"]["agent_run"].is_object());
+    }
+
+    #[test]
     fn the_team_registry_and_card_creation_are_documented() {
         let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
         let paths = &spec["paths"];
         assert!(paths["/api/v1/team/agents"]["get"].is_object());
         assert!(paths["/api/v1/team/agents"]["post"].is_object());
+        assert!(paths["/api/v1/team/agent-templates"]["get"].is_object());
         assert!(paths["/api/v1/team/agents/{agent_id}"]["get"].is_object());
         assert!(paths["/api/v1/team/agents/{agent_id}"]["patch"].is_object());
+        assert!(paths["/api/v1/team/agents/{agent_id}/export"]["get"].is_object());
+        assert!(paths["/api/v1/team/agents/import"]["post"].is_object());
         assert!(paths["/api/v1/team/agents/{agent_id}"]["delete"].is_null());
         assert!(paths["/api/v1/team/agents/{agent_id}/revisions"]["get"].is_object());
+        assert!(paths["/api/v1/team/agents/{agent_id}/memory"]["get"].is_object());
+        assert!(paths["/api/v1/team/agents/{agent_id}/memory"]["put"].is_object());
+        let schemas = &spec["components"]["schemas"];
+        for field in ["content", "updated_by", "updated_at"] {
+            assert!(
+                schemas["TeamAgentMemoryResponse"]["properties"][field].is_object(),
+                "{field}"
+            );
+        }
+        assert!(schemas["ReplaceTeamAgentMemoryRequest"]["properties"]["content"].is_object());
         assert!(
             paths["/api/v1/team/agents/{agent_id}/revisions/{revision}/restore"]["post"]
                 .is_object()
@@ -931,23 +1223,29 @@ mod tests {
         let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
         let paths = &spec["paths"];
         assert!(paths["/api/v1/providers"]["get"].is_object());
-        assert!(paths["/api/v1/providers/{kind}"]["put"].is_object());
-        assert!(paths["/api/v1/providers/{kind}"]["delete"].is_object());
-        assert!(paths["/api/v1/providers/{kind}/test"]["post"].is_object());
+        assert!(paths["/api/v1/providers/{kind}/keys"]["post"].is_object());
+        assert!(paths["/api/v1/providers/keys/{key_id}"]["patch"].is_object());
+        assert!(paths["/api/v1/providers/keys/{key_id}"]["delete"].is_object());
+        assert!(paths["/api/v1/providers/keys/{key_id}/test"]["post"].is_object());
+        assert!(paths["/api/v1/providers/{kind}/routing"]["put"].is_object());
         assert!(paths["/api/v1/models"]["get"].is_object());
         assert!(paths["/api/v1/model-assignments"]["get"].is_object());
         assert!(paths["/api/v1/model-assignments"]["put"].is_object());
         assert!(paths["/api/v1/me/providers"]["get"].is_object());
-        assert!(paths["/api/v1/me/providers/{kind}"]["put"].is_object());
-        assert!(paths["/api/v1/me/providers/{kind}"]["delete"].is_object());
-        assert!(paths["/api/v1/me/providers/{kind}/test"]["post"].is_object());
-        let mine = &spec["components"]["schemas"]["UserProviderResponse"]["properties"];
-        assert!(mine.get("api_key").is_none());
-        assert!(mine["preview"].is_object());
+        assert!(paths["/api/v1/me/providers/{kind}/keys"]["post"].is_object());
+        assert!(paths["/api/v1/me/providers/keys/{key_id}"]["patch"].is_object());
+        assert!(paths["/api/v1/me/providers/keys/{key_id}"]["delete"].is_object());
+        assert!(paths["/api/v1/me/providers/keys/{key_id}/test"]["post"].is_object());
+        assert!(paths["/api/v1/me/providers/{kind}/routing"]["put"].is_object());
+        assert!(paths["/api/v1/me/providers/{kind}/preferences"]["put"].is_object());
+        let mine = &spec["components"]["schemas"]["UserProviderGroupResponse"]["properties"];
         assert!(mine["is_default"].is_object());
-        let provider = &spec["components"]["schemas"]["ProviderResponse"]["properties"];
-        assert!(provider.get("api_key").is_none());
-        assert!(provider["preview"].is_object());
+        assert!(mine["keys"].is_object());
+        let key = &spec["components"]["schemas"]["KeyResponse"]["properties"];
+        assert!(key.get("api_key").is_none());
+        assert!(key.get("secret").is_none());
+        assert!(key["preview"].is_object());
+        assert!(key["priority"].is_object());
     }
 
     #[test]
@@ -1130,6 +1428,35 @@ mod tests {
         assert!(
             spec["components"]["schemas"]["RunAgentResponse"]["properties"]["run_id"].is_object()
         );
+    }
+
+    #[test]
+    fn card_creation_takes_auto_and_returns_the_routing() {
+        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
+        let schemas = &spec["components"]["schemas"];
+        let assignee = &schemas["CreateCardRequest"]["properties"]["assignee_agent_id"];
+        assert_eq!(assignee["example"], "auto");
+        for schema in ["CreatedCardResponse", "CardDetailResponse"] {
+            assert!(
+                schemas[schema].to_string().contains("\"routing\""),
+                "{schema}"
+            );
+        }
+        for field in [
+            "agent_id",
+            "reason",
+            "fallback",
+            "router_model",
+            "changed_to_agent_id",
+        ] {
+            assert!(
+                schemas["RoutingResponse"]["properties"][field].is_object(),
+                "{field}"
+            );
+        }
+        let change = &spec["paths"]["/api/v1/cards/{card_id}/routing/change"]["post"];
+        assert_eq!(change["operationId"], "changeCardAgent");
+        assert!(schemas["ModelAssignmentsDto"]["properties"]["router"].is_object());
     }
 
     #[test]

@@ -1,4 +1,5 @@
 import { ExternalLink } from 'lucide-react'
+import { HighlightedCode } from '#/components/highlighted-code'
 import { Markdown } from '#/components/markdown'
 import {
 	type ArtifactDetail,
@@ -14,7 +15,7 @@ export function OpenLink({ url }: { url: string | null | undefined }) {
 			href={href}
 			target="_blank"
 			rel="noopener noreferrer"
-			className="inline-flex items-center gap-1.5 text-[13px] text-primary hover:underline"
+			className="inline-flex items-center gap-1.5 text-[13px] text-primary-ink hover:underline"
 		>
 			<ExternalLink aria-hidden="true" className="size-4" />
 			Ouvrir le lien
@@ -34,8 +35,8 @@ export function ArtifactContent({ artifact }: { artifact: ArtifactDetail }) {
 			)
 		case 'json':
 			return (
-				<pre className="m-0 overflow-x-auto rounded-md border bg-secondary/55 p-3 font-mono text-[12.5px] leading-[1.55]">
-					<code>{prettyJson(content)}</code>
+				<pre className="m-0 overflow-x-auto rounded-md border border-code-border bg-code p-3 text-code-foreground font-mono text-[12.5px] leading-[1.55]">
+					<HighlightedCode code={prettyJson(content)} lang="json" />
 				</pre>
 			)
 		case 'link':

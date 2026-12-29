@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Matos — Audit</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#FAFAF9}
+a{color:#2B47D1;text-decoration:none}a:hover{color:#16181D}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #FAFAF9; color: #16181D; font-family: Inter, system-ui, sans-serif; letter-spacing: -0.01em; display: flex; flex-wrap: wrap; align-items: flex-start">
+  <dc-import name="Nav" page="Audit" hint-size="256px,1040px"></dc-import>
+  <main style="flex: 999 1 560px; min-width: 0">
+    <div style="width: 100%; max-width: 1120px; margin: 0 auto; padding: 56px 48px 72px; box-sizing: border-box">
+      <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
+        <div>
+          <h1 style="margin: 0; font-size: 34px; font-weight: 600; letter-spacing: -0.04em">Audit</h1>
+          <p style="margin: 8px 0 0; font-size: 15px; color: #6B6F76">Chaque écriture d'un agent, la décision de la politique, le jeton utilisé et le coût.</p>
+        </div>
+        <button type="button" style="min-height: 38px; padding: 0 14px; border-radius: 10px; border: none; background: #F0F0ED; font: 500 14px Inter, sans-serif; color: #16181D">Exporter en CSV</button>
+      </header>
+
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 28px">
+        <nav aria-label="Vues de l'audit" style="display: flex; padding: 2px; border-radius: 9px; background: #F0F0ED">
+          <sc-for list="{{tabs}}" as="t" hint-placeholder-count="5">
+            <a href="#" aria-current="{{t.cur}}" style="min-height: 30px; display: inline-flex; align-items: center; padding: 0 12px; border-radius: 7px; background: {{t.bg}}; box-shadow: {{t.shadow}}; color: #16181D; font: {{t.font}}">{{t.name}}</a>
+          </sc-for>
+        </nav>
+        <span style="width: 8px"></span>
+        <button type="button" style="min-height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #E8E8E4; background: #FFFFFF; font: 400 13px Inter, sans-serif; color: #3B4049">Agent ⌄</button>
+        <button type="button" style="min-height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #E8E8E4; background: #FFFFFF; font: 400 13px Inter, sans-serif; color: #3B4049">Gravité ⌄</button>
+        <button type="button" style="min-height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #E8E8E4; background: #FFFFFF; font: 400 13px Inter, sans-serif; color: #3B4049">Décision : toutes ⌄</button>
+        <span style="margin-left: auto; font-size: 13px; color: #6B6F76">1 284 décisions · 3 refus · 14 j</span>
+      </div>
+
+      <ol style="margin: 24px 0 0; padding: 0; list-style: none; border-top: 1px solid #E8E8E4">
+        <sc-for list="{{events}}" as="e" hint-placeholder-count="8">
+          <li style="border-bottom: 1px solid #E8E8E4">
+            <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 13px 4px">
+              <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #6B6F76; width: 60px">{{e.time}}</span>
+              <span style="font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: {{e.sevBg}}; color: {{e.sevInk}}; width: 96px; text-align: center; box-sizing: border-box">{{e.sev}}</span>
+              <span style="display: inline-flex; align-items: center; gap: 6px; width: 110px; font-size: 13px"><dc-import name="PixelCrab" hue="{{e.hue}}" scale="1" hint-size="20px,19px"></dc-import>{{e.agent}}</span>
+              <span style="flex: 1 1 300px; min-width: 0"><span style="display: block; font-size: 14px">{{e.what}}</span><span style="display: block; font-family: 'JetBrains Mono', monospace; font-size: 11.5px; color: #6B6F76; margin-top: 3px; overflow-wrap: anywhere">{{e.action}} → {{e.resource}}</span></span>
+              <span style="font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 6px; background: {{e.decBg}}; color: {{e.decInk}}">{{e.decision}}</span>
+              <span style="width: 56px; text-align: right; font-size: 12.5px; color: #6B6F76; font-variant-numeric: tabular-nums">{{e.cost}}</span>
+            </div>
+            <sc-if value="{{e.open}}" hint-placeholder-val="{{false}}">
+              <div style="margin: 0 4px 14px 74px; padding: 12px 14px; border-radius: 10px; background: #F7F7F5; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px 20px; font-size: 12.5px">
+                <span><span style="display: block; color: #6B6F76">Sujet</span><span style="font-family: 'JetBrains Mono', monospace">agent:exécutant</span></span>
+                <span><span style="display: block; color: #6B6F76">Agit pour</span><span style="font-family: 'JetBrains Mono', monospace">user:nathael (act)</span></span>
+                <span><span style="display: block; color: #6B6F76">Jeton</span><span style="font-family: 'JetBrains Mono', monospace">RFC 8693 · expire 04:27</span></span>
+                <span><span style="display: block; color: #6B6F76">Motif</span>Écriture hors fix/* interdite</span>
+              </div>
+            </sc-if>
+          </li>
+        </sc-for>
+      </ol>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1100}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const S = {
+      crit: { sev: 'Critique', sevBg: '#F8E4E5', sevInk: '#B3261E' },
+      warn: { sev: 'Avertissement', sevBg: '#F8EED9', sevInk: '#8A6008' },
+      info: { sev: 'Information', sevBg: '#ECEEF2', sevInk: '#3B4049' },
+      ok: { sev: 'Succès', sevBg: '#E3F1E8', sevInk: '#187A40' },
+      created: { sev: 'Création', sevBg: '#EEEAFB', sevInk: '#5B3FC4' }
+    };
+    const permit = { decision: 'Permis', decBg: '#E3F1E8', decInk: '#187A40' };
+    const deny = { decision: 'Refusé', decBg: '#F8E4E5', decInk: '#B3261E' };
+    const human = { decision: 'Humain requis', decBg: '#F8EED9', decInk: '#8A6008' };
+    const H = { Exécutant: 124, Rédacteur: 286, Extracteur: 80, Bernard: 109 };
+    const ev = (time, sev, agent, what, action, resource, dec, cost, open) => ({ time, ...S[sev], agent, hue: H[agent], what, action, resource, ...dec, cost, open: !!open });
+    return {
+      tabs: ['Activité', 'Runs', 'Coûts', 'Budgets', 'Chronologie'].map((name, i) => ({ name, cur: i === 0 ? 'page' : 'false', bg: i === 0 ? '#FFFFFF' : 'transparent', shadow: i === 0 ? '0 1px 2px rgba(22,24,29,0.1)' : 'none', font: (i === 0 ? '600' : '500') + ' 13px Inter, sans-serif' })),
+      events: [
+        ev('04:14', 'warn', 'Exécutant', 'Demande d\u2019ouverture de PR mise en attente', 'pull_request.create', 'ferriskey/ferriskey', human, '—'),
+        ev('04:12', 'crit', 'Exécutant', 'Poussée sur main refusée', 'git.push', 'ferriskey/ferriskey@main', deny, '—', true),
+        ev('04:09', 'ok', 'Exécutant', 'Tests e2e verts dans la VM', 'vm.exec', 'helm-7f3a', permit, '0,08 €'),
+        ev('04:02', 'created', 'Rédacteur', 'Carte proposée MAT-142', 'card.propose', 'kanban/FerrisKey', permit, '0,03 €'),
+        ev('03:58', 'info', 'Extracteur', 'Transcript lu, 11 passages retenus', 'source.read', 'drive://Réunions/…/18-dec.vtt', permit, '0,11 €'),
+        ev('03:41', 'created', 'Bernard', 'Chantier MAT-138 créé depuis l\u2019issue #405', 'worksite.create', 'kanban/FerrisKey', permit, '0,01 €'),
+        ev('03:12', 'info', 'Bernard', 'Lecture du ticket Jira ASC-88', 'connector.jira.read', 'ascor.atlassian.net', permit, '0,02 €'),
+        ev('hier', 'crit', 'Bernard', 'Envoi de message Teams refusé par un humain', 'connector.teams.reply', 'Ascor · #ops', deny, '—')
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

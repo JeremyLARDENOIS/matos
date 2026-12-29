@@ -3,6 +3,14 @@ use std::collections::HashSet;
 use matos_common::CoreError;
 
 pub fn clean_label(value: &str, max: usize, what: &str) -> Result<String, CoreError> {
+    let value = clean_line(value, max, what)?;
+    if value.contains(',') {
+        return Err(CoreError::Invalid(format!("{what} contains a comma")));
+    }
+    Ok(value)
+}
+
+pub fn clean_line(value: &str, max: usize, what: &str) -> Result<String, CoreError> {
     let value = value.trim();
     if value.is_empty() {
         return Err(CoreError::Invalid(format!("{what} is empty")));
@@ -14,10 +22,10 @@ pub fn clean_label(value: &str, max: usize, what: &str) -> Result<String, CoreEr
     }
     if value
         .chars()
-        .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | ','))
+        .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
     {
         return Err(CoreError::Invalid(format!(
-            "{what} contains a comma or a control character"
+            "{what} contains a control character"
         )));
     }
     Ok(value.to_owned())

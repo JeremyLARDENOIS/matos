@@ -3,7 +3,8 @@ use std::collections::HashMap;
 use matos_common::{CoreError, OrganizationId};
 use uuid::Uuid;
 
-use super::{AuditEvent, AuditFilter};
+use super::{AuditEvent, AuditFilter, AuditSummary};
+use crate::domain::cost::Period;
 
 /// A crew agent as the audit log names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +22,12 @@ pub trait AuditRepository: Send {
         organization_id: OrganizationId,
         filter: &AuditFilter,
     ) -> impl Future<Output = Result<Vec<AuditEvent>, CoreError>> + Send;
+
+    fn summary(
+        &mut self,
+        organization_id: OrganizationId,
+        period: &Period,
+    ) -> impl Future<Output = Result<AuditSummary, CoreError>> + Send;
 
     /// Names of the members among `subjects`, by subject.
     fn member_names(

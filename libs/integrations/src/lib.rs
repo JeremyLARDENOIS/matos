@@ -5,6 +5,7 @@ mod n8n;
 mod odoo;
 mod odoo_json2;
 mod odoo_jsonrpc;
+mod web;
 
 use std::sync::Arc;
 
@@ -16,6 +17,7 @@ use matos_core::domain::integration::{
 use serde_json::Value;
 
 pub use mcp::McpHttp;
+pub use web::WebPages;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct NetworkPolicy {

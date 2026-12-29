@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { DataTable, Td, Th, Tr } from '#/domain/audit/ui/data-table'
 import { formatCost, formatTokens } from '#/domain/dashboard/format'
 import { cumulate, type DayPoint, niceMax } from '#/domain/metrics/charts'
+import { useMoney } from '#/domain/organization/hooks/use-money'
+import { formatDayUtc, formatWeekdayUtc } from '#/lib/format'
 import { cn } from '#/lib/utils'
 
 interface Props {
@@ -29,25 +31,15 @@ const path = (values: ReadonlyArray<number>, max: number): string =>
 const MICROS = 1_000_000
 const GRID = [1, 0.5, 0]
 
-const SHORT = new Intl.DateTimeFormat('fr-FR', {
-	day: 'numeric',
-	month: 'short',
-	timeZone: 'UTC',
-})
-const LONG = new Intl.DateTimeFormat('fr-FR', {
-	weekday: 'long',
-	day: 'numeric',
-	month: 'long',
-	timeZone: 'UTC',
-})
-
 const asDate = (day: string) => new Date(`${day}T00:00:00Z`)
 
 function axisIndexes(count: number): number[] {
+	if (count === 0) return []
 	return [...new Set([0, Math.floor((count - 1) / 2), count - 1])]
 }
 
 export function DailyChart({ points: daily, previous: previousDaily }: Props) {
+	const money = useMoney()
 	const [active, setActive] = useState<number | null>(null)
 	const [table, setTable] = useState(false)
 	const [mode, setMode] = useState<Mode>('jour')
@@ -65,9 +57,8 @@ export function DailyChart({ points: daily, previous: previousDaily }: Props) {
 	const current = active === null ? undefined : points[active]
 	const before = active === null ? undefined : previous?.[active]
 	return (
-		<section className="min-w-0 rounded-lg border bg-card px-3 py-2.5">
-			<div className="mb-2 flex items-center gap-2">
-				<h3 className="m-0 text-xs font-semibold">Évolution du coût</h3>
+		<div className="squircle min-w-0 rounded-xl border bg-card px-4 py-3">
+			<div className="mb-3 flex items-center gap-2">
 				<div className="flex gap-0.5 rounded-md bg-secondary p-0.5 text-[11.5px]">
 					{MODES.map((item) => (
 						<button
@@ -119,7 +110,7 @@ export function DailyChart({ points: daily, previous: previousDaily }: Props) {
 										{formatTokens(point.output_tokens)}
 									</Td>
 									<Td className="figures font-mono text-[11.5px]">
-										{formatCost(point.cost_micros)}
+										{formatCost(point.cost_micros, money)}
 									</Td>
 								</Tr>
 							))}
@@ -134,15 +125,14 @@ export function DailyChart({ points: daily, previous: previousDaily }: Props) {
 					>
 						{GRID.map((part) => (
 							<span key={part} className="leading-none">
-								{formatCost(part * max * MICROS)}
+								{formatCost(part * max * MICROS, money)}
 							</span>
 						))}
 					</div>
 					<div className="min-w-0 flex-1">
-						<div
-							role="img"
+						<fieldset
 							aria-label={`Évolution du coût, ${points.length} jours`}
-							className="relative h-[160px]"
+							className="relative m-0 h-[160px] min-w-0 border-0 p-0"
 						>
 							<div
 								aria-hidden="true"
@@ -210,7 +200,7 @@ export function DailyChart({ points: daily, previous: previousDaily }: Props) {
 									<button
 										key={point.day}
 										type="button"
-										aria-label={`${LONG.format(asDate(point.day))} : ${formatCost(point.cost_micros)}`}
+										aria-label={`${formatWeekdayUtc(asDate(point.day))} : ${formatCost(point.cost_micros, money)}`}
 										onMouseEnter={() => setActive(index)}
 										onMouseLeave={() => setActive(null)}
 										onFocus={() => setActive(index)}
@@ -219,7 +209,7 @@ export function DailyChart({ points: daily, previous: previousDaily }: Props) {
 									>
 										<span
 											className={cn(
-												'block w-full rounded-t-[4px] transition-opacity',
+												'block w-full rounded-t-[4px] transition-opacity motion-reduce:transition-none',
 												cumul ? 'bg-transparent' : 'bg-primary',
 												active !== null && active !== index && 'opacity-45',
 											)}
@@ -240,14 +230,14 @@ export function DailyChart({ points: daily, previous: previousDaily }: Props) {
 									}}
 								>
 									<b className="block font-medium">
-										{LONG.format(asDate(current.day))}
+										{formatWeekdayUtc(asDate(current.day))}
 									</b>
 									<span className="figures font-mono">
-										{formatCost(current.cost_micros)}
+										{formatCost(current.cost_micros, money)}
 									</span>
 									{before ? (
 										<span className="figures block font-mono text-muted-foreground">
-											{formatCost(before.cost_micros)} avant
+											{formatCost(before.cost_micros, money)} avant
 										</span>
 									) : null}
 									<span className="block text-muted-foreground">
@@ -256,7 +246,7 @@ export function DailyChart({ points: daily, previous: previousDaily }: Props) {
 									</span>
 								</output>
 							) : null}
-						</div>
+						</fieldset>
 						{previous ? (
 							<div className="mt-1 flex items-center gap-1.5 text-[11px] text-muted-foreground">
 								<i
@@ -269,13 +259,13 @@ export function DailyChart({ points: daily, previous: previousDaily }: Props) {
 						<div className="mt-1 flex justify-between font-mono text-[10.5px] text-faint">
 							{axisIndexes(points.length).map((index) => (
 								<span key={index}>
-									{SHORT.format(asDate(points[index]?.day ?? ''))}
+									{formatDayUtc(asDate(points[index]?.day ?? ''))}
 								</span>
 							))}
 						</div>
 					</div>
 				</div>
 			)}
-		</section>
+		</div>
 	)
 }

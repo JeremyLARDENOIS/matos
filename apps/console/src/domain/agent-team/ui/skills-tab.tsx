@@ -1,29 +1,46 @@
-import { type FormEvent, useState } from 'react'
+import { Link } from '@tanstack/react-router'
+import { Search, Sparkles } from 'lucide-react'
+import { useState } from 'react'
 import { Button } from '#/components/ui/button'
-import { CTL } from '#/domain/agent-team/ui/field-row'
-import { HumanAvatar } from '#/domain/agent-team/ui/human-avatar'
+import { Checkbox } from '#/components/ui/checkbox'
+import { Input } from '#/components/ui/input'
 import { DetailSection } from '#/domain/agent-team/ui/panel'
-import { DETAIL_ROW, Empty, Rows, Ttl } from '#/domain/agent-team/ui/rows'
+import { Empty } from '#/domain/agent-team/ui/rows'
+import { toggled } from '#/domain/agent-team/wizard'
+import { filterSkills, type Skill } from '#/domain/skills/model'
 
 interface Props {
-	skills: ReadonlyArray<string>
-	/** Slugs du catalogue de compétences (non archivées). */
-	catalog: ReadonlyArray<string>
+	active: ReadonlyArray<string>
+	selected: ReadonlyArray<string>
+	catalog: ReadonlyArray<Skill>
+	loading: boolean
+	error: boolean
 	busy: boolean
-	onAdd: (skill: string) => void
-	onRemove: (skill: string) => void
+	onChange: (skills: ReadonlyArray<string>) => void
+	onRetry: () => void
 }
 
-export function SkillsTab({ skills, catalog, busy, onAdd, onRemove }: Props) {
-	const [draft, setDraft] = useState('')
-	const suggestions = catalog.filter((skill) => !skills.includes(skill))
-	const submit = (event: FormEvent) => {
-		event.preventDefault()
-		const skill = draft.trim()
-		if (!skill || skills.includes(skill)) return
-		onAdd(skill)
-		setDraft('')
-	}
+const ROW = 'border-t px-4 py-2.5 first:border-t-0'
+
+export function SkillsTab({
+	active,
+	selected,
+	catalog,
+	loading,
+	error,
+	busy,
+	onChange,
+	onRetry,
+}: Props) {
+	const [query, setQuery] = useState('')
+	const needle = query.trim()
+	const unknown = active.filter(
+		(slug) => !catalog.some((skill) => skill.slug === slug),
+	)
+	const shown = filterSkills(catalog, query)
+	const shownUnknown = unknown.filter((slug) =>
+		slug.toLowerCase().includes(needle.toLowerCase()),
+	)
 	return (
 		<DetailSection
 			title="Compétences"
@@ -31,69 +48,91 @@ export function SkillsTab({ skills, catalog, busy, onAdd, onRemove }: Props) {
 			description={
 				<>
 					<b className="font-semibold text-foreground">
-						{skills.length} {skills.length > 1 ? 'activées' : 'activée'}
+						{selected.length} {selected.length > 1 ? 'activées' : 'activée'}
 					</b>{' '}
-					· appliqué au prochain run
+					· choisies parmi celles de l'organisation, appliquées au prochain run
 				</>
 			}
+			actions={<Link to="/skills">Gérer les compétences</Link>}
 		>
-			{skills.length === 0 ? (
-				<Empty title="Aucune compétence">
-					Ajoute une compétence par son nom ci-dessous.
-				</Empty>
-			) : (
-				<Rows>
-					{skills.map((skill) => (
-						<div key={skill} className={DETAIL_ROW}>
-							<HumanAvatar initials={skill[0]?.toUpperCase() ?? ''} size={26} />
-							<Ttl title={skill} titleMono />
-							<Button
-								type="button"
-								variant="outline"
-								size="sm"
-								disabled={busy}
-								aria-label={`Retirer ${skill}`}
-								onClick={() => onRemove(skill)}
-							>
-								Retirer
-							</Button>
-						</div>
-					))}
-				</Rows>
-			)}
-			<form
-				aria-label="Ajouter une compétence"
-				onSubmit={submit}
-				className="flex gap-2 border-t px-6 py-5"
-			>
-				<input
-					aria-label="Nom de la compétence"
-					className={CTL}
-					placeholder="ex. humanizer"
-					value={draft}
-					onChange={(event) => setDraft(event.target.value)}
-				/>
-				<Button type="submit" disabled={busy || !draft.trim()}>
-					Ajouter
-				</Button>
-			</form>
-			{suggestions.length > 0 ? (
-				<div className="flex flex-wrap items-center gap-2 border-t px-6 py-4 text-[13px] text-muted-foreground">
-					Suggestions :
-					{suggestions.map((skill) => (
-						<button
-							key={skill}
-							type="button"
-							disabled={busy}
-							aria-label={`Ajouter ${skill}`}
-							onClick={() => onAdd(skill)}
-							className="rounded-full border bg-secondary px-3 py-1 text-[13px] text-muted-foreground hover:text-foreground"
-						>
-							+ {skill}
-						</button>
-					))}
+			{error ? (
+				<div role="alert" className="grid justify-items-start gap-3 px-4 py-3">
+					<p className="m-0 text-signal-danger">
+						Impossible de charger les compétences.
+					</p>
+					<Button variant="outline" onClick={onRetry}>
+						Réessayer
+					</Button>
 				</div>
-			) : null}
+			) : loading ? (
+				<output className="block px-4 py-3 text-muted-foreground">
+					Chargement des compétences…
+				</output>
+			) : (
+				<>
+					{catalog.length > 0 ? (
+						<div className="border-b px-4 py-2.5">
+							<Input
+								type="search"
+								aria-label="Rechercher une compétence"
+								placeholder="Rechercher une compétence"
+								value={query}
+								onChange={(event) => setQuery(event.target.value)}
+								leading={<Search aria-hidden="true" />}
+								clearable
+								wrapperClassName="max-w-[360px]"
+							/>
+						</div>
+					) : null}
+					{needle && shown.length + shownUnknown.length === 0 ? (
+						<p role="status" className="m-0 px-4 py-3 text-muted-foreground">
+							{`Aucune compétence ne correspond à « ${needle} ».`}
+						</p>
+					) : null}
+					{shown.length + shownUnknown.length > 0 ? (
+						<ul aria-label="Compétences" className="m-0 list-none p-0">
+							{shown.map((skill) => (
+								<li key={skill.slug} className={ROW}>
+									<Checkbox
+										label={skill.name}
+										description={skill.description || skill.slug}
+										checked={selected.includes(skill.slug)}
+										disabled={busy}
+										onCheckedChange={() =>
+											onChange(toggled(selected, skill.slug))
+										}
+									/>
+								</li>
+							))}
+							{shownUnknown.map((slug) => (
+								<li key={slug} className={ROW}>
+									<Checkbox
+										label={slug}
+										description="Absente de l'organisation"
+										checked={selected.includes(slug)}
+										disabled={busy}
+										onCheckedChange={() => onChange(toggled(selected, slug))}
+									/>
+								</li>
+							))}
+						</ul>
+					) : null}
+					{catalog.length === 0 ? (
+						<Empty
+							icon={<Sparkles aria-hidden="true" className="mx-auto size-5" />}
+							title="Aucune compétence dans l'organisation"
+							className={unknown.length > 0 ? 'border-t' : undefined}
+						>
+							<p className="m-0 mb-3">
+								Crée une compétence pour pouvoir la donner à cet agent.
+							</p>
+							<Button asChild variant="outline">
+								<Link to="/skills">Créer une compétence</Link>
+							</Button>
+						</Empty>
+					) : null}
+				</>
+			)}
 		</DetailSection>
 	)
 }

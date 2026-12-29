@@ -1,0 +1,178 @@
+# FerrisKey 0.10.2 (API and admin webapp) of the local k3d cluster.
+# API on http://auth.localhost (issuer http://auth.localhost/realms/<realm>),
+# webapp on http://admin.auth.localhost. Secrets `ferriskey-db` and
+# `ferriskey-admin` are created by scripts/k3d-up.sh.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ferriskey-api
+  namespace: ferriskey
+  labels:
+    app: ferriskey-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ferriskey-api
+  template:
+    metadata:
+      labels:
+        app: ferriskey-api
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: ghcr.io/ferriskey/ferriskey-api:0.10.2
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: SERVER_PUBLIC_URL
+              value: http://auth.localhost
+            - name: ALLOWED_ORIGINS
+              value: http://matos.localhost,http://admin.auth.localhost
+            - name: WEBAPP_URL
+              value: http://admin.auth.localhost
+            - name: AUTHZ_ENABLED
+              value: "true"
+            - name: DATABASE_HOST
+              value: postgres.matos-data.svc.cluster.local
+            - name: DATABASE_PORT
+              value: "5432"
+            - name: DATABASE_NAME
+              value: ferriskey
+            - name: DATABASE_USER
+              value: matos
+            - name: DATABASE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ferriskey-db
+                  key: password
+            - name: ADMIN_USERNAME
+              value: admin
+            - name: ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ferriskey-admin
+                  key: password
+          ports:
+            - name: http
+              containerPort: 3333
+          readinessProbe:
+            httpGet:
+              path: /realms/master/.well-known/openid-configuration
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ferriskey-api
+  namespace: ferriskey
+spec:
+  selector:
+    app: ferriskey-api
+  ports:
+    - name: http
+      port: 3333
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ferriskey-webapp
+  namespace: ferriskey
+  labels:
+    app: ferriskey-webapp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ferriskey-webapp
+  template:
+    metadata:
+      labels:
+        app: ferriskey-webapp
+    spec:
+      containers:
+        - name: webapp
+          image: ghcr.io/ferriskey/ferriskey-webapp:0.10.2
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: API_URL
+              value: http://auth.localhost
+          ports:
+            - name: http
+              containerPort: 80
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ferriskey-webapp
+  namespace: ferriskey
+spec:
+  selector:
+    app: ferriskey-webapp
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ferriskey
+  namespace: ferriskey
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: web
+spec:
+  rules:
+    - host: auth.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: ferriskey-api
+                port:
+                  name: http
+    - host: admin.auth.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: ferriskey-webapp
+                port:
+                  name: http

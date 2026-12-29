@@ -4,9 +4,9 @@ import {
 	type Harness,
 	harnessOfModel,
 	hasUsableKey,
-	keySourceLabel,
 	keySourceOf,
 } from '#/domain/agent-team/harness'
+import { personalKey } from '#/test-utils/harnesses'
 
 const HARNESSES: ReadonlyArray<Harness> = [
 	{
@@ -38,16 +38,23 @@ describe('harness', () => {
 		expect(adapterNameOf(HARNESSES, 'x', 'Cursor')).toBe('Claude Code')
 	})
 
+	it('ignores the keys that are turned off', () => {
+		const off = (group: ReturnType<typeof personalKey>) => ({
+			...group,
+			keys: group.keys.map((key) => ({ ...key, enabled: false })),
+		})
+		const mine = [off(personalKey('openai'))]
+		expect(keySourceOf('openai', mine, []).kind).toBe('none')
+		expect(keySourceOf('openai', mine, [personalKey('openai')]).kind).toBe(
+			'organization',
+		)
+		expect(keySourceOf('openai', [], [off(personalKey('openai'))]).kind).toBe(
+			'none',
+		)
+	})
+
 	it('resolves the key source', () => {
-		const mine = [
-			{
-				kind: 'openai' as const,
-				preview: 'sk-…ab',
-				default_model: 'gpt-6-sol',
-				is_default: true,
-				updated_at: '',
-			},
-		]
+		const mine = [personalKey('openai', 'sk-…ab')]
 		expect(keySourceOf('openai', mine, [])).toEqual({
 			kind: 'personal',
 			preview: 'sk-…ab',
@@ -58,8 +65,5 @@ describe('harness', () => {
 		expect(keySourceOf('anthropic', mine, []).kind).toBe('none')
 		expect(keySourceOf('anthropic', undefined, []).kind).toBe('loading')
 		expect(hasUsableKey({ kind: 'none' })).toBe(false)
-		expect(keySourceLabel({ kind: 'organization' }, false)).toBe(
-			"Clé de l'organisation",
-		)
 	})
 })

@@ -1,6 +1,11 @@
-use std::time::Duration;
+use std::{sync::OnceLock, time::Duration};
 
+use chrono::{DateTime, Utc};
 use matos_common::CoreError;
+use opentelemetry::{
+    global,
+    metrics::{Counter, Histogram},
+};
 use sqlx::{PgPool, postgres::PgListener};
 
 use super::postgres::{OUTBOX_CHANNEL, claim_pending, mark_published};
@@ -23,6 +28,41 @@ impl Default for OutboxRelayConfig {
             retry_delay: Duration::from_secs(1),
         }
     }
+}
+
+struct RelayMetrics {
+    published: Counter<u64>,
+    lag: Histogram<f64>,
+}
+
+fn metrics() -> &'static RelayMetrics {
+    static METRICS: OnceLock<RelayMetrics> = OnceLock::new();
+    METRICS.get_or_init(|| {
+        let meter = global::meter("matos-outbox");
+        RelayMetrics {
+            published: meter
+                .u64_counter("matos.outbox.published")
+                .with_unit("{event}")
+                .with_description("Outbox events published to the bus")
+                .build(),
+            lag: meter
+                .f64_histogram("matos.outbox.lag")
+                .with_unit("s")
+                .with_description("Delay between an event's creation and its publication")
+                .with_boundaries(LAG_BOUNDARIES.to_vec())
+                .build(),
+        }
+    })
+}
+
+const LAG_BOUNDARIES: [f64; 12] = [
+    0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 300.0,
+];
+
+fn lag_seconds(occurred_at: DateTime<Utc>, published_at: DateTime<Utc>) -> f64 {
+    (published_at - occurred_at)
+        .to_std()
+        .map_or(0.0, |lag| lag.as_secs_f64())
 }
 
 /// Publishes committed outbox events to the bus, then stamps them. A crash
@@ -84,7 +124,35 @@ impl<B: EventBus> OutboxRelay<B> {
         self.bus.publish(&envelopes).await?;
         mark_published(&mut tx, &ids).await?;
         tx.commit().await.map_err(map_sqlx_error)?;
+        let metrics = metrics();
+        let published_at = Utc::now();
+        metrics.published.add(envelopes.len() as u64, &[]);
+        for envelope in &envelopes {
+            metrics
+                .lag
+                .record(lag_seconds(envelope.occurred_at, published_at), &[]);
+        }
         tracing::debug!(count = ids.len(), "outbox events published");
         Ok(ids.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::TimeDelta;
+
+    use super::*;
+
+    #[test]
+    fn the_lag_is_the_time_between_creation_and_publication() {
+        let created = Utc::now();
+        let lag = lag_seconds(created, created + TimeDelta::milliseconds(2500));
+        assert!((lag - 2.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_clock_skew_never_yields_a_negative_lag() {
+        let created = Utc::now();
+        assert_eq!(lag_seconds(created, created - TimeDelta::seconds(3)), 0.0);
     }
 }

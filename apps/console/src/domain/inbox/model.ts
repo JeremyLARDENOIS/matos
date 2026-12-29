@@ -9,6 +9,7 @@ export const KIND_LABEL: Readonly<Record<InboxKind, string>> = {
 	card: 'Tâche',
 	source: 'Source',
 	routine: 'Routine',
+	budget: 'Budget',
 }
 
 export type InboxTarget =
@@ -16,6 +17,7 @@ export type InboxTarget =
 	| {
 			kind: 'page'
 			to: '/approvals' | '/routines' | '/sources' | '/audit/{-$tab}' | '/tasks'
+			tab?: 'budgets'
 	  }
 	| { kind: 'internal'; href: string }
 	| { kind: 'external'; href: string }
@@ -40,5 +42,7 @@ export function targetOf(item: InboxItem): InboxTarget {
 			return { kind: 'page', to: '/audit/{-$tab}' }
 		case 'card':
 			return { kind: 'page', to: '/tasks' }
+		case 'budget':
+			return { kind: 'page', to: '/audit/{-$tab}', tab: 'budgets' }
 	}
 }

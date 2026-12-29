@@ -10,7 +10,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tracing::{Instrument, field, info_span};
 
-use crate::usage::truncate_chars;
+use crate::{refusal, usage::truncate_chars};
 
 const VERSION: &str = "2023-06-01";
 const ERROR_MAX_CHARS: usize = 300;
@@ -71,7 +71,59 @@ impl Request<'_> {
                 "format": { "type": "json_schema", "schema": schema }
             });
         }
+        mark_cache_breakpoints(&mut body);
         body
+    }
+}
+
+pub(crate) fn mark_cache_breakpoints(body: &mut Value) {
+    let breakpoint = json!({ "type": "ephemeral" });
+    match body["system"].as_str() {
+        Some("") => {
+            if let Some(fields) = body.as_object_mut() {
+                fields.remove("system");
+            }
+        }
+        Some(text) => {
+            body["system"] = json!([
+                { "type": "text", "text": text, "cache_control": breakpoint }
+            ]);
+        }
+        None => {}
+    }
+    let Some(last) = body["messages"]
+        .as_array_mut()
+        .and_then(|messages| messages.last_mut())
+    else {
+        return;
+    };
+    if let Some(text) = last["content"].as_str() {
+        if text.is_empty() {
+            return;
+        }
+        last["content"] = json!([{ "type": "text", "text": text }]);
+    }
+    if let Some(block) = last["content"]
+        .as_array_mut()
+        .and_then(|blocks| blocks.last_mut())
+        .and_then(Value::as_object_mut)
+    {
+        block.insert("cache_control".into(), breakpoint);
+    }
+}
+
+pub(crate) fn usage_of(model: &str, usage: &Value) -> Usage {
+    let count = |field: &str| usage[field].as_u64().unwrap_or(0);
+    let cache_read_tokens = count("cache_read_input_tokens");
+    let cache_creation_tokens = count("cache_creation_input_tokens");
+    Usage {
+        model: model.to_owned(),
+        input_tokens: count("input_tokens")
+            .saturating_add(cache_read_tokens)
+            .saturating_add(cache_creation_tokens),
+        output_tokens: count("output_tokens"),
+        cache_read_tokens,
+        cache_creation_tokens,
     }
 }
 
@@ -140,7 +192,11 @@ impl Api {
                 self.key.expose(),
                 &body,
             );
-            return Err(http_failure(status.as_u16(), &body));
+            return Err(http_failure(
+                status.as_u16(),
+                &body,
+                refusal::retry_after(&headers),
+            ));
         }
         parse(request.model, &body)
     }
@@ -206,11 +262,7 @@ fn parse(model: &str, body: &str) -> Result<Reply, CoreError> {
     Ok(Reply {
         content,
         stop_reason,
-        usage: Usage {
-            model: model.to_owned(),
-            input_tokens: value["usage"]["input_tokens"].as_u64().unwrap_or(0),
-            output_tokens: value["usage"]["output_tokens"].as_u64().unwrap_or(0),
-        },
+        usage: usage_of(model, &value["usage"]),
     })
 }
 
@@ -259,7 +311,14 @@ pub(crate) fn log_refusal(
     );
 }
 
-pub(crate) fn http_failure(status: u16, body: &str) -> CoreError {
+pub(crate) fn http_failure(
+    status: u16,
+    body: &str,
+    retry_after: Option<std::time::Duration>,
+) -> CoreError {
+    if let Some(refused) = refusal::unavailable(status, body, retry_after) {
+        return refused;
+    }
     let detail = serde_json::from_str::<Value>(body)
         .ok()
         .and_then(|value| value["error"]["message"].as_str().map(str::to_owned))
@@ -267,8 +326,7 @@ pub(crate) fn http_failure(status: u16, body: &str) -> CoreError {
     let detail = truncate_chars(&detail, ERROR_MAX_CHARS);
     let message = format!("the language model call returned {status}: {detail}");
     match status {
-        408 | 409 | 429 | 500..=599 => CoreError::Internal(message),
-        401 | 403 => CoreError::Invalid(format!("{message} (check the provider API key)")),
+        408 | 409 | 500..=599 => CoreError::Internal(message),
         _ => CoreError::Invalid(message),
     }
 }
@@ -288,6 +346,10 @@ pub(crate) fn authenticate(
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use std::time::Duration;
+
+    use matos_common::UnavailableReason;
+
     use super::*;
 
     #[test]
@@ -304,6 +366,82 @@ mod tests {
             .unwrap();
         assert_eq!(key.headers()["x-api-key"], "sk-ant-api03-k");
         assert!(key.headers().get("authorization").is_none());
+    }
+
+    #[test]
+    fn the_system_prompt_and_the_last_message_are_cache_breakpoints() {
+        let messages = [
+            json!({ "role": "user", "content": "first" }),
+            json!({ "role": "assistant", "content": [{ "type": "text", "text": "ok" }] }),
+            json!({ "role": "user", "content": "second" }),
+        ];
+        let body = Request {
+            model: "m",
+            max_tokens: 10,
+            system: "rules",
+            messages: &messages,
+            tools: None,
+            schema: None,
+        }
+        .body();
+        assert_eq!(
+            body["system"],
+            json!([{ "type": "text", "text": "rules", "cache_control": { "type": "ephemeral" } }])
+        );
+        assert_eq!(
+            body["messages"][2]["content"],
+            json!([{ "type": "text", "text": "second", "cache_control": { "type": "ephemeral" } }])
+        );
+        assert_eq!(body["messages"][0]["content"], "first");
+        assert!(
+            body["messages"][1]["content"][0]
+                .get("cache_control")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn an_empty_system_prompt_is_left_out_and_a_tool_result_is_marked() {
+        let messages = [json!({
+            "role": "user",
+            "content": [{ "type": "tool_result", "tool_use_id": "t", "content": "done" }]
+        })];
+        let body = Request {
+            model: "m",
+            max_tokens: 10,
+            system: "",
+            messages: &messages,
+            tools: None,
+            schema: None,
+        }
+        .body();
+        assert!(body.get("system").is_none());
+        assert_eq!(
+            body["messages"][0]["content"][0]["cache_control"],
+            json!({ "type": "ephemeral" })
+        );
+    }
+
+    #[test]
+    fn cached_tokens_count_as_input_and_are_kept_apart() {
+        let usage = usage_of(
+            "m",
+            &json!({
+                "input_tokens": 10,
+                "cache_read_input_tokens": 900,
+                "cache_creation_input_tokens": 90,
+                "output_tokens": 7
+            }),
+        );
+        assert_eq!(
+            (
+                usage.input_tokens,
+                usage.cache_read_tokens,
+                usage.cache_creation_tokens,
+                usage.output_tokens
+            ),
+            (1_000, 900, 90, 7)
+        );
     }
 
     #[test]
@@ -373,17 +511,40 @@ mod tests {
     }
 
     #[test]
-    fn http_failures_are_retryable_only_when_transient() {
+    fn http_failures_are_classified_by_what_another_key_can_fix() {
         let overloaded = http_failure(
             529,
             r#"{"type":"error","error":{"type":"overloaded_error","message":"busy"}}"#,
+            None,
         );
-        assert!(matches!(overloaded, CoreError::Internal(message) if message.contains("busy")));
-        assert!(matches!(http_failure(429, "{}"), CoreError::Internal(_)));
         assert!(matches!(
-            http_failure(401, r#"{"error":{"message":"invalid x-api-key"}}"#),
-            CoreError::Invalid(message) if message.contains("API key")
+            overloaded,
+            CoreError::Unavailable {
+                reason: UnavailableReason::Overloaded,
+                retry_after: None
+            }
         ));
-        assert!(matches!(http_failure(400, "oops"), CoreError::Invalid(_)));
+        assert!(matches!(
+            http_failure(429, "{}", Some(Duration::from_secs(30))),
+            CoreError::Unavailable {
+                reason: UnavailableReason::RateLimited,
+                retry_after: Some(wait)
+            } if wait == Duration::from_secs(30)
+        ));
+        assert!(matches!(
+            http_failure(401, r#"{"error":{"message":"invalid x-api-key"}}"#, None),
+            CoreError::Unavailable {
+                reason: UnavailableReason::Unauthorized,
+                ..
+            }
+        ));
+        assert!(matches!(
+            http_failure(408, "{}", None),
+            CoreError::Internal(_)
+        ));
+        assert!(matches!(
+            http_failure(400, "oops", None),
+            CoreError::Invalid(_)
+        ));
     }
 }

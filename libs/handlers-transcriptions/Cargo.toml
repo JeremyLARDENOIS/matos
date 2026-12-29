@@ -11,12 +11,13 @@ axum-extra.workspace = true
 matos-core.workspace = true
 matos-handlers.workspace = true
 serde.workspace = true
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["rt", "sync"] }
 utoipa.workspace = true
 
 [dev-dependencies]
 matos-core = { workspace = true, features = ["test-policies"] }
 matos-auth.workspace = true
+chrono.workspace = true
 matos-common.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true

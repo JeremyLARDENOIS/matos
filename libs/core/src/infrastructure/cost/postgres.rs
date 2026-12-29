@@ -3,8 +3,8 @@ use matos_macros::repository;
 
 use crate::{
     domain::cost::{
-        AgentRef, AgentRow, CostFilter, DaySpend, Period, ProjectAgentRow, Spent, TaskAgentRow,
-        UserModelRow, ports::CostRepository,
+        AgentRef, AgentRow, CardFlow, CostFilter, DaySpend, Period, ProjectAgentRow, Spent,
+        TaskAgentRow, UserModelRow, ports::CostRepository,
     },
     infrastructure::postgres::{SharedTx, map_sqlx_error},
 };
@@ -45,12 +45,13 @@ impl CostRepository for PgCostRepository<'_> {
         let mut tx = self.tx.lock().await;
         let rows = sqlx::query!(
             r#"
-            SELECT p.id AS "project_id?", p.name AS "project_name?",
-                   a.id AS "agent_id?", COALESCE(a.name, s.agent, 'unknown') AS "agent_name!",
-                   count(DISTINCT s.run_id) AS "runs!",
-                   COALESCE(sum(s.input_tokens), 0)::bigint AS "input_tokens!",
-                   COALESCE(sum(s.output_tokens), 0)::bigint AS "output_tokens!",
-                   COALESCE(sum(s.cost_micros), 0)::bigint AS "cost_micros!"
+            WITH run_rows AS (
+            SELECT p.id AS project_id, p.name AS project_name,
+                   a.id AS agent_id, COALESCE(a.name, s.agent, 'unknown') AS agent_name,
+                   count(DISTINCT s.run_id) AS runs,
+                   COALESCE(sum(s.input_tokens), 0)::bigint AS input_tokens,
+                   COALESCE(sum(s.output_tokens), 0)::bigint AS output_tokens,
+                   COALESCE(sum(s.cost_micros), 0)::bigint AS cost_micros
             FROM run_steps s
             JOIN runs r ON r.id = s.run_id AND r.organization_id = s.organization_id
             LEFT JOIN agent_tasks t ON t.run_id = s.run_id AND t.organization_id = s.organization_id
@@ -62,7 +63,39 @@ impl CostRepository for PgCostRepository<'_> {
             WHERE s.organization_id = $1 AND s.started_at >= $2 AND s.started_at < $3
               AND ($4::uuid IS NULL OR a.id = $4) AND ($5::uuid IS NULL OR r.card_id = $5)
             GROUP BY p.id, p.name, a.id, COALESCE(a.name, s.agent, 'unknown')
-            ORDER BY 8 DESC, p.name, 4, a.id
+            ),
+            captain_rows AS (
+            SELECT NULL::uuid AS project_id, NULL::text AS project_name,
+                   NULL::uuid AS agent_id, 'Captain'::text AS agent_name,
+                   count(DISTINCT c.conversation_id) AS runs,
+                   COALESCE(sum(c.input_tokens), 0)::bigint AS input_tokens,
+                   COALESCE(sum(c.output_tokens), 0)::bigint AS output_tokens,
+                   COALESCE(sum(c.cost_micros), 0)::bigint AS cost_micros
+            FROM conversation_costs c
+            WHERE c.organization_id = $1 AND c.created_at >= $2 AND c.created_at < $3
+              AND $4::uuid IS NULL AND $5::uuid IS NULL
+            HAVING count(*) > 0
+            ),
+            router_rows AS (
+            SELECT NULL::uuid AS project_id, NULL::text AS project_name,
+                   NULL::uuid AS agent_id, 'Router'::text AS agent_name,
+                   count(*) AS runs,
+                   COALESCE(sum(g.input_tokens), 0)::bigint AS input_tokens,
+                   COALESCE(sum(g.output_tokens), 0)::bigint AS output_tokens,
+                   COALESCE(sum(g.cost_micros), 0)::bigint AS cost_micros
+            FROM card_routings g
+            WHERE g.organization_id = $1 AND g.created_at >= $2 AND g.created_at < $3
+              AND g.router_model IS NOT NULL
+              AND $4::uuid IS NULL AND ($5::uuid IS NULL OR g.card_id = $5)
+            HAVING count(*) > 0
+            )
+            SELECT project_id AS "project_id?", project_name AS "project_name?",
+                   agent_id AS "agent_id?", agent_name AS "agent_name!",
+                   runs AS "runs!", input_tokens AS "input_tokens!",
+                   output_tokens AS "output_tokens!", cost_micros AS "cost_micros!"
+            FROM (SELECT * FROM run_rows UNION ALL SELECT * FROM captain_rows
+                  UNION ALL SELECT * FROM router_rows) u
+            ORDER BY 8 DESC, project_name, 4, agent_id
             "#,
             organization_id.0,
             period.from(),
@@ -94,11 +127,12 @@ impl CostRepository for PgCostRepository<'_> {
         let mut tx = self.tx.lock().await;
         let rows = sqlx::query!(
             r#"
-            SELECT a.id AS "agent_id?", COALESCE(a.name, s.agent, 'unknown') AS "agent_name!",
-                   count(DISTINCT s.run_id) AS "runs!",
-                   COALESCE(sum(s.input_tokens), 0)::bigint AS "input_tokens!",
-                   COALESCE(sum(s.output_tokens), 0)::bigint AS "output_tokens!",
-                   COALESCE(sum(s.cost_micros), 0)::bigint AS "cost_micros!"
+            WITH run_rows AS (
+            SELECT a.id AS agent_id, COALESCE(a.name, s.agent, 'unknown') AS agent_name,
+                   count(DISTINCT s.run_id) AS runs,
+                   COALESCE(sum(s.input_tokens), 0)::bigint AS input_tokens,
+                   COALESCE(sum(s.output_tokens), 0)::bigint AS output_tokens,
+                   COALESCE(sum(s.cost_micros), 0)::bigint AS cost_micros
             FROM run_steps s
             JOIN runs r ON r.id = s.run_id AND r.organization_id = s.organization_id
             LEFT JOIN agent_tasks t ON t.run_id = s.run_id AND t.organization_id = s.organization_id
@@ -106,7 +140,36 @@ impl CostRepository for PgCostRepository<'_> {
             WHERE s.organization_id = $1 AND s.started_at >= $2 AND s.started_at < $3
               AND ($4::uuid IS NULL OR a.id = $4) AND ($5::uuid IS NULL OR r.card_id = $5)
             GROUP BY a.id, COALESCE(a.name, s.agent, 'unknown')
-            ORDER BY 6 DESC, 2, a.id
+            ),
+            captain_rows AS (
+            SELECT NULL::uuid AS agent_id, 'Captain'::text AS agent_name,
+                   count(DISTINCT c.conversation_id) AS runs,
+                   COALESCE(sum(c.input_tokens), 0)::bigint AS input_tokens,
+                   COALESCE(sum(c.output_tokens), 0)::bigint AS output_tokens,
+                   COALESCE(sum(c.cost_micros), 0)::bigint AS cost_micros
+            FROM conversation_costs c
+            WHERE c.organization_id = $1 AND c.created_at >= $2 AND c.created_at < $3
+              AND $4::uuid IS NULL AND $5::uuid IS NULL
+            HAVING count(*) > 0
+            ),
+            router_rows AS (
+            SELECT NULL::uuid AS agent_id, 'Router'::text AS agent_name,
+                   count(*) AS runs,
+                   COALESCE(sum(g.input_tokens), 0)::bigint AS input_tokens,
+                   COALESCE(sum(g.output_tokens), 0)::bigint AS output_tokens,
+                   COALESCE(sum(g.cost_micros), 0)::bigint AS cost_micros
+            FROM card_routings g
+            WHERE g.organization_id = $1 AND g.created_at >= $2 AND g.created_at < $3
+              AND g.router_model IS NOT NULL
+              AND $4::uuid IS NULL AND ($5::uuid IS NULL OR g.card_id = $5)
+            HAVING count(*) > 0
+            )
+            SELECT agent_id AS "agent_id?", agent_name AS "agent_name!",
+                   runs AS "runs!", input_tokens AS "input_tokens!",
+                   output_tokens AS "output_tokens!", cost_micros AS "cost_micros!"
+            FROM (SELECT * FROM run_rows UNION ALL SELECT * FROM captain_rows
+                  UNION ALL SELECT * FROM router_rows) u
+            ORDER BY 6 DESC, 2, agent_id
             "#,
             organization_id.0,
             period.from(),
@@ -187,10 +250,11 @@ impl CostRepository for PgCostRepository<'_> {
         let mut tx = self.tx.lock().await;
         let rows = sqlx::query!(
             r#"
-            SELECT r.initiated_by AS "user!", COALESCE(s.model, 'unknown') AS "model!",
-                   COALESCE(sum(s.input_tokens), 0)::bigint AS "input_tokens!",
-                   COALESCE(sum(s.output_tokens), 0)::bigint AS "output_tokens!",
-                   COALESCE(sum(s.cost_micros), 0)::bigint AS "cost_micros!"
+            WITH run_rows AS (
+            SELECT r.initiated_by AS "user", COALESCE(s.model, 'unknown') AS model,
+                   COALESCE(sum(s.input_tokens), 0)::bigint AS input_tokens,
+                   COALESCE(sum(s.output_tokens), 0)::bigint AS output_tokens,
+                   COALESCE(sum(s.cost_micros), 0)::bigint AS cost_micros
             FROM run_steps s
             JOIN runs r ON r.id = s.run_id AND r.organization_id = s.organization_id
             LEFT JOIN agent_tasks t ON t.run_id = s.run_id AND t.organization_id = s.organization_id
@@ -198,6 +262,35 @@ impl CostRepository for PgCostRepository<'_> {
             WHERE s.organization_id = $1 AND s.started_at >= $2 AND s.started_at < $3
               AND ($4::uuid IS NULL OR a.id = $4) AND ($5::uuid IS NULL OR r.card_id = $5)
             GROUP BY r.initiated_by, COALESCE(s.model, 'unknown')
+            ),
+            captain_rows AS (
+            SELECT c.owner_subject AS "user", c.model AS model,
+                   COALESCE(sum(c.input_tokens), 0)::bigint AS input_tokens,
+                   COALESCE(sum(c.output_tokens), 0)::bigint AS output_tokens,
+                   COALESCE(sum(c.cost_micros), 0)::bigint AS cost_micros
+            FROM conversation_costs c
+            WHERE c.organization_id = $1 AND c.created_at >= $2 AND c.created_at < $3
+              AND $4::uuid IS NULL AND $5::uuid IS NULL
+            GROUP BY c.owner_subject, c.model
+            ),
+            router_rows AS (
+            SELECT g.routed_by AS "user", g.router_model AS model,
+                   COALESCE(sum(g.input_tokens), 0)::bigint AS input_tokens,
+                   COALESCE(sum(g.output_tokens), 0)::bigint AS output_tokens,
+                   COALESCE(sum(g.cost_micros), 0)::bigint AS cost_micros
+            FROM card_routings g
+            WHERE g.organization_id = $1 AND g.created_at >= $2 AND g.created_at < $3
+              AND g.router_model IS NOT NULL
+              AND $4::uuid IS NULL AND ($5::uuid IS NULL OR g.card_id = $5)
+            GROUP BY g.routed_by, g.router_model
+            )
+            SELECT "user" AS "user!", model AS "model!",
+                   COALESCE(sum(input_tokens), 0)::bigint AS "input_tokens!",
+                   COALESCE(sum(output_tokens), 0)::bigint AS "output_tokens!",
+                   COALESCE(sum(cost_micros), 0)::bigint AS "cost_micros!"
+            FROM (SELECT * FROM run_rows UNION ALL SELECT * FROM captain_rows
+                  UNION ALL SELECT * FROM router_rows) u
+            GROUP BY "user", model
             ORDER BY 5 DESC, 1, 2
             "#,
             organization_id.0,
@@ -228,10 +321,11 @@ impl CostRepository for PgCostRepository<'_> {
         let mut tx = self.tx.lock().await;
         let rows = sqlx::query!(
             r#"
-            SELECT (s.started_at AT TIME ZONE 'UTC')::date AS "day!",
-                   COALESCE(sum(s.input_tokens), 0)::bigint AS "input_tokens!",
-                   COALESCE(sum(s.output_tokens), 0)::bigint AS "output_tokens!",
-                   COALESCE(sum(s.cost_micros), 0)::bigint AS "cost_micros!"
+            WITH run_rows AS (
+            SELECT (s.started_at AT TIME ZONE 'UTC')::date AS day,
+                   COALESCE(sum(s.input_tokens), 0)::bigint AS input_tokens,
+                   COALESCE(sum(s.output_tokens), 0)::bigint AS output_tokens,
+                   COALESCE(sum(s.cost_micros), 0)::bigint AS cost_micros
             FROM run_steps s
             JOIN runs r ON r.id = s.run_id AND r.organization_id = s.organization_id
             LEFT JOIN agent_tasks t ON t.run_id = s.run_id AND t.organization_id = s.organization_id
@@ -239,7 +333,36 @@ impl CostRepository for PgCostRepository<'_> {
             WHERE s.organization_id = $1 AND s.started_at >= $2 AND s.started_at < $3
               AND ($4::uuid IS NULL OR a.id = $4) AND ($5::uuid IS NULL OR r.card_id = $5)
             GROUP BY 1
-            ORDER BY 1
+            ),
+            captain_rows AS (
+            SELECT (c.created_at AT TIME ZONE 'UTC')::date AS day,
+                   COALESCE(sum(c.input_tokens), 0)::bigint AS input_tokens,
+                   COALESCE(sum(c.output_tokens), 0)::bigint AS output_tokens,
+                   COALESCE(sum(c.cost_micros), 0)::bigint AS cost_micros
+            FROM conversation_costs c
+            WHERE c.organization_id = $1 AND c.created_at >= $2 AND c.created_at < $3
+              AND $4::uuid IS NULL AND $5::uuid IS NULL
+            GROUP BY 1
+            ),
+            router_rows AS (
+            SELECT (g.created_at AT TIME ZONE 'UTC')::date AS day,
+                   COALESCE(sum(g.input_tokens), 0)::bigint AS input_tokens,
+                   COALESCE(sum(g.output_tokens), 0)::bigint AS output_tokens,
+                   COALESCE(sum(g.cost_micros), 0)::bigint AS cost_micros
+            FROM card_routings g
+            WHERE g.organization_id = $1 AND g.created_at >= $2 AND g.created_at < $3
+              AND g.router_model IS NOT NULL
+              AND $4::uuid IS NULL AND ($5::uuid IS NULL OR g.card_id = $5)
+            GROUP BY 1
+            )
+            SELECT day AS "day!",
+                   COALESCE(sum(input_tokens), 0)::bigint AS "input_tokens!",
+                   COALESCE(sum(output_tokens), 0)::bigint AS "output_tokens!",
+                   COALESCE(sum(cost_micros), 0)::bigint AS "cost_micros!"
+            FROM (SELECT * FROM run_rows UNION ALL SELECT * FROM captain_rows
+                  UNION ALL SELECT * FROM router_rows) u
+            GROUP BY day
+            ORDER BY day
             "#,
             organization_id.0,
             period.from(),
@@ -257,6 +380,75 @@ impl CostRepository for PgCostRepository<'_> {
                 spent: spent(row.input_tokens, row.output_tokens, row.cost_micros),
             })
             .collect())
+    }
+
+    async fn card_flow(
+        &mut self,
+        organization_id: OrganizationId,
+        period: &Period,
+    ) -> Result<CardFlow, CoreError> {
+        let mut tx = self.tx.lock().await;
+        let row = sqlx::query!(
+            r#"
+            WITH moves AS (
+                SELECT o.id, o.envelope->'payload'->>'card_id' AS card_id,
+                       o.envelope->'payload'->>'from' AS from_column,
+                       o.envelope->'payload'->>'to' AS to_column,
+                       o.created_at
+                FROM outbox_events o
+                WHERE o.organization_id = $1 AND o.kind = 'card.moved'
+            ),
+            finished AS (
+                SELECT card_id, min(created_at) AS finished_at
+                FROM moves
+                WHERE to_column = 'done' AND created_at >= $2 AND created_at < $3
+                GROUP BY card_id
+            ),
+            proposals AS (
+                SELECT o.envelope->'payload'->>'card_id' AS card_id, min(o.created_at) AS proposed_at
+                FROM outbox_events o
+                WHERE o.organization_id = $1 AND o.kind = 'card.proposed'
+                  AND o.created_at >= $2 AND o.created_at < $3
+                GROUP BY 1
+            ),
+            decisions AS (
+                SELECT p.card_id, d.to_column,
+                       extract(epoch FROM d.created_at - p.proposed_at)::float8 AS delay
+                FROM proposals p
+                JOIN LATERAL (
+                    SELECT m.to_column, m.created_at FROM moves m
+                    WHERE m.card_id = p.card_id AND m.from_column = 'proposed'
+                      AND m.created_at >= p.proposed_at
+                    ORDER BY m.created_at, m.id
+                    LIMIT 1
+                ) d ON d.created_at < $3
+            )
+            SELECT (SELECT count(*) FROM finished) AS "finished!",
+                   (SELECT count(*) FROM finished f WHERE NOT EXISTS (
+                        SELECT 1 FROM moves m
+                        WHERE m.card_id = f.card_id AND m.from_column = 'done'
+                          AND m.created_at < f.finished_at)) AS "finished_first_time!",
+                   (SELECT count(*) FROM proposals) AS "proposed!",
+                   (SELECT count(*) FROM decisions WHERE to_column = 'rejected') AS "rejected!",
+                   (SELECT count(*) FROM decisions WHERE to_column <> 'rejected') AS "validated!",
+                   (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY delay) FROM decisions)
+                       AS "median?"
+            "#,
+            organization_id.0,
+            period.from(),
+            period.to(),
+        )
+        .fetch_one(&mut ***tx)
+        .await
+        .map_err(map_sqlx_error)?;
+        Ok(CardFlow {
+            finished: row.finished,
+            finished_first_time: row.finished_first_time,
+            proposed: row.proposed,
+            proposed_validated: row.validated,
+            proposed_rejected: row.rejected,
+            decision_delay_median_seconds: row.median.map(|seconds| seconds.round() as i64),
+        })
     }
 
     async fn project_exists(

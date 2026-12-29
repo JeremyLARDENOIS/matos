@@ -4,23 +4,34 @@ import {
 	buildWizardPatch,
 	canAdvance,
 	initialWizard,
+	stepAfterName,
+	stepBefore,
 	toggled,
 } from '#/domain/agent-team/wizard'
 import { DEV } from '#/test-utils/team-agents'
 
 describe('wizard', () => {
-	it('blocks until name, adapter, key and model are set', () => {
+	it('asks for a name, then a starting point, then a template or a model', () => {
 		const w = initialWizard()
-		expect(canAdvance({ ...w, step: 0 })).toBe(false)
-		expect(canAdvance({ ...w, step: 0, name: ' Zoé ' })).toBe(true)
-		expect(canAdvance({ ...w, step: 1 })).toBe(false)
-		expect(canAdvance({ ...w, step: 1, adapter: 'codex' })).toBe(true)
-		expect(canAdvance({ ...w, step: 2 }, false)).toBe(false)
-		expect(canAdvance({ ...w, step: 2, key: ' ' }, false)).toBe(false)
-		expect(canAdvance({ ...w, step: 2, key: 'sk' }, false)).toBe(true)
-		expect(canAdvance({ ...w, step: 2 }, true)).toBe(true)
-		expect(canAdvance({ ...w, step: 3 })).toBe(false)
-		expect(canAdvance({ ...w, step: 3, model: 'gpt-6-sol' })).toBe(true)
+		expect(canAdvance(w)).toBe(false)
+		expect(canAdvance({ ...w, name: ' Zoé ' })).toBe(true)
+		const named = { ...w, name: 'Zoé' }
+		expect(canAdvance({ ...named, step: 'start' })).toBe(false)
+		expect(canAdvance({ ...named, step: 'template' })).toBe(false)
+		expect(canAdvance({ ...named, step: 'template', template: 'x' })).toBe(true)
+		expect(canAdvance({ ...named, step: 'config' })).toBe(true)
+		expect(canAdvance({ ...named, step: 'config', model: 'gpt-6-sol' })).toBe(
+			true,
+		)
+		expect(canAdvance({ ...w, step: 'config' })).toBe(false)
+	})
+
+	it('goes straight to the templates when one is already chosen', () => {
+		expect(stepAfterName(initialWizard())).toBe('start')
+		expect(stepAfterName(initialWizard('securite'))).toBe('template')
+		expect(stepBefore('template')).toBe('start')
+		expect(stepBefore('config')).toBe('start')
+		expect(stepBefore('start')).toBe('name')
 	})
 
 	it('starts with no connector and no parent', () => {
@@ -81,7 +92,6 @@ describe('wizard', () => {
 		const patch = buildWizardPatch(
 			{
 				...initialWizard(),
-				adapter: 'codex',
 				interval: 'Manuelle',
 				skills: ['humanizer'],
 			},

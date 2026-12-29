@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE budget_reservations SET actual_micros = $2\n             WHERE id = $1 AND status = 'reserved' AND actual_micros IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e2b84f2d4148f9a193630f77fc5147be0e166bba2a99e84060f793efc5ee6d40"
+}

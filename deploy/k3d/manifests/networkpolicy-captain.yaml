@@ -1,0 +1,45 @@
+# The Captain (chat agent) runs inside the api and calls mcp-kanban on MCP_URL
+# (libs/runtime-rig/src/captain). The chart's policies let only the worker and the
+# gateway reach mcp-kanban, and give the api no egress to it: these two policies
+# add that one path. NetworkPolicies are additive, nothing else is opened.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: matos-api-to-mcp-kanban
+  namespace: matos
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: matos
+      app.kubernetes.io/component: api
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: matos
+              app.kubernetes.io/component: mcp-kanban
+      ports:
+        - protocol: TCP
+          port: 4101
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: matos-mcp-kanban-from-api
+  namespace: matos
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: matos
+      app.kubernetes.io/component: mcp-kanban
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: matos
+              app.kubernetes.io/component: api
+      ports:
+        - protocol: TCP
+          port: 4101

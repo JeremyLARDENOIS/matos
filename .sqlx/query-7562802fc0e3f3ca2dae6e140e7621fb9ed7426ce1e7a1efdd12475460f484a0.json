@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE card_routings\n            SET changed_agent_id = $3, changed_by = $4, changed_at = $5\n            WHERE organization_id = $1 AND card_id = $2\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7562802fc0e3f3ca2dae6e140e7621fb9ed7426ce1e7a1efdd12475460f484a0"
+}

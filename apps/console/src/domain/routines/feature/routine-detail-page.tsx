@@ -220,7 +220,7 @@ function RoutineDetail({
 					</div>
 				)}
 			</header>
-			<Notice message={message} className="mb-3" />
+			<Notice message={message} />
 			<TabNav label="Sections de la routine" tabs={tabs} />
 			{current === 'apercu' ? (
 				<OverviewTab

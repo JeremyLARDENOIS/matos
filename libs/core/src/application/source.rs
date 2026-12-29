@@ -206,6 +206,7 @@ impl MatosUseCase {
                     assignee_agent: source.default_agent_id,
                     parent: None,
                     repositories: Vec::new(),
+                    model: None,
                     attachment_ids: Vec::new(),
                 },
             )
@@ -231,6 +232,7 @@ impl MatosUseCase {
                             StartAgentRun {
                                 expected_version: card.version,
                                 allow_writes: source.allow_writes,
+                                model: None,
                             },
                         )
                         .await

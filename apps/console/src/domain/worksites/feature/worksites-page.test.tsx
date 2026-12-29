@@ -185,6 +185,14 @@ describe('WorksitesPage', () => {
 		).toBe('/projects')
 	})
 
+	it('titles the worksites section', async () => {
+		window.localStorage.setItem(CURRENT_PROJECT_STORAGE_KEY, 'p1')
+		await open()
+		expect(
+			await screen.findByRole('heading', { level: 2, name: 'Lancés' }),
+		).toBeTruthy()
+	})
+
 	it('lists the repositories the GitHub app can reach', async () => {
 		window.localStorage.setItem(CURRENT_PROJECT_STORAGE_KEY, 'p1')
 		await open()

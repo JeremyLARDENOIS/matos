@@ -128,3 +128,38 @@ export function StatusIcon({ status, className }: Props) {
 		</svg>
 	)
 }
+
+const PILL: Record<IconStatus, { label: string; tone: string }> = {
+	backlog: {
+		label: 'À valider',
+		tone: 'bg-signal-attention-soft text-signal-attention-ink',
+	},
+	todo: { label: 'À faire', tone: 'bg-secondary text-muted-foreground' },
+	progress: { label: 'En cours', tone: 'bg-signal-running-soft text-link' },
+	queued: { label: 'En file', tone: 'bg-signal-running-soft text-link' },
+	done: {
+		label: 'Terminée',
+		tone: 'bg-signal-success-soft text-signal-success',
+	},
+	failed: {
+		label: 'En échec',
+		tone: 'bg-signal-danger-soft text-signal-danger',
+	},
+	stopped: { label: 'Arrêtée', tone: 'bg-secondary text-muted-foreground' },
+	cancelled: { label: 'Rejetée', tone: 'bg-secondary text-muted-foreground' },
+}
+
+/** Le statut d'une tâche en toutes lettres, dans une pastille. */
+export function StatusPill({ status }: { status: IconStatus }) {
+	const { label, tone } = PILL[status]
+	return (
+		<span
+			className={cn(
+				'rounded-full px-2 py-0.5 font-sans text-xs font-semibold',
+				tone,
+			)}
+		>
+			{label}
+		</span>
+	)
+}

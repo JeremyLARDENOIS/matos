@@ -6,12 +6,18 @@ metadata:
   labels:
     {{- include "matos.labels" (dict "root" . "component" "exporter") | nindent 4 }}
 data:
+  HEALTH_PORT: {{ .Values.exporter.healthPort | quote }}
   IGGY_ADDRESS: {{ .Values.config.iggy.address | quote }}
   IGGY_STREAM: {{ .Values.config.iggy.stream | quote }}
   IGGY_PARTITIONS: {{ .Values.config.iggy.partitions | quote }}
-  ANALYTICS_URI: {{ .Values.analytics.mountPath | quote }}
+  ANALYTICS_URI: {{ include "matos.analyticsUri" . | quote }}
   ANALYTICS_FLUSH_EVENTS: {{ .Values.exporter.flushEvents | quote }}
   ANALYTICS_FLUSH_SECS: {{ .Values.exporter.flushSecs | quote }}
+  {{- if include "matos.analyticsObjectStore" . }}
+  S3_ENDPOINT: {{ include "matos.s3Endpoint" . | quote }}
+  S3_BUCKET: {{ .Values.s3.bucket | quote }}
+  S3_REGION: {{ .Values.s3.region | quote }}
+  {{- end }}
   LOG_FILTER: {{ .Values.config.logFilter | quote }}
   LOG_JSON: {{ .Values.config.logJson | quote }}
   {{- with .Values.config.otlpEndpoint }}

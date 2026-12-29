@@ -949,6 +949,7 @@ async fn running_intervene_step(
         output: None,
         usage: Default::default(),
         cost_micros: 0,
+        price_estimated: false,
         latency_ms: None,
         error: None,
         started_at: Utc::now(),

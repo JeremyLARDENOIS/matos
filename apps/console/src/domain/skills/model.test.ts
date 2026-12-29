@@ -6,6 +6,7 @@ import {
 	EMPTY_DRAFT,
 	filterSkills,
 	type Skill,
+	skillsSummary,
 	sourceLabel,
 	updateBody,
 	validateDraft,
@@ -99,4 +100,23 @@ it('labels the source', () => {
 	expect(sourceLabel('https://skills.example.com/a.md')).toBe(
 		'skills.example.com',
 	)
+})
+
+describe('skillsSummary', () => {
+	it('counts the skills and the imported ones', () => {
+		expect(skillsSummary([], false)).toBe('0 compétence')
+		expect(skillsSummary(SKILLS, false)).toBe('2 compétences')
+		expect(
+			skillsSummary(
+				[...SKILLS, skill('x', { source: 'https://example.com/x.md' })],
+				false,
+			),
+		).toBe('3 compétences · 1 importée')
+	})
+
+	it('describes the archived list', () => {
+		expect(skillsSummary(SKILLS.slice(0, 1), true)).toBe(
+			'1 compétence archivée',
+		)
+	})
 })

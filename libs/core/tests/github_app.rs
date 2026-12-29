@@ -203,3 +203,41 @@ async fn sealed_secrets_are_bound_to_their_organization_and_key() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn the_webhook_secret_of_an_app_is_found_by_its_id_when_github_gave_one() {
+    let Some(pool) = pool().await else { return };
+    let usecase = usecase(&pool, 9);
+    let with_hook = credentials(organization(&pool).await);
+    let without_hook = GithubAppCredentials {
+        webhook_secret: SecretToken::new(""),
+        ..credentials(organization(&pool).await)
+    };
+    for app in [&with_hook, &without_hook] {
+        usecase
+            .save_github_app(subject(app.organization_id, true), app.clone())
+            .await
+            .unwrap();
+    }
+
+    let secret = usecase
+        .github_app_webhook_secret(with_hook.app_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(secret.expose(), "webhook-value");
+    assert!(
+        usecase
+            .github_app_webhook_secret(without_hook.app_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        usecase
+            .github_app_webhook_secret(app_id())
+            .await
+            .unwrap()
+            .is_none()
+    );
+}

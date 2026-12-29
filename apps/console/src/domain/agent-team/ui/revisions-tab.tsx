@@ -25,11 +25,11 @@ export function RevisionsTab({
 	return (
 		<DetailSection title="Révisions" flush>
 			{error ? (
-				<p role="alert" className="m-0 px-6 py-5 text-signal-danger">
+				<p role="alert" className="m-0 px-4 py-3 text-signal-danger">
 					Impossible de charger les révisions.
 				</p>
 			) : loading ? (
-				<output className="m-0 block px-6 py-5 text-muted-foreground">
+				<output className="m-0 block px-4 py-3 text-muted-foreground">
 					Chargement des révisions…
 				</output>
 			) : revisions.length === 0 ? (

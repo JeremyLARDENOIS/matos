@@ -22,6 +22,7 @@ export function teamAgent(
 		config: {},
 		skills: [],
 		paused: false,
+		generalist: false,
 		revision: 1,
 		created_by: 'u',
 		created_at: '2026-11-01T00:00:00Z',

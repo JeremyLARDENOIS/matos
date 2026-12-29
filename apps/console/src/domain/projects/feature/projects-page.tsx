@@ -5,6 +5,7 @@ import { EmptyState } from '#/components/layout/empty-state'
 import { InlineAlert } from '#/components/layout/inline-alert'
 import { Page } from '#/components/layout/page'
 import { PageHeader } from '#/components/layout/page-header'
+import { SectionTitle } from '#/components/layout/section-title'
 import { Button } from '#/components/ui/button'
 import { Skeleton } from '#/components/ui/skeleton'
 import {
@@ -25,8 +26,7 @@ import { ProjectCard } from '#/domain/projects/ui/project-card'
 import { ProjectDialog } from '#/domain/projects/ui/project-dialog'
 
 type Editing =
-	| { mode: 'create' }
-	| { mode: 'edit'; project: Schemas.ProjectResponse }
+	{ mode: 'create' } | { mode: 'edit'; project: Schemas.ProjectResponse }
 
 function errorMessage(error: unknown): string {
 	const status = (error as { status?: number } | null)?.status
@@ -127,18 +127,27 @@ export function ProjectsPage() {
 					}
 				/>
 			) : (
-				<div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-2.5">
-					{items.map((item) => (
-						<ProjectCard
-							key={item.project.id}
-							item={item}
-							progress={progress?.get(item.project.id) ?? null}
-							busy={update.isPending}
-							onEdit={() => setEditing({ mode: 'edit', project: item.project })}
-							onToggleArchive={() => toggleArchive(item.project)}
-						/>
-					))}
-				</div>
+				<section aria-labelledby="projects-list">
+					<SectionTitle
+						id="projects-list"
+						title={showArchived ? 'Archivés' : 'Actifs'}
+						description="Un projet regroupe tâches, client et dépôt."
+					/>
+					<div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-2.5">
+						{items.map((item) => (
+							<ProjectCard
+								key={item.project.id}
+								item={item}
+								progress={progress?.get(item.project.id) ?? null}
+								busy={update.isPending}
+								onEdit={() =>
+									setEditing({ mode: 'edit', project: item.project })
+								}
+								onToggleArchive={() => toggleArchive(item.project)}
+							/>
+						))}
+					</div>
+				</section>
 			)}
 			<ProjectDialog
 				open={editing !== null}

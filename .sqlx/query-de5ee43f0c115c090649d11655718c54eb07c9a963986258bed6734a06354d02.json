@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE routine_triggers\n            SET enabled = $3, frequency = $4, every_hours = $5, at_time = $6, weekdays = $7,\n                cron = $8, next_run_at = $9, webhook_token_hash = $10, webhook_token_hint = $11,\n                github_config = $12\n            WHERE organization_id = $1 AND id = $2\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bool",
+        "Text",
+        "Int2",
+        "Text",
+        "TextArray",
+        "Text",
+        "Timestamptz",
+        "Text",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "de5ee43f0c115c090649d11655718c54eb07c9a963986258bed6734a06354d02"
+}

@@ -10,6 +10,7 @@ use matos_runner_protocol::TurnRole;
 
 use super::{
     MatosUseCase,
+    agent_run::{asked_model, assignee_autonomy},
     execute_pipeline::card_block,
     runner::{FinishedTurn, LoopStep, NewTurn, QueuedTurn, queue_turn},
 };
@@ -21,7 +22,7 @@ use crate::domain::{
     },
     crew::ports::CrewRepository,
     run::{RunSubject, ports::RunRepository},
-    runner::{RunnerSettings, ports::RunnerRepository},
+    runner::{RunnerSettings, ports::RunnerRepository, runner_harness_of},
     session::{
         Session, SessionStatus,
         ports::SessionRepository,
@@ -103,11 +104,15 @@ impl MatosUseCase {
         settings: &RunnerSettings,
     ) -> Result<Reviewer, CoreError> {
         let organization_id = subject.organization_id;
+        let ceiling = assignee_autonomy(&tx, organization_id, card_id).await?;
         require(
             authz,
             AccessRequest::new(
                 subject,
-                Action::AgentRun,
+                Action::AgentRun {
+                    autonomy: ceiling,
+                    allow_writes: false,
+                },
                 ResourceKind::Card,
                 Some(card_id.0),
             ),
@@ -232,6 +237,7 @@ impl MatosUseCase {
                 initiated_by,
                 allow_writes: false,
                 harness: reviewer.harness,
+                model: None,
                 role: TurnRole::Reviewer,
                 cli_session_id: None,
                 prompt: review_prompt(&card_block(&card, &human)),
@@ -268,12 +274,13 @@ impl MatosUseCase {
     /// Sends the latest review's objections to the author, in the author's
     /// CLI session. `None` when the loop no longer waits for it: a person's
     /// turn took the hand, or the session cannot take a turn now.
-    #[transactional(crew_agent, run, session, model_assignment, emitter)]
+    #[transactional(card, crew_agent, run, session, model_assignment, emitter)]
     async fn queue_correction(
         &self,
         id: SessionId,
         settings: &RunnerSettings,
     ) -> Result<Option<QueuedTurn>, CoreError> {
+        let mut card_repository = card_repository;
         let mut crew_agent_repository = crew_agent_repository;
         let mut run_repository = run_repository;
         let mut session_repository = session_repository;
@@ -337,6 +344,13 @@ impl MatosUseCase {
         let instructions = Some(agent.instructions.trim())
             .filter(|instructions| !instructions.is_empty())
             .map(str::to_owned);
+        let model = card_repository
+            .find(session.organization_id, session.card_id)
+            .await?
+            .as_ref()
+            .and_then(|card| asked_model(None, card))
+            .filter(|model| runner_harness_of(model) == Some(session.harness))
+            .map(str::to_owned);
         let prompt = correction_prompt(
             reviewer,
             &verdict,
@@ -359,6 +373,7 @@ impl MatosUseCase {
                 base_branch,
                 initiated_by: author_run.initiated_by,
                 allow_writes: false,
+                model,
                 role: TurnRole::Author,
                 prompt,
                 instructions,

@@ -99,3 +99,13 @@ describe('ThreadMessage attachments', () => {
 		expect(screen.queryByRole('list', { name: 'Pièces jointes' })).toBeNull()
 	})
 })
+
+describe('ThreadMessage formatting', () => {
+	it('draws a fenced block as code, without its marks', () => {
+		message({ body: 'Reçu :\n\n```json\n{\n  "domain": "a.fr"\n}\n```' })
+		expect(screen.getByText('json').tagName).toBe('FIGCAPTION')
+		const code = document.querySelector('pre code')
+		expect(code?.textContent).toBe('{\n  "domain": "a.fr"\n}')
+		expect(document.body.textContent).not.toContain('```')
+	})
+})

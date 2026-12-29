@@ -10,12 +10,14 @@ use matos_args::{
     AgentExecutor, AgentExecutorArgs, AttachmentArgs, AuthArgs, AuthProvider, AuthzArgs,
     DatabaseArgs, DelegationArgs, EventBus, EventBusArgs, GithubArgs, IntegrationsArgs, LogArgs,
     ObservabilityArgs, Policies, RunnerIntegrationMode, RunnerReview, SecretsArgs, ServerArgs,
+    SlackArgs,
 };
 use matos_auth::{AcceptedClients, ExchangeArgs, FerrisKeyTokenExchange, FerrisKeyVerifier};
 use matos_bus_iggy::{IggyArgs, runner::RunnerJobs};
 use matos_core::{
     MatosUseCase,
     domain::{
+        agent::SecretToken,
         conversation::CAPTAIN_AGENT,
         runner::RunnerSettings,
         session::{IntegrationMode, review::ReviewSettings},
@@ -23,15 +25,18 @@ use matos_core::{
     infrastructure::{
         attachment::{AttachmentStorage, S3AttachmentStore, S3Config},
         crypto::SecretCipher,
+        notification::SlackInteractivity,
         postgres,
     },
 };
 use matos_github::{GithubApps, GithubBases};
-use matos_handlers::{AppState, Delegation, RunnerHandle, Runners, auth::LocalUser};
+use matos_handlers::{
+    AppState, Delegation, RunnerHandle, Runners, auth::LocalUser, auth_config::AuthConfig,
+};
 use matos_handlers_integrations::{GithubIntegration, signer::StateSigner};
 use matos_handlers_realtime::{Gateway, Hub, StreamHub, auth::LocalSessions, consumer, run_stream};
 use matos_integrations::{HttpConnector, McpHttp, NetworkPolicy};
-use matos_runtime_rig::{LlmArgs, RigCaptain};
+use matos_runtime_rig::{LlmArgs, RigCaptain, RigRouter};
 use std::sync::Arc;
 use tokio::net::TcpListener;
 
@@ -70,6 +75,8 @@ struct Args {
     #[arg(id = "public_api_url", long = "public-api-url", env = "PUBLIC_API_URL")]
     public_api_url: Option<String>,
     #[command(flatten)]
+    slack: SlackArgs,
+    #[command(flatten)]
     event_bus: EventBusArgs,
     #[command(flatten)]
     iggy: IggyArgs,
@@ -85,6 +92,13 @@ struct Args {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("openapi") {
+        println!(
+            "{}",
+            openapi::document().context("serializing the OpenAPI document")?
+        );
+        return Ok(());
+    }
     dotenvy::dotenv().ok();
     let args = Args::parse();
     let _telemetry = matos_telemetry::init("matos-api", &args.log, &args.observability)?;
@@ -157,13 +171,23 @@ async fn main() -> anyhow::Result<()> {
     let github = github_integration(
         &args.github,
         args.console_url.clone(),
+        args.public_api_url.as_deref(),
         args.secrets.key.as_deref(),
         usecase.clone(),
     )?;
+    let slack = slack_interactivity(&args.slack)?;
     let connector = integrations_connector(&args.integrations)?;
     let mcp_http = McpHttp::new(network_policy(&args.integrations))
         .context("building the MCP connectors client")?;
     let sign_in = args.auth.provider;
+    let auth_config = args
+        .auth
+        .audience()
+        .map_err(anyhow::Error::msg)?
+        .map(|audience| AuthConfig {
+            client_id: args.auth.cli_client_id.clone(),
+            resource: audience.to_owned(),
+        });
     let state = AppState {
         usecase,
         verifier,
@@ -242,16 +266,21 @@ async fn main() -> anyhow::Result<()> {
             stream,
         )),
     };
-    let analytics = DataFusionAnalytics::new(Dataset::parse(&args.analytics.uri)?);
+    let analytics = DataFusionAnalytics::new(Dataset::parse(
+        &args.analytics.uri,
+        args.attachments.s3().map_err(anyhow::Error::msg)?.as_ref(),
+    )?);
     let app = router::router(
         state,
         router::SignIn {
             local_user,
             realtime,
+            auth_config,
         },
         analytics,
         catalog::build()?,
         router::Adapters {
+            slack,
             intake: router::IntakeAdapters {
                 transcribers: catalog::build_transcribers()?,
                 document_readers: catalog::build_document_readers()?,
@@ -260,6 +289,7 @@ async fn main() -> anyhow::Result<()> {
                 runtime: RigCaptain::new(&args.llm).context("building the Captain runtime")?,
                 exchanger: captain_exchanger,
             },
+            router: RigRouter::new(&args.llm).context("building the Routeur")?,
             integrations: router::IntegrationAdapters { connector },
             mcp: router::McpAdapters {
                 http: mcp_http,
@@ -267,6 +297,9 @@ async fn main() -> anyhow::Result<()> {
             },
             sources: router::SourceAdapters {
                 public_api_url: args.public_api_url.clone(),
+            },
+            github_hook: router::GithubHookAdapters {
+                secret: github_webhook_secret(&args.github),
             },
             attachments: router::AttachmentAdapters {
                 hard_max_bytes: args.attachments.hard_max_bytes,
@@ -333,6 +366,7 @@ fn runner_settings(args: &AgentExecutorArgs) -> RunnerSettings {
 fn github_integration(
     args: &GithubArgs,
     console_url: Option<String>,
+    public_api_url: Option<&str>,
     secrets_key: Option<&str>,
     usecase: MatosUseCase,
 ) -> anyhow::Result<GithubIntegration> {
@@ -354,11 +388,40 @@ fn github_integration(
     if console_url.is_none() {
         tracing::warn!("CONSOLE_URL is unset: organizations cannot create their GitHub App");
     }
+    if public_api_url.is_none() {
+        tracing::warn!(
+            "PUBLIC_API_URL is unset: a new GitHub App is not subscribed to the webhook"
+        );
+    }
     Ok(GithubIntegration {
         apps: Arc::new(apps),
         signer,
         console_url,
+        webhook_url: public_api_url
+            .map(|base| format!("{}/api/v1/github/webhook", base.trim_end_matches('/'))),
     })
+}
+
+fn github_webhook_secret(args: &GithubArgs) -> Option<SecretToken> {
+    if args.webhook_secret.is_none() {
+        tracing::warn!(
+            "GITHUB_WEBHOOK_SECRET is unset: only the Apps created with a webhook deliver their events"
+        );
+    }
+    args.webhook_secret.as_deref().map(SecretToken::new)
+}
+
+fn slack_interactivity(args: &SlackArgs) -> anyhow::Result<Option<SlackInteractivity>> {
+    match args.slack().map_err(anyhow::Error::msg)? {
+        Some(slack) => Ok(Some(
+            SlackInteractivity::new(SecretToken::new(slack.signing_secret))
+                .context("building the Slack interactivity")?,
+        )),
+        None => {
+            tracing::info!("NOTIFY_SLACK_* is unset: the Slack interactions endpoint answers 404");
+            Ok(None)
+        }
+    }
 }
 
 fn integrations_connector(args: &IntegrationsArgs) -> anyhow::Result<HttpConnector> {

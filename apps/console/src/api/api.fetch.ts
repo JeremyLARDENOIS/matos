@@ -78,6 +78,13 @@ export const fetcher: Fetcher['fetch'] = async (input) => {
 	if (!response.ok) {
 		throw await toApiError(response)
 	}
+	if (response.headers.get('Content-Type')?.startsWith('text/html')) {
+		throw new ApiRequestError(
+			502,
+			'api_unreachable',
+			"L'API ne répond pas pour le moment.",
+		)
+	}
 
 	return response
 }

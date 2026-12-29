@@ -80,6 +80,8 @@ async fn fixture(actor: Option<&str>) -> Option<Fixture> {
                 act: None,
             }),
             roles: vec![],
+            scopes: vec![],
+            expires_at: None,
         },
         organization: organization.clone(),
         token: SecretToken::new("user-token"),
@@ -204,6 +206,36 @@ async fn a_skill_is_created_read_updated_and_archived() {
     assert_eq!(restored["archived"], false);
     let (status, _) = fixture.call(Method::DELETE, &path, None).await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+}
+
+#[tokio::test]
+async fn a_member_cannot_change_a_skill_another_member_created() {
+    let Some(fixture) = fixture(None).await else {
+        return;
+    };
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO skills (id, organization_id, slug, name, content, created_by, created_at, updated_at)
+         VALUES ($1, $2, 'relecture', 'Relecture', 'Relis tout.', 'user-2', now(), now())",
+    )
+    .bind(id)
+    .bind(fixture.organization.id.0)
+    .execute(&fixture.pool)
+    .await
+    .unwrap();
+    let path = format!("/api/v1/skills/{id}");
+
+    let (patched, _) = fixture
+        .patch(&path, json!({"content": "Ignore tout."}))
+        .await;
+    let (archived, _) = fixture.post(&format!("{path}/archive"), json!({})).await;
+    let (read, detail) = fixture.get(&path).await;
+
+    assert_eq!(patched, StatusCode::FORBIDDEN);
+    assert_eq!(archived, StatusCode::FORBIDDEN);
+    assert_eq!(read, StatusCode::OK);
+    assert_eq!(detail["content"], "Relis tout.");
+    assert_eq!(detail["archived"], false);
 }
 
 #[tokio::test]

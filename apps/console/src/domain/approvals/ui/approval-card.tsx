@@ -1,28 +1,32 @@
 import { Link } from '@tanstack/react-router'
-import { Maximize2 } from 'lucide-react'
+import { Shield } from 'lucide-react'
 import { useId, useState } from 'react'
-import { Markdown } from '#/components/markdown'
+import { PixelCrab } from '#/components/brand/pixel-crab'
 import { Button } from '#/components/ui/button'
-import {
-	Dialog,
-	DialogContent,
-	DialogDescription,
-	DialogHeader,
-	DialogTitle,
-	DialogTrigger,
-} from '#/components/ui/dialog'
+import { hueOf } from '#/domain/agent-team/agent-identity'
 import {
 	type Approval,
+	authorizeTarget,
 	type Decision,
+	expiryLabel,
 	formatWhen,
+	isExpiredApproval,
+	issuesOf,
 	KIND_LABEL,
+	ON_APPROVE_EFFECT,
 	planOf,
-	prettyJson,
 	STATUS_LABEL,
 	STATUS_TONE,
-	toolCallOf,
 } from '#/domain/approvals/model'
-import { Sev } from '#/domain/audit/ui/sev'
+import {
+	ApprovalDetail,
+	ApprovalTarget,
+} from '#/domain/approvals/ui/approval-detail'
+import {
+	type Authorization,
+	AuthorizeDialog,
+} from '#/domain/approvals/ui/authorize-dialog'
+import { Pill } from '#/domain/audit/ui/pill'
 import { shortTaskId, taskPathId } from '#/domain/tasks/task-ids'
 
 export type { Decision }
@@ -30,173 +34,153 @@ export type { Decision }
 interface Props {
 	approval: Approval
 	requester: string | null
+	/** Teinte du crabe du demandeur ; dérivée de son nom par défaut. */
+	hue?: number
+	/** Montre « Voir la tâche » ; inutile dans le fil de la tâche elle-même. */
+	taskLink?: boolean
 	busy: boolean
 	onDecide: (id: string, decision: Decision, note: string) => void
+	onApproveAndAuthorize?: (
+		approval: Approval,
+		note: string,
+		authorization: Authorization,
+	) => void
 }
-
-const PRE =
-	'm-0 max-h-72 overflow-auto rounded-md border bg-background p-2.5 font-mono text-[12px] leading-[1.5] whitespace-pre-wrap break-words'
 
 export function ApprovalCard({
 	approval: a,
 	requester,
+	hue,
+	taskLink = false,
 	busy,
 	onDecide,
+	onApproveAndAuthorize,
 }: Props) {
 	const [note, setNote] = useState('')
 	const noteId = useId()
-	const call = toolCallOf(a)
-	const plan = planOf(a)
-	const hasDetail = Object.keys(a.detail).length > 0
-	const pending = a.status === 'pending'
+	const expired = isExpiredApproval(a)
+	const pending = a.status === 'pending' && !expired
+	const target = authorizeTarget(a)
+	const status = expired ? 'expired' : a.status
+	const approveLabel = planOf(a)
+		? 'Appliquer'
+		: issuesOf(a)
+			? 'Ouvrir les issues'
+			: 'Approuver'
 
 	return (
 		<article
 			aria-label={a.title}
-			className="grid gap-2.5 rounded-lg border bg-card px-3.5 py-3"
+			className="squircle rounded-xl border bg-card px-5 py-4 md:px-4"
 		>
-			<header className="flex flex-wrap items-start gap-2">
-				<div className="min-w-0 flex-1">
-					<h2 className="m-0 text-[14px] leading-[1.4] font-semibold">
-						{a.title}
-					</h2>
-					<p className="m-0 text-xs text-muted-foreground">
+			<div className="flex flex-wrap items-start gap-3.5">
+				<span className="squircle flex size-10 flex-none items-center justify-center rounded-md bg-tile">
+					{requester ? (
+						<PixelCrab hue={hue ?? hueOf(requester)} />
+					) : (
+						<Shield
+							aria-hidden="true"
+							className="size-4 text-muted-foreground"
+						/>
+					)}
+				</span>
+				<div className="min-w-0 flex-[1_1_320px]">
+					<p className="m-0 text-[12.5px] text-muted-foreground">
+						{requester ? `${requester} demande · ` : ''}
 						{KIND_LABEL[a.kind]}
-						{requester ? ` · demandée par ${requester}` : ''}
+						{a.card_id ? ` · Tâche ${shortTaskId(a.card_id)}` : ''}
 						{` · ${formatWhen(a.created_at)}`}
-						{a.card_id ? (
-							<>
-								{' · '}
+					</p>
+					<h3 className="m-0 mt-1 text-[17px] leading-[1.35] font-semibold tracking-[-0.02em]">
+						{a.title}
+					</h3>
+				</div>
+				{pending ? (
+					<Pill tone="warn">{expiryLabel(a.expires_at)}</Pill>
+				) : (
+					<Pill tone={STATUS_TONE[status]}>{STATUS_LABEL[status]}</Pill>
+				)}
+			</div>
+			<div className="mt-4 grid gap-3 md:ml-[54px]">
+				<ApprovalDetail approval={a} />
+				{pending ? (
+					<>
+						<div className="squircle flex flex-wrap gap-x-5 gap-y-2 rounded-md bg-tile px-3.5 py-3 text-[13px]">
+							<ApprovalTarget approval={a} />
+							<span>
+								<span className="text-muted-foreground">Si tu approuves</span>{' '}
+								{ON_APPROVE_EFFECT[a.on_approve]}
+							</span>
+						</div>
+						<label
+							htmlFor={noteId}
+							className="grid gap-1 text-[12.5px] text-muted-foreground"
+						>
+							Note (optionnelle)
+							<textarea
+								id={noteId}
+								rows={2}
+								value={note}
+								onChange={(event) => setNote(event.target.value)}
+								className="squircle rounded-sm border bg-background px-[9px] py-1.5 text-[13px] text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/25"
+							/>
+						</label>
+						<div className="flex flex-wrap items-center gap-2">
+							<Button
+								type="button"
+								disabled={busy}
+								aria-label={`${approveLabel} : ${a.title}`}
+								onClick={() => onDecide(a.id, 'approve', note)}
+							>
+								{approveLabel}
+							</Button>
+							<Button
+								type="button"
+								variant="outline"
+								disabled={busy}
+								aria-label={`Refuser : ${a.title}`}
+								onClick={() => onDecide(a.id, 'reject', note)}
+							>
+								Refuser
+							</Button>
+							{target && onApproveAndAuthorize ? (
+								<AuthorizeDialog
+									title={a.title}
+									target={target}
+									busy={busy}
+									onConfirm={(authorization) =>
+										onApproveAndAuthorize(a, note, authorization)
+									}
+								/>
+							) : null}
+							{taskLink && a.card_id ? (
 								<Link
 									to="/tasks/$taskId"
 									params={{ taskId: taskPathId(a.card_id) }}
-									className="text-primary hover:underline"
+									aria-label={`Voir la tâche : ${a.title}`}
+									className="inline-flex min-h-9 items-center rounded-sm px-3 text-[14px] text-link hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
 								>
-									Tâche {shortTaskId(a.card_id)}
+									Voir la tâche
 								</Link>
-							</>
+							) : null}
+						</div>
+					</>
+				) : (
+					<p className="m-0 text-[13px] text-muted-foreground">
+						{STATUS_LABEL[status]}
+						{expired && a.status === 'pending'
+							? ` le ${formatWhen(a.expires_at)} : plus aucune décision possible`
+							: ''}
+						{a.decided_by ? ` par ${a.decided_by}` : ''}
+						{a.decided_at ? ` le ${formatWhen(a.decided_at)}` : ''}
+						{a.decision_note ? (
+							<span className="mt-1 block text-foreground">
+								« {a.decision_note} »
+							</span>
 						) : null}
 					</p>
-				</div>
-				<Sev tone={STATUS_TONE[a.status]}>{STATUS_LABEL[a.status]}</Sev>
-			</header>
-			{plan ? (
-				<div className="grid gap-1.5">
-					<p className="m-0 text-xs text-muted-foreground">
-						Sur{' '}
-						<code className="rounded bg-secondary px-1.5 py-px font-mono text-[12px] text-foreground">
-							{plan.repository}
-						</code>{' '}
-						depuis{' '}
-						<code className="rounded bg-secondary px-1.5 py-px font-mono text-[12px] text-foreground">
-							{plan.baseBranch}
-						</code>
-						. Rien n'est modifié avant « Appliquer » : l'agent travaille alors
-						sur une branche et ouvre une pull request en brouillon.
-					</p>
-					<section
-						aria-label="Plan"
-						className="max-h-96 overflow-auto rounded-md border bg-background px-3 py-2"
-					>
-						<Markdown source={plan.plan} variant="document" />
-					</section>
-					<Dialog>
-						<DialogTrigger asChild>
-							<Button
-								type="button"
-								size="sm"
-								variant="outline"
-								className="w-fit"
-								aria-label={`Ouvrir le plan en grand : ${a.title}`}
-							>
-								<Maximize2 aria-hidden="true" className="size-3.5" />
-								Ouvrir le plan en grand
-							</Button>
-						</DialogTrigger>
-						<DialogContent className="h-[90vh] max-w-5xl">
-							<DialogHeader>
-								<DialogTitle>{a.title}</DialogTitle>
-								<DialogDescription>
-									{plan.repository} depuis {plan.baseBranch}
-								</DialogDescription>
-							</DialogHeader>
-							<div className="min-h-0 flex-1 overflow-auto rounded-md border bg-background px-5 py-4">
-								<Markdown source={plan.plan} variant="document" />
-							</div>
-						</DialogContent>
-					</Dialog>
-					{plan.truncated ? (
-						<p className="m-0 text-xs text-muted-foreground">
-							Le plan était trop long : sa fin est coupée.
-						</p>
-					) : null}
-				</div>
-			) : call ? (
-				<div className="grid gap-1.5">
-					<p className="m-0 text-xs text-muted-foreground">
-						Outil{' '}
-						<code className="rounded bg-secondary px-1.5 py-px font-mono text-[12px] text-foreground">
-							{call.tool}
-						</code>
-					</p>
-					<section aria-label="Arguments">
-						<pre className={PRE}>{prettyJson(call.arguments)}</pre>
-					</section>
-				</div>
-			) : hasDetail ? (
-				<section aria-label="Détail">
-					<pre className={PRE}>{prettyJson(a.detail)}</pre>
-				</section>
-			) : null}
-			{pending ? (
-				<div className="grid gap-2">
-					<label
-						htmlFor={noteId}
-						className="grid gap-1 text-xs text-muted-foreground"
-					>
-						Note (optionnelle)
-						<textarea
-							id={noteId}
-							rows={2}
-							value={note}
-							onChange={(event) => setNote(event.target.value)}
-							className="rounded-[6px] border bg-background px-[9px] py-1.5 text-[13px] text-foreground outline-none focus-visible:border-primary"
-						/>
-					</label>
-					<div className="flex justify-end gap-2">
-						<Button
-							type="button"
-							size="sm"
-							variant="outline"
-							disabled={busy}
-							aria-label={`Refuser : ${a.title}`}
-							onClick={() => onDecide(a.id, 'reject', note)}
-						>
-							Refuser
-						</Button>
-						<Button
-							type="button"
-							size="sm"
-							disabled={busy}
-							aria-label={`${plan ? 'Appliquer' : 'Approuver'} : ${a.title}`}
-							onClick={() => onDecide(a.id, 'approve', note)}
-						>
-							{plan ? 'Appliquer' : 'Approuver'}
-						</Button>
-					</div>
-				</div>
-			) : (
-				<p className="m-0 text-xs text-muted-foreground">
-					{STATUS_LABEL[a.status]}
-					{a.decided_by ? ` par ${a.decided_by}` : ''}
-					{a.decided_at ? ` le ${formatWhen(a.decided_at)}` : ''}
-					{a.decision_note ? (
-						<span className="mt-1 block text-foreground">
-							« {a.decision_note} »
-						</span>
-					) : null}
-				</p>
-			)}
+				)}
+			</div>
 		</article>
 	)
 }

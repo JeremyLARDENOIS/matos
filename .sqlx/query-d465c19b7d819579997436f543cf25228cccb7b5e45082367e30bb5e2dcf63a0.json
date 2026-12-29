@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE approval_envelopes\n            SET used_calls = used_calls + 1\n            WHERE organization_id = $1 AND id = $2\n              AND used_calls < max_calls AND revoked_at IS NULL AND expires_at > $3\n            RETURNING used_calls\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "used_calls",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d465c19b7d819579997436f543cf25228cccb7b5e45082367e30bb5e2dcf63a0"
+}

@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT s.organization_id, s.member_subject, m.name AS \"name?\"\n            FROM member_notification_settings s\n            LEFT JOIN members m\n              ON m.organization_id = s.organization_id AND m.subject = s.member_subject\n            WHERE s.slack_enabled AND s.slack_user_id = $1\n            ORDER BY s.organization_id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "organization_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "member_subject",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "name?",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "3ef7e57ce719798c9c98a16616ebc061a303422cf547358008eafd2d87b47523"
+}

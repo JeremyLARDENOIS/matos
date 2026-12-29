@@ -94,7 +94,10 @@ async fn world() -> Option<World> {
     let usecase = MatosUseCase::with_test_policies(pool.clone());
     let agent = usecase
         .create_crew_agent(
-            member(organization_id),
+            Subject {
+                is_admin: true,
+                ..member(organization_id)
+            },
             CreateAgent {
                 slug: "dev".into(),
                 name: "Dev".into(),
@@ -205,6 +208,7 @@ async fn start(world: &World) -> Result<matos_core::QueuedTurn, AgentRunError> {
             StartAgentRun {
                 expected_version: version(world).await,
                 allow_writes: false,
+                model: None,
             },
             RepositoryTarget::new("acme/web".parse().unwrap(), None).unwrap(),
             &settings(),
@@ -966,6 +970,7 @@ async fn the_loop_reviews_sends_objections_back_and_waits_once_the_rounds_run_ou
             StartAgentRun {
                 expected_version: version(&world).await,
                 allow_writes: false,
+                model: None,
             },
             RepositoryTarget::new("acme/web".parse().unwrap(), None).unwrap(),
             &settings,
@@ -1350,4 +1355,44 @@ async fn with_reviews_off_nothing_is_reviewed_and_a_review_asked_by_hand_sends_n
         review_state(&world).await.session.review.state,
         Some(ReviewState::ChangesRequested)
     );
+}
+
+#[tokio::test]
+async fn a_read_only_agent_takes_no_turn_since_a_turn_pushes() {
+    let Some(world) = world().await else {
+        return;
+    };
+    announce(&world, &runner_name()).await;
+    sqlx::query("UPDATE agents SET config = '{\"autonomy\": \"read_only\"}' WHERE id = $1")
+        .bind(world.agent_id.0)
+        .execute(&world.pool)
+        .await
+        .unwrap();
+
+    let refused = start(&world).await.unwrap_err();
+
+    assert!(matches!(
+        refused,
+        AgentRunError::Refused(AgentRunRefusal::AgentReadOnly)
+    ));
+}
+
+#[tokio::test]
+async fn the_model_of_the_card_reaches_the_runner_and_chooses_its_cli() {
+    let Some(world) = world().await else {
+        return;
+    };
+    announce_both(&world, Some(true)).await;
+    let mut edit = EditCard::new(version(&world).await);
+    edit.model = Change::Set("gpt-6.1-sol".into());
+    world
+        .usecase
+        .edit_card(member(world.organization_id), world.card_id, edit)
+        .await
+        .unwrap();
+
+    let queued = start(&world).await.unwrap();
+
+    assert_eq!(queued.turn.harness, Harness::Codex);
+    assert_eq!(queued.turn.model.as_deref(), Some("gpt-6.1-sol"));
 }

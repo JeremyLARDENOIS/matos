@@ -5,7 +5,7 @@ use axum::{
 };
 use axum_extra::routing::TypedPath;
 use matos_core::domain::transcription::{
-    AudioClip, AudioMime, MAX_AUDIO_BYTES, TranscribeError, ports::TranscriberFactory,
+    AudioClip, AudioMime, MAX_AUDIO_BYTES, SpeakerTurn, TranscribeError, ports::TranscriberFactory,
 };
 use matos_handlers::{ApiError, Caller};
 use serde::Serialize;
@@ -31,8 +31,26 @@ pub struct CreateTranscriptionRequest {
 pub struct TranscriptionResponse {
     /// The transcribed text, to proofread before submitting.
     pub text: String,
+    /// The same words split by voice, in order; empty when the model does not separate voices.
+    pub turns: Vec<SpeakerTurnResponse>,
     /// The id of the transcriber model that produced the text.
     pub model: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SpeakerTurnResponse {
+    /// The label the model gives this voice, the same for all its turns.
+    pub speaker: String,
+    pub text: String,
+}
+
+impl From<SpeakerTurn> for SpeakerTurnResponse {
+    fn from(turn: SpeakerTurn) -> Self {
+        Self {
+            speaker: turn.speaker,
+            text: turn.text,
+        }
+    }
 }
 
 #[utoipa::path(
@@ -67,7 +85,7 @@ pub async fn handler<F: TranscriberFactory + 'static>(
         .await
         .map_err(api_error)?;
     let _permit = state.permits.try_acquire().map_err(|_| {
-        crate::busy("Trop d’audios en cours de transcription, réessayez dans un instant.")
+        crate::busy("Too many audio files are being transcribed, retry in a moment.")
     })?;
     let declared = headers
         .get(CONTENT_LENGTH)
@@ -86,6 +104,7 @@ pub async fn handler<F: TranscriberFactory + 'static>(
         StatusCode::OK,
         Json(TranscriptionResponse {
             text: transcription.text,
+            turns: transcription.turns.into_iter().map(Into::into).collect(),
             model: transcription.model.model,
         }),
     ))

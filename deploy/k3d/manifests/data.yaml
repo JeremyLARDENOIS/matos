@@ -1,0 +1,194 @@
+# Postgres 17 and Iggy 0.9.0 of the local k3d cluster, in matos-data.
+# Secrets `postgres` and `iggy` and the ConfigMap `postgres-init`
+# (deploy/postgres/init-databases.sh) are created by scripts/k3d-up.sh.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: matos-data
+  labels:
+    app: postgres
+spec:
+  selector:
+    app: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: matos-data
+  labels:
+    app: postgres
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      securityContext:
+        fsGroup: 999
+      containers:
+        - name: postgres
+          image: postgres:17
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: POSTGRES_USER
+              value: matos
+            - name: POSTGRES_DB
+              value: matos
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres
+                  key: password
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - name: postgres
+              containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "matos", "-d", "matos"]
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "matos", "-d", "matos"]
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+      volumes:
+        - name: init
+          configMap:
+            name: postgres-init
+            defaultMode: 0755
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 5Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: iggy
+  namespace: matos-data
+  labels:
+    app: iggy
+spec:
+  selector:
+    app: iggy
+  ports:
+    - name: tcp
+      port: 8090
+      targetPort: tcp
+    - name: http
+      port: 3000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: iggy
+  namespace: matos-data
+  labels:
+    app: iggy
+spec:
+  serviceName: iggy
+  replicas: 1
+  selector:
+    matchLabels:
+      app: iggy
+  template:
+    metadata:
+      labels:
+        app: iggy
+    spec:
+      # Iggy refuses unknown IGGY_* variables, and the Service `iggy` would inject IGGY_PORT & co.
+      enableServiceLinks: false
+      containers:
+        - name: iggy
+          image: apache/iggy:0.9.0
+          imagePullPolicy: IfNotPresent
+          # Compose runs Iggy with seccomp:unconfined and memlock unlimited because
+          # Docker's default seccomp profile refuses io_uring. The RuntimeDefault
+          # profile of k3s' containerd (1.7) lets io_uring through, and the kernel
+          # (>= 5.12) charges io_uring memory to the cgroup, not to RLIMIT_MEMLOCK:
+          # no Unconfined, no IPC_LOCK, no privileged mode.
+          securityContext:
+            allowPrivilegeEscalation: false
+            seccompProfile:
+              type: RuntimeDefault
+          env:
+            - name: IGGY_ROOT_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: iggy
+                  key: username
+            - name: IGGY_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: iggy
+                  key: password
+            - name: IGGY_TCP_ADDRESS
+              value: 0.0.0.0:8090
+            - name: IGGY_HTTP_ADDRESS
+              value: 0.0.0.0:3000
+            - name: IGGY_NODE_ADVERTISED_ADDRESS
+              value: iggy.matos-data.svc.cluster.local
+            # The node exposes no NUMA topology; the default allocation fails to pin shard memory.
+            - name: IGGY_SHARDING_CPU_ALLOCATION
+              value: "1"
+          ports:
+            - name: tcp
+              containerPort: 8090
+            - name: http
+              containerPort: 3000
+          readinessProbe:
+            tcpSocket:
+              port: tcp
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: tcp
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 2Gi
+          volumeMounts:
+            - name: data
+              mountPath: /iggy/local_data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 5Gi

@@ -1,12 +1,12 @@
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use matos_common::CoreError;
 use matos_core::domain::{
     agent::{SecretToken, Usage},
-    attachment::MediaType,
     conversation::turn::ToolSpec,
-    integration::intervention::ModelAttachment,
+    integration::intervention::{ModelAttachment, ShownAs},
+    provider::{ModelTarget, ProviderKind, effort::Effort},
 };
 use rig_reqwest::reqwest;
 use serde_json::{Value, json};
@@ -18,7 +18,7 @@ use super::{
         read_capped_text,
     },
 };
-use crate::{anthropic::http_failure, usage::truncate_chars};
+use crate::{anthropic::http_failure, refusal, usage::truncate_chars};
 
 const DONE: &str = "[DONE]";
 const ERROR_MAX_CHARS: usize = 300;
@@ -47,6 +47,52 @@ pub(crate) struct OpenAiStream {
     pub key: SecretToken,
     pub model: String,
     pub dialect: ReplayDialect,
+    pub effort: Option<Effort>,
+}
+
+impl OpenAiStream {
+    pub(crate) fn new(
+        http: reqwest::Client,
+        url: String,
+        key: SecretToken,
+        target: &ModelTarget,
+    ) -> Self {
+        Self {
+            dialect: ReplayDialect::of(&url),
+            http,
+            url,
+            key,
+            model: target.model.model.clone(),
+            effort: chat_effort(target),
+        }
+    }
+
+    fn body(&self, request: &ModelRequest<'_>) -> Value {
+        let mut body = body(&self.model, request, self.dialect);
+        if let Some(effort) = self.effort {
+            body["reasoning_effort"] = json!(effort.as_str());
+        }
+        body
+    }
+}
+
+fn chat_effort(target: &ModelTarget) -> Option<Effort> {
+    match target.model.provider {
+        ProviderKind::Google | ProviderKind::Mistral => target.effort,
+        ProviderKind::Anthropic | ProviderKind::OpenAi | ProviderKind::OpenAiCompatible => None,
+    }
+}
+
+fn text_of(content: &Value) -> Cow<'_, str> {
+    match content {
+        Value::String(text) => Cow::Borrowed(text),
+        Value::Array(chunks) => chunks
+            .iter()
+            .filter(|chunk| chunk["type"] == "text")
+            .filter_map(|chunk| chunk["text"].as_str())
+            .collect(),
+        _ => Cow::Borrowed(""),
+    }
 }
 
 fn replayed(call: &Call, dialect: ReplayDialect) -> Value {
@@ -69,15 +115,15 @@ fn replayed(call: &Call, dialect: ReplayDialect) -> Value {
 fn file_part(file: &ModelAttachment) -> Value {
     let url = format!(
         "data:{};base64,{}",
-        file.media_type.as_str(),
+        file.media_type,
         STANDARD.encode(&file.bytes)
     );
-    match file.media_type {
-        MediaType::Pdf => json!({
+    match file.shown_as {
+        ShownAs::Document => json!({
             "type": "file",
             "file": { "filename": "document.pdf", "file_data": url },
         }),
-        MediaType::Png | MediaType::Jpeg | MediaType::Webp => {
+        ShownAs::Image => {
             json!({ "type": "image_url", "image_url": { "url": url } })
         }
     }
@@ -181,13 +227,14 @@ impl Assembly {
             self.reply.usage.output_tokens = completion;
         }
         let delta = &event["choices"][0]["delta"];
-        if let Some(text) = delta["content"].as_str().filter(|text| !text.is_empty()) {
-            self.reply.text.push_str(text);
+        let text = text_of(&delta["content"]);
+        if !text.is_empty() {
+            self.reply.text.push_str(&text);
             if self.reply.text.len() > MAX_REPLY_BYTES {
                 self.failure = Some(overflow("answer"));
                 return false;
             }
-            if !deltas.delta(text).await {
+            if !deltas.delta(&text).await {
                 self.reply.stopped = true;
                 return false;
             }
@@ -255,10 +302,7 @@ impl Provider for OpenAiStream {
         request: &ModelRequest<'_>,
         deltas: &mut D,
     ) -> Result<ModelReply, CoreError> {
-        let mut call = self
-            .http
-            .post(&self.url)
-            .json(&body(&self.model, request, self.dialect));
+        let mut call = self.http.post(&self.url).json(&self.body(request));
         if !self.key.expose().is_empty() {
             call = call.bearer_auth(self.key.expose());
         }
@@ -271,7 +315,11 @@ impl Provider for OpenAiStream {
         let status = response.status();
         if !status.is_success() {
             let text = read_capped_text(&mut response, MAX_ERROR_BODY_BYTES).await;
-            return Err(http_failure(status.as_u16(), &text));
+            return Err(http_failure(
+                status.as_u16(),
+                &text,
+                refusal::retry_after(response.headers()),
+            ));
         }
         let mut decoder = SseDecoder::default();
         let mut assembly = Assembly::default();
@@ -306,6 +354,7 @@ impl Provider for OpenAiStream {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use bytes::Bytes;
+    use matos_core::domain::{attachment::MediaType, provider::ModelRef};
 
     use super::*;
     use crate::captain::driver::ToolResult;
@@ -356,6 +405,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_answer_of_a_reasoning_mistral_model_leaves_its_thinking_out() {
+        let thinking =
+            |text: &str| json!({"type": "thinking", "thinking": [{"type": "text", "text": text}]});
+        let events = [
+            json!({"choices": [{"delta": {"content": [thinking("Voyons")]}}]}),
+            json!({"choices": [{"delta": {"content": [thinking("."), {"type": "text", "text": "Le devis"}]}}]}),
+            json!({"choices": [{"delta": {"content": " est prêt."}}]}),
+        ];
+        let mut sink = Collect(String::new());
+        let mut assembly = Assembly::default();
+        for event in &events {
+            assert!(assembly.on_event(&event.to_string(), &mut sink).await);
+        }
+        assert_eq!(sink.0, "Le devis est prêt.");
+        assert_eq!(assembly.finish("m").unwrap().text, "Le devis est prêt.");
+    }
+
+    #[test]
+    fn the_effort_goes_to_the_chat_endpoints_that_take_it_with_tools() {
+        let request = ModelRequest {
+            system: "s",
+            messages: &[Msg::User("Bonjour".into())],
+            tools: &[],
+            max_tokens: 1,
+        };
+        let sent = |provider, effort| {
+            let target = ModelTarget {
+                model: ModelRef {
+                    provider,
+                    model: "m".into(),
+                    key: None,
+                },
+                access: None,
+                fallbacks: Vec::new(),
+                effort,
+            };
+            OpenAiStream::new(
+                reqwest::Client::new(),
+                "http://localhost".into(),
+                SecretToken::new("k"),
+                &target,
+            )
+            .body(&request)["reasoning_effort"]
+                .clone()
+        };
+        assert_eq!(sent(ProviderKind::Mistral, Some(Effort::High)), "high");
+        assert_eq!(sent(ProviderKind::Google, Some(Effort::Low)), "low");
+        assert_eq!(sent(ProviderKind::OpenAi, Some(Effort::High)), Value::Null);
+        assert_eq!(sent(ProviderKind::Mistral, None), Value::Null);
+    }
+
+    #[tokio::test]
     async fn a_provider_error_event_fails_the_call() {
         let mut assembly = Assembly::default();
         let mut sink = Collect(String::new());
@@ -376,14 +477,8 @@ mod tests {
         let messages = [Msg::UserWithFiles {
             text: "Carte".into(),
             files: vec![
-                ModelAttachment {
-                    media_type: MediaType::Png,
-                    bytes: Bytes::from_static(b"\x89PNG"),
-                },
-                ModelAttachment {
-                    media_type: MediaType::Pdf,
-                    bytes: Bytes::from_static(b"%PDF-"),
-                },
+                ModelAttachment::new(MediaType::Png, Bytes::from_static(b"\x89PNG")).unwrap(),
+                ModelAttachment::new(MediaType::Pdf, Bytes::from_static(b"%PDF-")).unwrap(),
             ],
         }];
         let body = body(

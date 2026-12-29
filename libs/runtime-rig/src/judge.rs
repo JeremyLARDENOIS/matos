@@ -51,7 +51,9 @@ fn failure(error: StructuredOutputError) -> CoreError {
             ))
         }
         StructuredOutputError::Prompt(error) => {
-            CoreError::Internal(format!("the language model call failed: {error}"))
+            crate::refusal::of_prompt(&error).unwrap_or_else(|| {
+                CoreError::Internal(format!("the language model call failed: {error}"))
+            })
         }
     }
 }

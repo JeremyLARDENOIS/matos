@@ -6,6 +6,7 @@ import {
 } from '@tanstack/react-query'
 import { api, tanstackApi } from '#/api'
 import type { Schemas } from '#/api/api.client'
+import { useIdempotentMutation } from '#/api/idempotency'
 import { useAccessToken } from '#/domain/identity/hooks/use-access-token'
 import { hasErrorKey } from '#/lib/api-error'
 
@@ -55,7 +56,7 @@ export function useCreateGithubManifest() {
 
 export function useCreateGithubApp() {
 	const client = useQueryClient()
-	return useMutation({
+	return useIdempotentMutation({
 		...tanstackApi.mutation('post', '/api/v1/integrations/github/app')
 			.mutationOptions,
 		onSuccess: () => invalidateGithub(client),

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Matos — Navigation</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<nav aria-label="Navigation principale" style="position: sticky; top: 0; height: 100vh; min-height: 640px; width: {{width}}; flex: none; box-sizing: border-box; background: #F7F7F5; border-right: 1px solid #E8E8E4; display: flex; flex-direction: column; font-family: Inter, system-ui, sans-serif; color: #16181D; letter-spacing: -0.01em; overflow-y: auto">
+  <div style="display: flex; align-items: center; gap: 4px; padding: 14px 8px 10px 10px">
+    <button type="button" aria-label="Changer d'espace de travail, Matos Demo" style="flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 4px; border-radius: 8px; border: none; background: transparent; font: 600 14px Inter, sans-serif; color: #16181D; cursor: pointer; text-align: left">
+      <span aria-hidden="true" style="flex: none; width: 26px; height: 26px; border-radius: 7px; corner-shape: squircle; background: #16181D; color: #FFFFFF; display: flex; align-items: center; justify-content: center"><svg viewBox="0 0 32 32" width="20" height="20" fill="none"><path d="M21.6 8.4A9.6 9.6 0 1 0 21.6 23.6" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"></path><path d="M10.6 17.2c1.6-1.5 3.2-1.5 4.8 0s3.2 1.5 4.8 0" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"></path><circle cx="23.4" cy="8.6" r="2.9" fill="#F2B705"></circle></svg></span>
+      <sc-if value="{{open}}" hint-placeholder-val="{{true}}"><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Matos Demo</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6B6F76" stroke-width="2" aria-hidden="true"><path d="m7 10 5 5 5-5"></path></svg></sc-if>
+    </button>
+    <sc-if value="{{open}}" hint-placeholder-val="{{true}}">
+      <button type="button" aria-label="Rechercher (⌘K)" style="width: 32px; height: 32px; border-radius: 8px; border: none; background: transparent; color: #3B4049; display: flex; align-items: center; justify-content: center; cursor: pointer"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-4-4"></path></svg></button>
+    </sc-if>
+    <button type="button" onClick="{{toggle}}" aria-label="{{toggleLabel}}" aria-expanded="{{openAttr}}" style="width: 32px; height: 32px; border-radius: 8px; border: none; background: transparent; color: #3B4049; display: flex; align-items: center; justify-content: center; cursor: pointer"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"></rect><path d="M9 4v16"></path></svg></button>
+  </div>
+
+  <div style="flex: 1; padding: 4px 10px 12px; display: flex; flex-direction: column">
+    <sc-for list="{{groups}}" as="g" hint-placeholder-count="5">
+      <div style="display: flex; flex-direction: column; gap: 1px; margin-top: {{g.gap}}">
+        <sc-if value="{{g.showLabel}}" hint-placeholder-val="{{true}}"><div style="font-size: 12px; color: #6B6F76; padding: 0 10px 6px">{{g.label}}</div></sc-if>
+        <sc-for list="{{g.items}}" as="it" hint-placeholder-count="4">
+          <a href="{{it.href}}" aria-current="{{it.current}}" title="{{it.name}}" style="display: flex; align-items: center; gap: 11px; min-height: 34px; padding: 0 10px; justify-content: {{it.justify}}; border-radius: 8px; corner-shape: squircle; background: {{it.bg}}; color: #16181D; font-size: 14px; font-weight: {{it.weight}}; text-decoration: none">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#3B4049" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path d="{{it.d}}"></path></svg>
+            <sc-if value="{{open}}" hint-placeholder-val="{{true}}">
+              <span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{it.name}}</span>
+              <span style="font-size: 12px; font-weight: 600; color: {{it.countInk}}">{{it.count}}</span>
+              <sc-if value="{{it.more}}" hint-placeholder-val="{{false}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8F949D" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg></sc-if>
+            </sc-if>
+          </a>
+        </sc-for>
+      </div>
+    </sc-for>
+  </div>
+
+  <sc-if value="{{open}}" hint-placeholder-val="{{true}}">
+    <a href="Agents.dc.html" style="margin: 0 12px 10px; padding: 12px 14px; border-radius: 12px; corner-shape: squircle; background: #FFFFFF; border: 1px solid #E8E8E4; color: #16181D; text-decoration: none; display: block">
+      <span style="display: flex; align-items: center">
+        <sc-for list="{{crew}}" as="c" hint-placeholder-count="3"><span style="width: 28px; height: 28px; margin-right: -6px; border-radius: 8px; background: #F2F2EF; border: 2px solid #FFFFFF; display: flex; align-items: center; justify-content: center"><dc-import name="PixelCrab" hue="{{c.hue}}" scale="1" hint-size="20px,19px"></dc-import></span></sc-for>
+        <span style="margin-left: 14px; font-size: 13px; font-weight: 600; white-space: nowrap">3 agents actifs</span>
+      </span>
+      <span style="display: block; font-size: 12px; color: #6B6F76; margin-top: 6px">Exécutant, Rédacteur, Extracteur</span>
+    </a>
+  </sc-if>
+
+  <div style="display: flex; align-items: center; gap: 10px; padding: 12px 14px 14px; border-top: 1px solid #E8E8E4">
+    <span aria-hidden="true" style="flex: none; width: 32px; height: 32px; border-radius: 50%; background: #EAEAE6; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600">NB</span>
+    <sc-if value="{{open}}" hint-placeholder-val="{{true}}"><span style="min-width: 0"><span style="display: block; font-size: 13px; font-weight: 600">Nathael</span><span style="display: block; font-size: 12px; color: #6B6F76">Admin · Matos Demo</span></span></sc-if>
+  </div>
+</nav>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"page":{"editor":null},"collapsed":{"editor":"boolean","default":false},"$preview":{"width":256,"height":1040}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { open: null }; }
+  renderVals() {
+    const open = this.state.open ?? !this.props.collapsed;
+    const page = this.props.page || 'Tableau de bord';
+    const I = {
+      plus: 'M12 5v14M5 12h14',
+      home: 'M4 10.5 12 4l8 6.5V20h-5v-5H9v5H4z',
+      inbox: 'M4 13h4l1.5 3h5L16 13h4M4 13l2.5-8h11L20 13v6H4z',
+      check: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 12l2.5 2.5 4.5-5',
+      folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+      hat: 'M4 17h16M6 17v-3a6 6 0 0 1 12 0v3M10 8.5V6h4v2.5',
+      repeat: 'M17 2l3 3-3 3M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3M20 13v2a4 4 0 0 1-4 4H4',
+      box: 'M21 8 12 3 3 8v8l9 5 9-5zM3 8l9 5 9-5M12 13v8',
+      users: 'M16 20v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 18.5V20M10 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM20 20v-1.5a3.5 3.5 0 0 0-2.5-3.35M15.5 4.15a3.5 3.5 0 0 1 0 6.7',
+      spark: 'M12 3c.6 4.6 2.4 6.4 7 7-4.6.6-6.4 2.4-7 7-.6-4.6-2.4-6.4-7-7 4.6-.6 6.4-2.4 7-7z',
+      chip: 'M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4',
+      radio: 'M12 12h.01M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8',
+      plug: 'M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4',
+      branch: 'M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9',
+      shield: 'M12 3 5 6v6c0 4 3 7 7 9 4-2 7-5 7-9V6z',
+      history: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2',
+      chart: 'M4 20V10M10 20V4M16 20v-8M22 20H2',
+      gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12h2M3 12h2M12 3v2M12 19v2M17 7l1.4-1.4M5.6 18.4 7 17M17 17l1.4 1.4M5.6 5.6 7 7'
+    };
+    const G = [
+      { label: '', items: [['Nouvelle tâche', 'plus', 'Main.dc.html'], ['Tableau de bord', 'home', 'Main.dc.html'], ['Boîte de réception', 'inbox', '#', '4']] },
+      { label: 'Travailler', items: [['Tâches', 'check', 'Tasks.dc.html', '4', true], ['Projets', 'folder', '#'], ['Chantiers', 'hat', '#'], ['Routines', 'repeat', '#', '', true], ['Artifacts', 'box', '#']] },
+      { label: 'Équipe', items: [['Agents', 'users', 'Agents.dc.html', '', true], ['Compétences', 'spark', 'Skills.dc.html'], ['Modèles', 'chip', 'Models.dc.html']] },
+      { label: 'Contexte', items: [['Sources', 'radio', 'Sources.dc.html'], ['Connecteurs', 'plug', 'Connectors.dc.html'], ['GitHub', 'branch', 'GitHub.dc.html']] },
+      { label: 'Contrôler', items: [['Approbations', 'shield', 'Approvals.dc.html', '2'], ['Audit', 'history', 'Audit.dc.html'], ['Métriques', 'chart', 'Metrics.dc.html'], ['Réglages', 'gear', 'Settings.dc.html']] }
+    ];
+    return {
+      open, openAttr: open ? 'true' : 'false', width: open ? '256px' : '64px',
+      toggleLabel: open ? 'Réduire la navigation' : 'Déplier la navigation',
+      toggle: () => this.setState({ open: !open }),
+      crew: [{ hue: 124 }, { hue: 286 }, { hue: 80 }],
+      groups: G.map((g, gi) => ({
+        label: g.label, showLabel: open && !!g.label, gap: gi === 0 ? '0' : (open ? '22px' : '14px'),
+        items: g.items.map(([name, icon, href, count, more]) => {
+          const on = name === page;
+          return { name, href, d: I[icon], count: count || '', more: !!more, countInk: name === 'Tâches' || name === 'Boîte de réception' || name === 'Approbations' ? '#8A6008' : '#3B4049', current: on ? 'page' : 'false', bg: on ? '#EAEAE6' : 'transparent', weight: on ? 500 : 400, justify: open ? 'flex-start' : 'center' };
+        })
+      }))
+    };
+  }
+}
+</script>
+</body>
+</html>

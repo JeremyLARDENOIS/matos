@@ -1,0 +1,54 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            WITH moves AS (\n                SELECT o.id, o.envelope->'payload'->>'card_id' AS card_id,\n                       o.envelope->'payload'->>'from' AS from_column,\n                       o.envelope->'payload'->>'to' AS to_column,\n                       o.created_at\n                FROM outbox_events o\n                WHERE o.organization_id = $1 AND o.kind = 'card.moved'\n            ),\n            finished AS (\n                SELECT card_id, min(created_at) AS finished_at\n                FROM moves\n                WHERE to_column = 'done' AND created_at >= $2 AND created_at < $3\n                GROUP BY card_id\n            ),\n            proposals AS (\n                SELECT o.envelope->'payload'->>'card_id' AS card_id, min(o.created_at) AS proposed_at\n                FROM outbox_events o\n                WHERE o.organization_id = $1 AND o.kind = 'card.proposed'\n                  AND o.created_at >= $2 AND o.created_at < $3\n                GROUP BY 1\n            ),\n            decisions AS (\n                SELECT p.card_id, d.to_column,\n                       extract(epoch FROM d.created_at - p.proposed_at)::float8 AS delay\n                FROM proposals p\n                JOIN LATERAL (\n                    SELECT m.to_column, m.created_at FROM moves m\n                    WHERE m.card_id = p.card_id AND m.from_column = 'proposed'\n                      AND m.created_at >= p.proposed_at\n                    ORDER BY m.created_at, m.id\n                    LIMIT 1\n                ) d ON d.created_at < $3\n            )\n            SELECT (SELECT count(*) FROM finished) AS \"finished!\",\n                   (SELECT count(*) FROM finished f WHERE NOT EXISTS (\n                        SELECT 1 FROM moves m\n                        WHERE m.card_id = f.card_id AND m.from_column = 'done'\n                          AND m.created_at < f.finished_at)) AS \"finished_first_time!\",\n                   (SELECT count(*) FROM proposals) AS \"proposed!\",\n                   (SELECT count(*) FROM decisions WHERE to_column = 'rejected') AS \"rejected!\",\n                   (SELECT count(*) FROM decisions WHERE to_column <> 'rejected') AS \"validated!\",\n                   (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY delay) FROM decisions)\n                       AS \"median?\"\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "finished!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "finished_first_time!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "proposed!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "rejected!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 4,
+        "name": "validated!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 5,
+        "name": "median?",
+        "type_info": "Float8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "83ba4bf513ce7c9b96a2d20da977f0d9d1c5572fe9d1ce25dd3472f210125105"
+}

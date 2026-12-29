@@ -5,6 +5,8 @@
 use crate::infrastructure::postgres::SharedTx;
 
 pub mod domain {
+    pub struct ApiToken;
+    pub struct AgentMemory;
     pub struct Approval;
     pub struct Artifact;
     pub struct Attachment;
@@ -12,21 +14,30 @@ pub mod domain {
     pub struct Budget;
     pub struct Card;
     pub struct CardComment;
+    pub struct CardRouting;
+    pub struct Checkpoint;
     pub struct Client;
     pub struct Conversation;
     pub struct Cost;
     pub struct CrewAgent;
     pub struct ConversationMessage;
     pub struct DecisionLog;
+    pub struct DiffNote;
     pub struct GithubApp;
     pub struct GithubInstallation;
+    pub struct GithubRoutineEvent;
     pub struct Inbox;
     pub struct InboxFeed;
     pub struct McpConnector;
     pub struct Member;
     pub struct ModelAssignment;
+    pub struct NotificationDelivery;
+    pub struct NotificationFeed;
+    pub struct NotificationSettings;
     pub struct Organization;
     pub struct Project;
+    pub struct PullRequestRelaunch;
+    pub struct Receipt;
     pub struct Routine;
     pub struct RoutineRun;
     pub struct Run;
@@ -39,6 +50,7 @@ pub mod domain {
     pub struct Step;
     pub struct TaskGrant;
     pub struct Transcript;
+    pub struct WebhookDelivery;
     pub struct Worksite;
 }
 

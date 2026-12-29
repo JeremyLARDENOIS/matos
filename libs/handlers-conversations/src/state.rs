@@ -1,10 +1,10 @@
 use std::{sync::Arc, time::Duration};
 
-use matos_core::MatosUseCase;
+use matos_core::{MatosUseCase, domain::budget::prices::PriceBook};
 
 pub const TURN_DEADLINE: Duration = Duration::from_secs(8 * 60);
 
-pub struct ConversationsState<R, H, X> {
+pub struct ConversationsState<R, H, X, D> {
     pub usecase: MatosUseCase,
     pub runtime: Arc<R>,
     pub code_host: Arc<H>,
@@ -14,16 +14,27 @@ pub struct ConversationsState<R, H, X> {
     /// How long one turn may run; below the lease, so a turn ends before
     /// another may take its place.
     pub deadline: Duration,
+    pub prices: Arc<PriceBook>,
+    pub readers: Arc<D>,
 }
 
-impl<R, H, X> ConversationsState<R, H, X> {
-    pub fn new(usecase: MatosUseCase, runtime: R, code_host: Arc<H>, exchanger: Option<X>) -> Self {
+impl<R, H, X, D> ConversationsState<R, H, X, D> {
+    pub fn new(
+        usecase: MatosUseCase,
+        runtime: R,
+        code_host: Arc<H>,
+        exchanger: Option<X>,
+        prices: PriceBook,
+        readers: D,
+    ) -> Self {
         Self {
             usecase,
             runtime: Arc::new(runtime),
             code_host,
             exchanger: exchanger.map(Arc::new),
             deadline: TURN_DEADLINE,
+            prices: Arc::new(prices),
+            readers: Arc::new(readers),
         }
     }
 
@@ -33,7 +44,7 @@ impl<R, H, X> ConversationsState<R, H, X> {
     }
 }
 
-impl<R, H, X> Clone for ConversationsState<R, H, X> {
+impl<R, H, X, D> Clone for ConversationsState<R, H, X, D> {
     fn clone(&self) -> Self {
         Self {
             usecase: self.usecase.clone(),
@@ -41,6 +52,8 @@ impl<R, H, X> Clone for ConversationsState<R, H, X> {
             code_host: Arc::clone(&self.code_host),
             exchanger: self.exchanger.as_ref().map(Arc::clone),
             deadline: self.deadline,
+            prices: Arc::clone(&self.prices),
+            readers: Arc::clone(&self.readers),
         }
     }
 }

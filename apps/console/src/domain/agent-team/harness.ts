@@ -1,4 +1,5 @@
 import type { Schemas } from '#/api/api.client'
+import type { ProviderGroup } from '#/domain/providers/model'
 
 export type Harness = Schemas.HarnessResponse
 export type ProviderKind = Schemas.ProviderKindDto
@@ -27,14 +28,6 @@ export const PROVIDER_NAMES: Readonly<Record<ProviderKind, string>> = {
 	openai_compatible: 'OpenAI compatible',
 }
 
-export const KEY_PLACEHOLDERS: Readonly<Record<ProviderKind, string>> = {
-	anthropic: 'sk-ant-…',
-	openai: 'sk-…',
-	mistral: '',
-	google: 'AIza…',
-	openai_compatible: 'sk-…',
-}
-
 export function chipOf(value: string): HarnessChip | undefined {
 	return HARNESS_CHIPS.find((c) => c.id === value || c.name === value)
 }
@@ -49,18 +42,6 @@ export function harnessOfModel(
 		return harnesses.find((h) => h.id === 'claude-code')
 	}
 	return undefined
-}
-
-export function harnessOfAgent(
-	harnesses: ReadonlyArray<Harness>,
-	model: string,
-	configAdapter: string,
-): Harness | undefined {
-	return (
-		harnessOfModel(harnesses, model) ??
-		harnesses.find((h) => h.name === configAdapter) ??
-		harnesses.find((h) => h.id === 'claude-code')
-	)
 }
 
 export function adapterNameOf(
@@ -80,32 +61,25 @@ export type KeySource =
 	| { kind: 'organization-unknown' }
 	| { kind: 'none' }
 
-export function keySourceOf(
+function enabledKeyOf(
 	kind: ProviderKind,
-	mine: ReadonlyArray<Schemas.UserProviderResponse> | undefined,
-	org: ReadonlyArray<Schemas.ProviderResponse> | 'forbidden' | undefined,
-): KeySource {
-	if (mine === undefined || org === undefined) return { kind: 'loading' }
-	const personal = mine.find((p) => p.kind === kind)
-	if (personal) return { kind: 'personal', preview: personal.preview }
-	if (org === 'forbidden') return { kind: 'organization-unknown' }
-	return org.some((p) => p.kind === kind)
-		? { kind: 'organization' }
-		: { kind: 'none' }
+	groups: ReadonlyArray<ProviderGroup>,
+) {
+	return groups
+		.find((group) => group.kind === kind)
+		?.keys.find((key) => key.enabled)
 }
 
-export function keySourceLabel(source: KeySource, typed: boolean): string {
-	if (typed) return 'Ta nouvelle clé personnelle'
-	switch (source.kind) {
-		case 'personal':
-			return `Ta clé personnelle (${source.preview})`
-		case 'organization':
-			return "Clé de l'organisation"
-		case 'organization-unknown':
-			return "Clé de l'organisation, si elle existe"
-		default:
-			return 'Aucune clé'
-	}
+export function keySourceOf(
+	kind: ProviderKind,
+	mine: ReadonlyArray<ProviderGroup> | undefined,
+	org: ReadonlyArray<ProviderGroup> | 'forbidden' | undefined,
+): KeySource {
+	if (mine === undefined || org === undefined) return { kind: 'loading' }
+	const personal = enabledKeyOf(kind, mine)
+	if (personal) return { kind: 'personal', preview: personal.preview }
+	if (org === 'forbidden') return { kind: 'organization-unknown' }
+	return enabledKeyOf(kind, org) ? { kind: 'organization' } : { kind: 'none' }
 }
 
 export function hasUsableKey(source: KeySource): boolean {

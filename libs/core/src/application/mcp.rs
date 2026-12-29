@@ -21,7 +21,7 @@ use crate::{
     infrastructure::mcp::postgres::{PgMcpAuthorizationRepository, PgMcpConnectionRepository},
 };
 
-const RECONNECT: &str = "la connexion a expiré, reconnectez-vous";
+const RECONNECT: &str = "the connection expired, reconnect";
 
 impl MatosUseCase {
     pub fn secrets_configured(&self) -> bool {
@@ -166,7 +166,7 @@ impl MatosUseCase {
             .take_mcp_authorization(organization_id, state)
             .await?
             .ok_or_else(|| {
-                CoreError::Invalid("autorisation inconnue ou déjà utilisée, recommencez".into())
+                CoreError::Invalid("unknown or already used authorization, start again".into())
             })?;
         pending.check(&user, Utc::now())?;
         let connector = self
@@ -348,7 +348,7 @@ impl MatosUseCase {
         let connection = PgMcpConnectionRepository::new(&tx, self.secrets.as_deref())
             .find(organization_id, connector_id, subject)
             .await?
-            .ok_or_else(|| CoreError::Conflict("ce connecteur n'est pas connecté".into()))?;
+            .ok_or_else(|| CoreError::Conflict("this connector is not connected".into()))?;
         Ok((connector, connection))
     }
 }

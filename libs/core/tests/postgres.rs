@@ -10,7 +10,7 @@ use matos_core::{
         authorization::Subject,
         event::ports::EventBus,
         run::{RunFilter, RunStatus, service::SubmitTranscript},
-        transcript::MeetingMetadata,
+        transcript::{MeetingMetadata, Participant},
     },
     infrastructure::{
         event::{OutboxRelay, OutboxRelayConfig},
@@ -134,7 +134,10 @@ async fn meeting_metadata_survives_a_round_trip() {
     let organization_id = organization(&pool).await;
     let metadata = MeetingMetadata::new(
         NaiveDate::from_ymd_opt(2026, 10, 19),
-        Some(vec!["Alice".into(), "Bob".into()]),
+        vec![
+            Participant::new("Alice", Some("CPO, Acme")).unwrap(),
+            Participant::new("Bob", None).unwrap(),
+        ],
         Some("acme/web".into()),
     )
     .unwrap();
@@ -150,8 +153,8 @@ async fn meeting_metadata_survives_a_round_trip() {
         .await
         .unwrap();
 
-    let stored: (Option<NaiveDate>, Vec<String>, Option<String>) = sqlx::query_as(
-        "SELECT meeting_date, participants, repository FROM transcripts WHERE id = $1",
+    let stored: (Option<NaiveDate>, Vec<String>, Vec<String>, Option<String>) = sqlx::query_as(
+        "SELECT meeting_date, participants, participant_roles, repository FROM transcripts WHERE id = $1",
     )
     .bind(submitted.transcript_id.0)
     .fetch_one(&pool)
@@ -162,6 +165,7 @@ async fn meeting_metadata_survives_a_round_trip() {
         (
             metadata.date,
             vec!["Alice".to_owned(), "Bob".to_owned()],
+            vec!["CPO, Acme".to_owned(), String::new()],
             Some("acme/web".to_owned())
         )
     );
@@ -425,7 +429,8 @@ mod cards {
         let organization_id = organization(&pool).await;
         let usecase = usecase(&pool);
         let submit = |repository: Option<&str>| {
-            let metadata = MeetingMetadata::new(None, None, repository.map(str::to_owned)).unwrap();
+            let metadata =
+                MeetingMetadata::new(None, vec![], repository.map(str::to_owned)).unwrap();
             usecase.submit_transcript(SubmitTranscript {
                 subject: member(organization_id),
                 title: "Point".into(),

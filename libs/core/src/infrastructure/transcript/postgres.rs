@@ -1,3 +1,5 @@
+use std::iter;
+
 use chrono::{DateTime, NaiveDate, Utc};
 use matos_common::{ClientId, CoreError, OrganizationId, ProjectId, TranscriptId};
 use matos_macros::repository;
@@ -8,7 +10,7 @@ use crate::{
         client::{ClientRef, links::Links},
         project::ProjectRef,
         transcript::{
-            MeetingMetadata, Transcript, TranscriptBody, TranscriptTitle,
+            MeetingMetadata, Participant, Transcript, TranscriptBody, TranscriptTitle,
             ports::TranscriptRepository,
         },
     },
@@ -28,14 +30,26 @@ impl<'tx> PgTranscriptRepository<'tx> {
 
 impl TranscriptRepository for PgTranscriptRepository<'_> {
     async fn insert(&mut self, transcript: &Transcript) -> Result<(), CoreError> {
+        let (names, roles): (Vec<String>, Vec<String>) = transcript
+            .metadata
+            .participants
+            .iter()
+            .map(|participant| {
+                (
+                    participant.name().to_owned(),
+                    participant.role().unwrap_or_default().to_owned(),
+                )
+            })
+            .unzip();
         let mut tx = self.tx.lock().await;
         sqlx::query!(
             r#"
             INSERT INTO transcripts (
                 id, organization_id, submitted_by, title, body, created_at,
-                meeting_date, participants, repository, client_id, project_id
+                meeting_date, participants, repository, client_id, project_id,
+                participant_roles
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
             "#,
             transcript.id.0,
             transcript.organization_id.0,
@@ -44,7 +58,7 @@ impl TranscriptRepository for PgTranscriptRepository<'_> {
             transcript.body.as_str(),
             transcript.created_at,
             transcript.metadata.date,
-            &transcript.metadata.participants,
+            &names,
             transcript
                 .metadata
                 .repository
@@ -52,6 +66,7 @@ impl TranscriptRepository for PgTranscriptRepository<'_> {
                 .map(ToString::to_string),
             transcript.links.client_id().map(|id| id.0),
             transcript.links.project_id().map(|id| id.0),
+            &roles,
         )
         .execute(&mut ***tx)
         .await
@@ -69,7 +84,7 @@ impl TranscriptRepository for PgTranscriptRepository<'_> {
             TranscriptRow,
             r#"
             SELECT t.id, t.organization_id, t.submitted_by, t.title, t.body, t.created_at,
-                   t.meeting_date, t.participants, t.repository,
+                   t.meeting_date, t.participants, t.participant_roles, t.repository,
                    t.client_id, cl.name AS "client_name?", t.project_id, p.name AS "project_name?"
             FROM transcripts t
             LEFT JOIN clients cl ON cl.id = t.client_id
@@ -96,6 +111,7 @@ struct TranscriptRow {
     created_at: DateTime<Utc>,
     meeting_date: Option<NaiveDate>,
     participants: Vec<String>,
+    participant_roles: Vec<String>,
     repository: Option<String>,
     client_id: Option<Uuid>,
     client_name: Option<String>,
@@ -110,18 +126,26 @@ impl TryFrom<TranscriptRow> for Transcript {
         let stored = |error: CoreError| {
             CoreError::Internal(format!("stored transcript {}: {error}", row.id))
         };
+        let roles = row
+            .participant_roles
+            .iter()
+            .map(|role| Some(role.as_str()))
+            .chain(iter::repeat(None));
+        let participants = row
+            .participants
+            .iter()
+            .zip(roles)
+            .map(|(name, role)| Participant::new(name, role))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(stored)?;
         Ok(Self {
             id: TranscriptId(row.id),
             organization_id: OrganizationId(row.organization_id),
             submitted_by: row.submitted_by,
             title: TranscriptTitle::try_from(row.title).map_err(stored)?,
             body: TranscriptBody::try_from(row.body).map_err(stored)?,
-            metadata: MeetingMetadata::new(
-                row.meeting_date,
-                Some(row.participants),
-                row.repository,
-            )
-            .map_err(stored)?,
+            metadata: MeetingMetadata::new(row.meeting_date, participants, row.repository)
+                .map_err(stored)?,
             links: Links::stored(
                 row.client_id
                     .zip(row.client_name)

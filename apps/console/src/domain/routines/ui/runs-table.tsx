@@ -1,4 +1,5 @@
 import { Link } from '@tanstack/react-router'
+import { subjectUrl } from '#/domain/routines/github'
 import {
 	ORIGIN_LABEL,
 	type RoutineRun,
@@ -8,10 +9,28 @@ import {
 import { RunBadge } from '#/domain/routines/ui/run-badge'
 import { Tbl, Td, Th, Tr } from '#/domain/sources/ui/kit'
 import { shortTaskId, taskPathId } from '#/domain/tasks/task-ids'
+import { formatDateTimeSeconds } from '#/lib/format'
 
 interface Props {
 	runs: ReadonlyArray<RoutineRun>
 	now: number
+}
+
+function Subject({ subject }: { subject: string }) {
+	const url = subjectUrl(subject)
+	const className = 'block font-mono text-[11.5px] [overflow-wrap:anywhere]'
+	return url ? (
+		<a
+			href={url}
+			target="_blank"
+			rel="noreferrer"
+			className={`${className} text-primary-ink`}
+		>
+			{subject}
+		</a>
+	) : (
+		<span className={`${className} text-muted-foreground`}>{subject}</span>
+	)
 }
 
 export function RunsTable({ runs, now }: Props) {
@@ -33,12 +52,15 @@ export function RunsTable({ runs, now }: Props) {
 						<Td className="whitespace-nowrap text-muted-foreground">
 							<time
 								dateTime={run.scheduled_for}
-								title={new Date(run.scheduled_for).toLocaleString('fr-FR')}
+								title={formatDateTimeSeconds(run.scheduled_for)}
 							>
 								{relativeTime(run.scheduled_for, now)}
 							</time>
 						</Td>
-						<Td>{ORIGIN_LABEL[run.origin]}</Td>
+						<Td>
+							{ORIGIN_LABEL[run.origin]}
+							{run.subject ? <Subject subject={run.subject} /> : null}
+						</Td>
 						<Td>
 							<RunBadge run={run} />
 						</Td>
@@ -50,7 +72,7 @@ export function RunsTable({ runs, now }: Props) {
 								<Link
 									to="/tasks/$taskId"
 									params={{ taskId: taskPathId(run.card_id) }}
-									className="font-mono text-[12px] text-primary"
+									className="font-mono text-[12px] text-primary-ink"
 								>
 									{shortTaskId(run.card_id)}
 								</Link>

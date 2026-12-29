@@ -1,10 +1,12 @@
 use axum::{Extension, Json, extract::State};
 use axum_extra::routing::TypedPath;
-use matos_core::domain::provider::ProviderKind;
 use matos_handlers::{ApiError, Caller};
 use serde::Deserialize;
 
-use crate::{dto::UserProviderResponse, state::ProvidersState};
+use crate::{
+    dto::{UserProviderGroupResponse, UserProviderListResponse},
+    state::ProvidersState,
+};
 
 #[derive(TypedPath, Deserialize)]
 #[typed_path("/api/v1/me/providers")]
@@ -16,7 +18,7 @@ pub struct UserProvidersPath;
     operation_id = "listMyProviders",
     tag = super::TAG,
     responses(
-        (status = 200, description = "The providers the caller connected with their own key, without the keys", body = Vec<UserProviderResponse>),
+        (status = 200, description = "The caller's own keys by provider, with their routing strategy and preferences, without the secrets", body = UserProviderListResponse),
         (status = 401, description = "Missing or invalid token", body = matos_handlers::errors::ApiErrorResponse),
         (status = 403, description = "The caller is an agent", body = matos_handlers::errors::ApiErrorResponse),
     ),
@@ -26,13 +28,12 @@ pub async fn handler<C: Send + Sync + 'static>(
     _: UserProvidersPath,
     State(state): State<ProvidersState<C>>,
     Extension(caller): Extension<Caller>,
-) -> Result<Json<Vec<UserProviderResponse>>, ApiError> {
-    let mut providers = state.usecase.list_user_providers(caller.subject()).await?;
-    providers.sort_by_key(|summary| ProviderKind::ALL.iter().position(|k| *k == summary.kind));
-    Ok(Json(
-        providers
+) -> Result<Json<UserProviderListResponse>, ApiError> {
+    let providers = state.usecase.list_user_providers(caller.subject()).await?;
+    Ok(Json(UserProviderListResponse {
+        providers: providers
             .into_iter()
-            .map(UserProviderResponse::from)
+            .map(UserProviderGroupResponse::from)
             .collect(),
-    ))
+    }))
 }

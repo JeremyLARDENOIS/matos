@@ -1,0 +1,80 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT b.id, b.organization_id, b.agent_id, a.name AS \"agent_name?\",\n                   b.member_subject, m.name AS \"member_name?\",\n                   b.monthly_limit_cents, b.alert_threshold_percent,\n                   COALESCE((SELECT sum(o.extra_cents) FROM budget_overrides o\n                             WHERE o.budget_id = b.id AND o.expires_at > now()), 0)::bigint AS \"override_cents!\",\n                   b.updated_by, b.updated_at\n            FROM budgets b\n            LEFT JOIN agents a ON a.id = b.agent_id\n            LEFT JOIN members m ON m.organization_id = b.organization_id AND m.subject = b.member_subject\n            ORDER BY b.organization_id, b.id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "organization_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "agent_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 3,
+        "name": "agent_name?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "member_subject",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "member_name?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "monthly_limit_cents",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 7,
+        "name": "alert_threshold_percent",
+        "type_info": "Int2"
+      },
+      {
+        "ordinal": 8,
+        "name": "override_cents!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 9,
+        "name": "updated_by",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 10,
+        "name": "updated_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      null,
+      false,
+      false
+    ]
+  },
+  "hash": "0a7f9c0002d97324a8c809daf60162bdaa60dbae7aaba83d75c8200233aba50f"
+}

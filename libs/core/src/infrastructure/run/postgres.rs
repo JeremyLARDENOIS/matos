@@ -6,6 +6,7 @@ use super::model::{RunOverviewRow, StepRow};
 use crate::{
     domain::run::{
         Run, RunFilter, RunOverview, RunStatus, RunSubject,
+        failover::StepKeys,
         ports::{RunRepository, StepRepository},
         step::Step,
     },
@@ -62,8 +63,8 @@ impl RunRepository for PgRunRepository<'_> {
         let mut tx = self.tx.lock().await;
         sqlx::query!(
             r#"
-            INSERT INTO runs (id, organization_id, transcript_id, card_id, repository, base_branch, extra_repositories, initiated_by, status, pipeline, failure, created_at, started_at, finished_at, trace_id, models)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+            INSERT INTO runs (id, organization_id, transcript_id, card_id, repository, base_branch, extra_repositories, initiated_by, status, pipeline, failure, created_at, started_at, finished_at, trace_id, models, paused_reason)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
             "#,
             run.id.0,
             run.organization_id.0,
@@ -81,6 +82,7 @@ impl RunRepository for PgRunRepository<'_> {
             run.finished_at,
             run.trace_id,
             models,
+            run.paused_reason,
         )
         .execute(&mut ***tx)
         .await
@@ -105,7 +107,7 @@ impl RunRepository for PgRunRepository<'_> {
             RunOverviewRow,
             r#"
             SELECT r.id, r.organization_id, r.transcript_id, r.card_id, r.repository, r.base_branch, r.extra_repositories, r.initiated_by, r.status, r.pipeline,
-                   r.failure, r.created_at, r.started_at, r.finished_at, r.trace_id, r.models, COALESCE(t.title, c.title) AS title,
+                   r.failure, r.paused_reason, r.created_at, r.started_at, r.finished_at, r.trace_id, r.models, COALESCE(t.title, c.title) AS title,
                    COALESCE(t.repository, p.repository) AS "repository_hint?",
                    COALESCE(t.client_id, c.client_id) AS "client_id?", cl.name AS "client_name?",
                    COALESCE(t.project_id, c.project_id) AS "project_id?", p.name AS "project_name?",
@@ -166,7 +168,7 @@ impl RunRepository for PgRunRepository<'_> {
             RunOverviewRow,
             r#"
             SELECT r.id, r.organization_id, r.transcript_id, r.card_id, r.repository, r.base_branch, r.extra_repositories, r.initiated_by, r.status, r.pipeline,
-                   r.failure, r.created_at, r.started_at, r.finished_at, r.trace_id, r.models, COALESCE(t.title, c.title) AS title,
+                   r.failure, r.paused_reason, r.created_at, r.started_at, r.finished_at, r.trace_id, r.models, COALESCE(t.title, c.title) AS title,
                    COALESCE(t.repository, p.repository) AS "repository_hint?",
                    COALESCE(t.client_id, c.client_id) AS "client_id?", cl.name AS "client_name?",
                    COALESCE(t.project_id, c.project_id) AS "project_id?", p.name AS "project_name?",
@@ -200,7 +202,7 @@ impl RunRepository for PgRunRepository<'_> {
             RunOverviewRow,
             r#"
             SELECT r.id, r.organization_id, r.transcript_id, r.card_id, r.repository, r.base_branch, r.extra_repositories, r.initiated_by, r.status, r.pipeline,
-                   r.failure, r.created_at, r.started_at, r.finished_at, r.trace_id, r.models, COALESCE(t.title, c.title) AS title,
+                   r.failure, r.paused_reason, r.created_at, r.started_at, r.finished_at, r.trace_id, r.models, COALESCE(t.title, c.title) AS title,
                    COALESCE(t.repository, p.repository) AS "repository_hint?",
                    COALESCE(t.client_id, c.client_id) AS "client_id?", cl.name AS "client_name?",
                    COALESCE(t.project_id, c.project_id) AS "project_id?", p.name AS "project_name?",
@@ -236,7 +238,7 @@ impl RunRepository for PgRunRepository<'_> {
             RunOverviewRow,
             r#"
             SELECT r.id, r.organization_id, r.transcript_id, r.card_id, r.repository, r.base_branch, r.extra_repositories, r.initiated_by, r.status, r.pipeline,
-                   r.failure, r.created_at, r.started_at, r.finished_at, r.trace_id, r.models, COALESCE(t.title, c.title) AS title,
+                   r.failure, r.paused_reason, r.created_at, r.started_at, r.finished_at, r.trace_id, r.models, COALESCE(t.title, c.title) AS title,
                    COALESCE(t.repository, p.repository) AS "repository_hint?",
                    COALESCE(t.client_id, c.client_id) AS "client_id?", cl.name AS "client_name?",
                    COALESCE(t.project_id, c.project_id) AS "project_id?", p.name AS "project_name?",
@@ -248,7 +250,7 @@ impl RunRepository for PgRunRepository<'_> {
             LEFT JOIN clients cl ON cl.id = COALESCE(t.client_id, c.client_id)
             LEFT JOIN agent_tasks atk ON atk.run_id = r.id
             LEFT JOIN agents ag ON ag.id = atk.agent_id
-            WHERE r.organization_id = $1 AND r.status IN ('queued', 'running')
+            WHERE r.organization_id = $1 AND r.status IN ('queued', 'running', 'paused')
             ORDER BY r.created_at, r.id
             LIMIT $2
             "#,
@@ -269,7 +271,7 @@ impl RunRepository for PgRunRepository<'_> {
             RunOverviewRow,
             r#"
             SELECT r.id, r.organization_id, r.transcript_id, r.card_id, r.repository, r.base_branch, r.extra_repositories, r.initiated_by, r.status, r.pipeline,
-                   r.failure, r.created_at, r.started_at, r.finished_at, r.trace_id, r.models, COALESCE(t.title, c.title) AS title,
+                   r.failure, r.paused_reason, r.created_at, r.started_at, r.finished_at, r.trace_id, r.models, COALESCE(t.title, c.title) AS title,
                    COALESCE(t.repository, p.repository) AS "repository_hint?",
                    COALESCE(t.client_id, c.client_id) AS "client_id?", cl.name AS "client_name?",
                    COALESCE(t.project_id, c.project_id) AS "project_id?", p.name AS "project_name?",
@@ -303,7 +305,7 @@ impl RunRepository for PgRunRepository<'_> {
             r#"
             UPDATE runs
             SET status = $2, failure = $3, started_at = $4, finished_at = $5, trace_id = $6,
-                heartbeat_at = COALESCE($7, heartbeat_at)
+                heartbeat_at = COALESCE($7, heartbeat_at), paused_reason = $8
             WHERE id = $1 AND status <> 'cancelled'
             "#,
             run.id.0,
@@ -313,6 +315,7 @@ impl RunRepository for PgRunRepository<'_> {
             run.finished_at,
             run.trace_id,
             heartbeat_at,
+            run.paused_reason,
         )
         .execute(&mut ***tx)
         .await
@@ -350,7 +353,7 @@ impl RunRepository for PgRunRepository<'_> {
         sqlx::query_scalar!(
             r#"
             SELECT EXISTS (
-                SELECT 1 FROM runs WHERE card_id = $1 AND status IN ('queued', 'running')
+                SELECT 1 FROM runs WHERE card_id = $1 AND status IN ('queued', 'running', 'paused')
             ) AS "active!"
             "#,
             card_id.0,
@@ -388,7 +391,7 @@ impl StepRepository for PgStepRepository<'_> {
             StepRow,
             r#"
             SELECT id, run_id, organization_id, seq, kind, agent, status, attempt, output, model,
-                   input_tokens, output_tokens, cost_micros, latency_ms, error, started_at, finished_at
+                   input_tokens, output_tokens, cost_micros, price_estimated, latency_ms, error, started_at, finished_at
             FROM run_steps
             WHERE run_id = $1
             ORDER BY seq
@@ -410,7 +413,7 @@ impl StepRepository for PgStepRepository<'_> {
             StepRow,
             r#"
             SELECT id, run_id, organization_id, seq, kind, agent, status, attempt, output, model,
-                   input_tokens, output_tokens, cost_micros, latency_ms, error, started_at, finished_at
+                   input_tokens, output_tokens, cost_micros, price_estimated, latency_ms, error, started_at, finished_at
             FROM run_steps
             WHERE run_id = ANY($1)
             ORDER BY run_id, seq
@@ -433,12 +436,13 @@ impl StepRepository for PgStepRepository<'_> {
         sqlx::query!(
             r#"
             INSERT INTO run_steps (id, run_id, organization_id, seq, kind, agent, status, attempt, output, model,
-                                   input_tokens, output_tokens, cost_micros, latency_ms, error, started_at, finished_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+                                   input_tokens, output_tokens, cost_micros, price_estimated, latency_ms, error, started_at, finished_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
             ON CONFLICT (run_id, seq) DO UPDATE
             SET id = EXCLUDED.id, agent = EXCLUDED.agent, status = EXCLUDED.status, attempt = EXCLUDED.attempt,
                 output = EXCLUDED.output, model = EXCLUDED.model, input_tokens = EXCLUDED.input_tokens,
                 output_tokens = EXCLUDED.output_tokens, cost_micros = EXCLUDED.cost_micros,
+                price_estimated = EXCLUDED.price_estimated,
                 latency_ms = EXCLUDED.latency_ms, error = EXCLUDED.error, started_at = EXCLUDED.started_at,
                 finished_at = EXCLUDED.finished_at
             "#,
@@ -455,10 +459,44 @@ impl StepRepository for PgStepRepository<'_> {
             input_tokens,
             output_tokens,
             step.cost_micros,
+            step.price_estimated,
             step.latency_ms,
             step.error,
             step.started_at,
             step.finished_at,
+        )
+        .execute(&mut ***tx)
+        .await
+        .map(|_| ())
+        .map_err(map_sqlx_error)
+    }
+
+    async fn save_keys(
+        &mut self,
+        run_id: RunId,
+        seq: i32,
+        keys: &StepKeys,
+    ) -> Result<(), CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query!(
+            "UPDATE run_steps SET provider_key_id = $3, skipped_keys = $4 WHERE run_id = $1 AND seq = $2",
+            run_id.0,
+            seq,
+            keys.used.map(|key| key.0),
+            keys.skipped_json(),
+        )
+        .execute(&mut ***tx)
+        .await
+        .map(|_| ())
+        .map_err(map_sqlx_error)
+    }
+
+    async fn reopen(&mut self, run_id: RunId, seq: i32) -> Result<(), CoreError> {
+        let mut tx = self.tx.lock().await;
+        sqlx::query!(
+            "UPDATE run_steps SET status = 'running', finished_at = NULL WHERE run_id = $1 AND seq = $2",
+            run_id.0,
+            seq,
         )
         .execute(&mut ***tx)
         .await

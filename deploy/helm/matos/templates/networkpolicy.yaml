@@ -17,6 +17,11 @@ spec:
   ingress:
     - from:
         {{- toYaml $np.gatewayFrom | nindent 8 }}
+        {{- if .Values.executor.enabled }}
+        - podSelector:
+            matchLabels:
+              {{- include "matos.selectorLabels" (dict "root" . "component" "egress-proxy") | nindent 14 }}
+        {{- end }}
       ports:
         - protocol: TCP
           port: {{ .Values.api.port }}
@@ -84,6 +89,9 @@ spec:
     {{- include "matos.egressDependency" $np.external.ferriskey | nindent 4 }}
     {{- include "matos.egressDependency" $np.external.llm | nindent 4 }}
     {{- include "matos.egressDependency" $np.external.integrations | nindent 4 }}
+    {{- if .Values.worker.notifications.emailFrom }}
+    {{- include "matos.egressDependency" $np.external.smtp | nindent 4 }}
+    {{- end }}
     {{- include "matos.s3EgressPeers" . | nindent 4 }}
     {{- if .Values.config.otlpEndpoint }}
     {{- include "matos.egressDependency" $np.external.otlp | nindent 4 }}
@@ -126,6 +134,15 @@ spec:
     {{- include "matos.egressDependency" $np.external.postgres | nindent 4 }}
     {{- include "matos.egressDependency" $np.external.upstream | nindent 4 }}
     {{- include "matos.s3EgressPeers" . | nindent 4 }}
+    {{- if .Values.api.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "matos.selectorLabels" (dict "root" . "component" "api") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.api.port }}
+    {{- end }}
     {{- if .Values.config.otlpEndpoint }}
     {{- include "matos.egressDependency" $np.external.otlp | nindent 4 }}
     {{- end }}
@@ -148,6 +165,9 @@ spec:
   egress:
     {{- include "matos.egressDns" . | nindent 4 }}
     {{- include "matos.egressDependency" $np.external.iggy | nindent 4 }}
+    {{- if include "matos.analyticsObjectStore" . }}
+    {{- include "matos.s3EgressPeers" . | nindent 4 }}
+    {{- end }}
     {{- if .Values.config.otlpEndpoint }}
     {{- include "matos.egressDependency" $np.external.otlp | nindent 4 }}
     {{- end }}
@@ -217,6 +237,11 @@ spec:
         - podSelector:
             matchLabels:
               {{- include "matos.selectorLabels" (dict "root" $ "component" $component) | nindent 14 }}
+        {{- end }}
+        {{- if and .Values.exporter.enabled (include "matos.analyticsObjectStore" .) }}
+        - podSelector:
+            matchLabels:
+              {{- include "matos.selectorLabels" (dict "root" . "component" "exporter") | nindent 14 }}
         {{- end }}
         {{- if .Values.executor.enabled }}
         - podSelector:

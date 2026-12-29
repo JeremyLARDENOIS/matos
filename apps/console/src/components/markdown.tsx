@@ -1,4 +1,5 @@
 import { type ReactNode, useMemo } from 'react'
+import { HighlightedCode } from '#/components/highlighted-code'
 import { cn } from '#/lib/utils'
 
 /**
@@ -453,7 +454,7 @@ export function SeverityBadge({
 		<span
 			data-severity={severity}
 			className={cn(
-				'inline-flex items-center gap-1 rounded-[6px] border px-1.5 py-px align-[0.08em] text-[11.5px] leading-[1.35] font-medium whitespace-nowrap',
+				'inline-flex items-center gap-1 rounded-sm border px-1.5 py-px align-[0.08em] text-[11.5px] leading-[1.35] font-medium whitespace-nowrap',
 				SEVERITY_TONE[severity],
 			)}
 		>
@@ -467,7 +468,7 @@ export function SeverityBadge({
 const INLINE =
 	/(\\[\\`*_{}[\]()#+\-.!|~<>])|(`[^`]+`)|(\*\*[^*]+\*\*|__[^_]+__)|(\*[^*\s][^*]*\*|_[^_\s][^_]*_)|(~~[^~]+~~)|(\[[^\]]+\]\([^)\s]+\))|(https?:\/\/[^\s<>()]*[^\s<>().,;:!?»"'])/
 
-const LINK_CLASS = 'text-primary underline-offset-2 hover:underline'
+const LINK_CLASS = 'text-primary-ink underline-offset-2 hover:underline'
 
 const INLINE_CODE: Readonly<Record<Variant, string>> = {
 	compact:
@@ -587,7 +588,7 @@ const STYLES: Readonly<Record<Variant, Styles>> = {
 			6: 'text-[13px] font-semibold opacity-75',
 		},
 		prose: '',
-		code: 'overflow-hidden rounded-md bg-current/8',
+		code: 'overflow-hidden rounded-md border border-code-border bg-code text-code-foreground',
 		caption: 'px-3 pt-2 font-mono text-[11px] opacity-70',
 		quote: 'border-l-2 border-current/30 pl-3 opacity-85',
 		table: 'text-[12.5px]',
@@ -608,9 +609,9 @@ const STYLES: Readonly<Record<Variant, Styles>> = {
 			6: 'mt-2 text-[13px] leading-[1.4] font-semibold text-muted-foreground first:mt-0',
 		},
 		prose: 'max-w-[75ch]',
-		code: 'overflow-hidden rounded-lg border bg-secondary/55',
+		code: 'overflow-hidden rounded-lg border border-code-border bg-code text-code-foreground',
 		caption:
-			'border-b bg-secondary/70 px-3 py-1 font-mono text-[11px] tracking-[0.02em] text-muted-foreground',
+			'border-b border-code-border px-3 py-1 font-mono text-[11px] tracking-[0.02em] opacity-70',
 		quote:
 			'max-w-[75ch] border-l-[3px] border-border pl-4 text-muted-foreground',
 		table: 'text-[13.5px] leading-[1.5]',
@@ -808,7 +809,7 @@ function renderBlock(
 						<figcaption className={styles.caption}>{block.lang}</figcaption>
 					) : null}
 					<pre className="m-0 overflow-x-auto p-3 font-mono text-[12.5px] leading-[1.55] whitespace-pre [tab-size:2]">
-						<code>{block.text}</code>
+						<HighlightedCode code={block.text} lang={block.lang} />
 					</pre>
 				</figure>
 			)

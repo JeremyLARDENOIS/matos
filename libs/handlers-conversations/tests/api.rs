@@ -2,17 +2,21 @@
 
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
     time::Duration,
 };
 
 use axum::{Extension, Router};
 use matos_auth::Identity;
-use matos_common::{CoreError, OrganizationId};
+use matos_common::{CoreError, OrganizationId, ProviderKeyId};
 use matos_core::{
     MatosUseCase, Organization, OrganizationSlug,
     domain::{
         agent::SecretToken,
+        attachment::Upload,
+        authorization::Subject,
+        budget::{BudgetSettings, Limit, prices::PriceBook},
+        card::service::CreateCard,
         conversation::{
             ProposedCard, ToolRecord,
             turn::{
@@ -20,17 +24,30 @@ use matos_core::{
             },
         },
         delegation::{DelegatedToken, ports::TokenExchanger},
+        document::{
+            DocumentText, PdfDocument,
+            ports::{DocumentReader, DocumentReaderFactory},
+        },
         execution::{
             DraftPullRequest, PullRequestUrl, RepositoryIssue, RepositoryListing, RepositoryRef,
             ports::CodeHost,
         },
+        integration::intervention::ToolAnswer,
         provider::{
             ModelAssignments, ModelRef, ProviderAccess, ProviderKind,
             ports::{CatalogModel, ModelCatalog},
             service::PutProvider,
         },
+        transcription::{
+            AudioClip, SpeakerTurn, TranscriptionText,
+            ports::{Transcriber, TranscriberFactory},
+        },
     },
-    infrastructure::{crypto::SecretCipher, postgres},
+    infrastructure::{
+        attachment::{AttachmentStorage, MemoryAttachmentStore},
+        crypto::SecretCipher,
+        postgres,
+    },
 };
 use matos_handlers::Caller;
 use matos_handlers_conversations::{ConversationsState, router};
@@ -44,10 +61,12 @@ const MEMBER_TOKEN: &str = "the-members-own-token-9f3a";
 enum Act {
     Event(TurnEvent),
     Usage(u64, u64),
+    Cost(i64),
     Wait,
     Fail(&'static str),
     Panic,
     Local(&'static str),
+    ReadDocument(usize),
     UserMessageIsStored,
 }
 
@@ -55,7 +74,7 @@ enum Act {
 struct FakeRuntime {
     scripts: Arc<Mutex<VecDeque<Vec<Act>>>>,
     requests: Arc<Mutex<Vec<TurnRequest>>>,
-    locals: Arc<Mutex<Vec<Result<String, String>>>>,
+    locals: Arc<Mutex<Vec<ToolAnswer>>>,
     stored_before_model: Arc<Mutex<Vec<bool>>>,
     entered: Arc<Notify>,
     gate: Arc<Notify>,
@@ -114,6 +133,7 @@ impl CaptainRuntime for FakeRuntime {
                     state.usage.input_tokens += input;
                     state.usage.output_tokens += output;
                 }
+                Act::Cost(micros) => state.cost_micros += micros,
                 Act::Wait => {
                     self.entered.notify_one();
                     self.gate.notified().await;
@@ -123,6 +143,11 @@ impl CaptainRuntime for FakeRuntime {
                 Act::Local(name) => {
                     let result = local.call(name, &json!({})).await;
                     self.locals.lock().unwrap().push(result);
+                }
+                Act::ReadDocument(document) => {
+                    let arguments = json!({ "document": document });
+                    let answer = local.call("read_document", &arguments).await;
+                    self.locals.lock().unwrap().push(answer);
                 }
                 Act::UserMessageIsStored => {
                     let pool = self.pool.as_ref().unwrap();
@@ -258,6 +283,58 @@ impl CodeHost for FakeHost {
     }
 }
 
+#[derive(Clone, Default)]
+struct FakeReaders {
+    reads: Arc<Mutex<Vec<String>>>,
+}
+
+impl DocumentReaderFactory for FakeReaders {
+    type Bound = Self;
+
+    fn bind(&self, _: &ProviderAccess) -> Self {
+        self.clone()
+    }
+}
+
+impl DocumentReader for FakeReaders {
+    async fn read(&self, _: &ModelRef, document: PdfDocument) -> Result<DocumentText, CoreError> {
+        self.reads.lock().unwrap().push(document.file_name);
+        Ok(DocumentText {
+            text: "Total : 4 200 euros".into(),
+            pages: 2,
+        })
+    }
+}
+
+impl TranscriberFactory for FakeReaders {
+    type Bound = Self;
+
+    fn bind(&self, _: &ProviderAccess) -> Self {
+        self.clone()
+    }
+}
+
+impl Transcriber for FakeReaders {
+    async fn transcribe(
+        &self,
+        _: &ModelRef,
+        audio: AudioClip,
+    ) -> Result<TranscriptionText, CoreError> {
+        self.reads.lock().unwrap().push(audio.file_name);
+        Ok(TranscriptionText {
+            text: "Bonjour. Salut.".into(),
+            turns: [("a", "Bonjour."), ("b", "Salut.")]
+                .map(|(speaker, text)| SpeakerTurn {
+                    speaker: speaker.into(),
+                    text: text.into(),
+                })
+                .into(),
+        })
+    }
+}
+
+static FILES: LazyLock<MemoryAttachmentStore> = LazyLock::new(MemoryAttachmentStore::default);
+
 struct FakeCatalog;
 
 impl ModelCatalog for FakeCatalog {
@@ -270,6 +347,8 @@ impl ModelCatalog for FakeCatalog {
             embeddings: true,
             transcription: false,
             ocr: false,
+            image_input: false,
+            pdf_input: false,
             context_window: None,
             input_price_per_mtok_micros: None,
             output_price_per_mtok_micros: None,
@@ -332,6 +411,8 @@ fn caller_as(organization: &Organization, subject: &str, actor: Option<&str>) ->
                 act: None,
             }),
             roles: vec!["matos-admin".into()],
+            scopes: vec![],
+            expires_at: None,
         },
         organization: organization.clone(),
         token: SecretToken::new(MEMBER_TOKEN),
@@ -345,6 +426,7 @@ fn caller(organization: &Organization) -> Caller {
 fn usecase(pool: &PgPool) -> MatosUseCase {
     MatosUseCase::with_test_policies(pool.clone())
         .with_secrets_cipher(SecretCipher::new(&[9u8; 32]).unwrap())
+        .with_attachments(AttachmentStorage::Memory(FILES.clone()), 1024 * 1024)
 }
 
 async fn configure_captain(pool: &PgPool, organization: &Organization) {
@@ -363,6 +445,7 @@ async fn configure_captain(pool: &PgPool, organization: &Organization) {
     let chat = ModelRef {
         provider: ProviderKind::Mistral,
         model: "mistral-small".into(),
+        key: None,
     };
     assignments.extractor = chat.clone();
     assignments.judge = chat.clone();
@@ -378,6 +461,7 @@ struct Server {
     base: String,
     runtime: FakeRuntime,
     exchanger: FakeExchanger,
+    readers: FakeReaders,
 }
 
 async fn serve(
@@ -397,14 +481,17 @@ async fn serve_with_deadline(
     deadline: Duration,
 ) -> Server {
     let seen = exchanger.clone().unwrap_or_default();
+    let readers = FakeReaders::default();
     let state = ConversationsState::new(
         usecase(pool),
         runtime.clone(),
         Arc::new(FakeHost),
         exchanger,
+        PriceBook::default(),
+        (readers.clone(), readers.clone()),
     )
     .with_deadline(deadline);
-    let app: Router = router::<(), _, _, _>(state).layer(Extension(caller));
+    let app: Router = router::<(), _, _, _, _>(state).layer(Extension(caller));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await });
@@ -412,6 +499,7 @@ async fn serve_with_deadline(
         base: format!("http://{address}/api/v1/conversations"),
         runtime,
         exchanger: seen,
+        readers,
     }
 }
 
@@ -852,6 +940,67 @@ async fn without_a_captain_model_the_turn_is_a_409_and_the_message_is_not_stored
     assert_eq!(stored["messages"].as_array().unwrap().len(), 1);
 }
 
+async fn captain_refusal(pool: &PgPool, secret: &str, key: Option<ProviderKeyId>) -> String {
+    let organization = organization(pool).await;
+    let subject = caller(&organization).subject();
+    usecase(pool)
+        .put_provider(PutProvider {
+            subject,
+            kind: ProviderKind::Anthropic,
+            secret: SecretToken::new(secret),
+            base_url: None,
+        })
+        .await
+        .unwrap();
+    let mut assignments = ModelAssignments::defaults("chat", "embed");
+    assignments.captain = Some(ModelRef {
+        provider: ProviderKind::Anthropic,
+        model: "claude-sonnet-5-6".into(),
+        key,
+    });
+    sqlx::query(
+        "INSERT INTO model_assignments (organization_id, assignments, updated_by) VALUES ($1, $2, 'admin')",
+    )
+    .bind(organization.id.0)
+    .bind(serde_json::to_value(&assignments).unwrap())
+    .execute(pool)
+    .await
+    .unwrap();
+    let server = serve(
+        pool,
+        caller(&organization),
+        FakeRuntime::default(),
+        Some(FakeExchanger::default()),
+    )
+    .await;
+    let id = server.create("Bonjour").await;
+
+    let response = server.turn(&id, json!({ "message": "Encore" })).await;
+
+    assert_eq!(response.status(), 409);
+    let body: Value = response.json().await.unwrap();
+    body["code"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn a_captain_served_by_a_claude_code_token_only_is_a_409_that_asks_for_a_key() {
+    let Some(pool) = pool().await else { return };
+
+    let code = captain_refusal(&pool, "sk-ant-oat01-token-0000", None).await;
+
+    assert_eq!(code, "captain_needs_api_key");
+}
+
+#[tokio::test]
+async fn a_captain_whose_account_was_removed_is_a_409_even_with_another_account() {
+    let Some(pool) = pool().await else { return };
+    let removed = ProviderKeyId(Uuid::now_v7());
+
+    let code = captain_refusal(&pool, "sk-ant-api03-other-0000", Some(removed)).await;
+
+    assert_eq!(code, "captain_account_unusable");
+}
+
 #[tokio::test]
 async fn without_exchange_credentials_the_captain_is_unavailable() {
     let Some(pool) = pool().await else { return };
@@ -967,9 +1116,10 @@ async fn the_repository_tool_reads_the_installation_as_the_captain_and_is_audite
         .unwrap();
 
     let locals = server.runtime.locals.lock().unwrap().clone();
-    assert!(matches!(&locals[0], Err(message) if message.contains("github_not_connected")));
-    assert!(matches!(&locals[1], Err(message) if message.contains("unknown tool")));
-    assert_eq!(locals[2], Ok("acme/site\nacme/api".to_owned()));
+    assert!(!locals[0].succeeded && locals[0].text.contains("github_not_connected"));
+    assert!(!locals[1].succeeded && locals[1].text.contains("unknown tool"));
+    assert!(locals[2].succeeded);
+    assert_eq!(locals[2].text, "acme/site\nacme/api");
     let decisions: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM authorization_decisions WHERE organization_id = $1 AND actor = 'matos-agent-captain' AND action = 'github.read' AND allowed",
     )
@@ -1158,4 +1308,576 @@ async fn a_tool_call_in_flight_at_disconnect_is_still_stored_with_its_card() {
             && stored["messages"][1]["status"] == "interrupted"
     })
     .await;
+}
+
+async fn spend_the_organization_budget(pool: &PgPool, organization: &Organization) {
+    usecase(pool)
+        .save_budgets(
+            Subject {
+                id: "admin-1".into(),
+                organization_id: organization.id,
+                actor: None,
+                is_admin: true,
+            },
+            BudgetSettings::new(Some(Limit::new(100, None).unwrap()), vec![]).unwrap(),
+        )
+        .await
+        .unwrap();
+    let transcript = Uuid::now_v7();
+    let run = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO transcripts (id, organization_id, submitted_by, title, body, created_at) VALUES ($1, $2, 'user-1', 'Rétro', 'body', now())",
+    )
+    .bind(transcript)
+    .bind(organization.id.0)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO runs (id, organization_id, transcript_id, initiated_by, status, pipeline, created_at, started_at) VALUES ($1, $2, $3, 'user-1', 'running', '{extract}', now(), now())",
+    )
+    .bind(run)
+    .bind(organization.id.0)
+    .bind(transcript)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO run_steps (id, run_id, organization_id, seq, kind, status, attempt, cost_micros, started_at) VALUES ($1, $2, $3, 1, 'extract', 'succeeded', 1, 2000000, now())",
+    )
+    .bind(Uuid::now_v7())
+    .bind(run)
+    .bind(organization.id.0)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_turn_over_the_organization_budget_ends_with_budget_spent_without_calling_the_model() {
+    let Some(pool) = pool().await else { return };
+    let organization = organization(&pool).await;
+    configure_captain(&pool, &organization).await;
+    spend_the_organization_budget(&pool, &organization).await;
+    let runtime = FakeRuntime::scripted(&pool, vec![vec![delta("Bonjour")]]);
+    let server = serve(
+        &pool,
+        caller(&organization),
+        runtime,
+        Some(FakeExchanger::default()),
+    )
+    .await;
+    let id = server.create("Bonjour").await;
+
+    let events = events_of(&server.turn(&id, json!({})).await.text().await.unwrap());
+
+    assert!(server.runtime.requests().is_empty());
+    assert_eq!(events.len(), 1);
+    let last = events.last().unwrap();
+    assert_eq!(last.0, "error");
+    assert_eq!(last.1["code"], "budget_spent");
+    assert_eq!(
+        last.1["message"],
+        "the monthly budget of the organization is spent"
+    );
+    let (_, stored) = server.get(&id).await;
+    let answer = &stored["messages"][1];
+    assert_eq!(answer["status"], "failed");
+    assert_eq!(stored["messages"][0]["role"], "user");
+    let refused: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM budget_reservations WHERE conversation_id = $1::uuid AND status = 'refused'",
+    )
+    .bind(&id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(refused, 1);
+    let costs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM conversation_costs WHERE conversation_id = $1::uuid",
+    )
+    .bind(&id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(costs, 0);
+}
+
+async fn budget_of_cents(pool: &PgPool, organization: &Organization, cents: i64) {
+    usecase(pool)
+        .save_budgets(
+            Subject {
+                id: "admin-1".into(),
+                organization_id: organization.id,
+                actor: None,
+                is_admin: true,
+            },
+            BudgetSettings::new(Some(Limit::new(cents, None).unwrap()), vec![]).unwrap(),
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_turn_under_the_budget_releases_its_reservation_and_records_its_cost() {
+    let Some(pool) = pool().await else { return };
+    let organization = organization(&pool).await;
+    configure_captain(&pool, &organization).await;
+    budget_of_cents(&pool, &organization, 100_000).await;
+    let runtime = FakeRuntime::scripted(
+        &pool,
+        vec![vec![
+            delta("Bonjour"),
+            Act::Usage(120, 30),
+            Act::Cost(4_500),
+        ]],
+    );
+    let server = serve(
+        &pool,
+        caller(&organization),
+        runtime,
+        Some(FakeExchanger::default()),
+    )
+    .await;
+    let id = server.create("Bonjour").await;
+
+    let events = events_of(&server.turn(&id, json!({})).await.text().await.unwrap());
+
+    assert_eq!(events.last().unwrap().0, "done");
+    let held: Vec<String> = sqlx::query_scalar(
+        "SELECT status FROM budget_reservations WHERE conversation_id = $1::uuid",
+    )
+    .bind(&id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(held, ["released"]);
+    let costs: Vec<(String, i64, i64, i64)> = sqlx::query_as(
+        "SELECT model, input_tokens, output_tokens, cost_micros FROM conversation_costs WHERE conversation_id = $1::uuid",
+    )
+    .bind(&id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(costs.len(), 1);
+    assert_eq!(costs[0].1, 120);
+    assert_eq!(costs[0].2, 30);
+    assert_eq!(costs[0].3, 4_500);
+    assert!(!costs[0].0.is_empty());
+}
+
+#[tokio::test]
+async fn a_turn_that_called_no_model_records_no_cost_and_still_releases_its_reservation() {
+    let Some(pool) = pool().await else { return };
+    let organization = organization(&pool).await;
+    configure_captain(&pool, &organization).await;
+    budget_of_cents(&pool, &organization, 100_000).await;
+    let runtime = FakeRuntime::scripted(&pool, vec![vec![Act::Fail("provider down")]]);
+    let server = serve(
+        &pool,
+        caller(&organization),
+        runtime,
+        Some(FakeExchanger::default()),
+    )
+    .await;
+    let id = server.create("Bonjour").await;
+
+    server.turn(&id, json!({})).await.text().await.unwrap();
+
+    let held: Vec<String> = sqlx::query_scalar(
+        "SELECT status FROM budget_reservations WHERE conversation_id = $1::uuid",
+    )
+    .bind(&id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(held, ["released"]);
+    let costs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM conversation_costs WHERE conversation_id = $1::uuid",
+    )
+    .bind(&id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(costs, 0);
+}
+
+#[tokio::test]
+async fn the_turn_after_one_that_spent_the_rest_of_the_budget_is_refused() {
+    let Some(pool) = pool().await else { return };
+    let organization = organization(&pool).await;
+    configure_captain(&pool, &organization).await;
+    budget_of_cents(&pool, &organization, 1).await;
+    let runtime = FakeRuntime::scripted(
+        &pool,
+        vec![
+            vec![delta("Un"), Act::Usage(100, 10), Act::Cost(12_000)],
+            vec![delta("Deux")],
+        ],
+    );
+    let server = serve(
+        &pool,
+        caller(&organization),
+        runtime,
+        Some(FakeExchanger::default()),
+    )
+    .await;
+    let id = server.create("Bonjour").await;
+
+    let first = events_of(&server.turn(&id, json!({})).await.text().await.unwrap());
+    let second = events_of(
+        &server
+            .turn(&id, json!({ "message": "Encore" }))
+            .await
+            .text()
+            .await
+            .unwrap(),
+    );
+
+    assert_eq!(first.last().unwrap().0, "done");
+    assert_eq!(second.last().unwrap().1["code"], "budget_spent");
+    assert_eq!(server.runtime.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn a_turn_under_the_organization_budget_runs_as_before() {
+    let Some(pool) = pool().await else { return };
+    let organization = organization(&pool).await;
+    configure_captain(&pool, &organization).await;
+    usecase(&pool)
+        .save_budgets(
+            Subject {
+                id: "admin-1".into(),
+                organization_id: organization.id,
+                actor: None,
+                is_admin: true,
+            },
+            BudgetSettings::new(Some(Limit::new(100_000, None).unwrap()), vec![]).unwrap(),
+        )
+        .await
+        .unwrap();
+    let runtime = FakeRuntime::scripted(&pool, vec![vec![delta("Bonjour")]]);
+    let server = serve(
+        &pool,
+        caller(&organization),
+        runtime,
+        Some(FakeExchanger::default()),
+    )
+    .await;
+    let id = server.create("Bonjour").await;
+
+    let events = events_of(&server.turn(&id, json!({})).await.text().await.unwrap());
+
+    assert_eq!(server.runtime.requests().len(), 1);
+    assert_eq!(events.last().unwrap().0, "done");
+}
+
+#[tokio::test]
+async fn a_proposed_card_gets_the_repositories_the_member_chose_for_the_conversation() {
+    let Some(pool) = pool().await else { return };
+    let organization = organization(&pool).await;
+    configure_captain(&pool, &organization).await;
+    let usecase = usecase(&pool);
+    let member = caller(&organization).subject();
+    let captain = Subject {
+        actor: Some("matos-agent-captain".into()),
+        ..member.clone()
+    };
+    let mut proposed = Vec::new();
+    for title in ["Première", "Seconde"] {
+        proposed.push(
+            usecase
+                .create_card_linked(
+                    captain.clone(),
+                    CreateCard {
+                        title: title.into(),
+                        description: String::new(),
+                        provenance: None,
+                        run_id: None,
+                        attributes: Default::default(),
+                    },
+                    None,
+                    None,
+                )
+                .await
+                .unwrap(),
+        );
+    }
+    let card_event = |index: usize| {
+        Act::Event(TurnEvent::Card(ProposedCard {
+            card_id: proposed[index].id.0,
+            title: proposed[index].title.as_str().to_owned(),
+        }))
+    };
+    let runtime = FakeRuntime::scripted(&pool, vec![vec![card_event(0)], vec![card_event(1)]]);
+    let server = serve(
+        &pool,
+        caller(&organization),
+        runtime,
+        Some(FakeExchanger::default()),
+    )
+    .await;
+    let http = reqwest::Client::new();
+    let created: Value = http
+        .post(&server.base)
+        .json(&json!({"message": "Ajoute un README", "repositories": ["acme/web", "acme/api"]}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id = created["id"].as_str().unwrap();
+
+    server.turn(id, json!({})).await.text().await.unwrap();
+    let changed = http
+        .patch(format!("{}/{id}", server.base))
+        .json(&json!({"repositories": []}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(changed.status(), 200);
+    server
+        .turn(id, json!({"message": "Une autre"}))
+        .await
+        .text()
+        .await
+        .unwrap();
+
+    let mut repositories = Vec::new();
+    for card in &proposed {
+        let detail = usecase.card_detail(member.clone(), card.id).await.unwrap();
+        repositories.push(detail.card.attributes.repositories.as_slice().to_vec());
+    }
+    assert_eq!(repositories[0], ["acme/web", "acme/api"]);
+    assert!(repositories[1].is_empty());
+    let requests = server.runtime.requests();
+    assert_eq!(requests[0].repositories, ["acme/web", "acme/api"]);
+    assert!(requests[1].repositories.is_empty());
+    let (_, stored) = server.get(id).await;
+    assert_eq!(stored["conversation"]["repositories"], json!([]));
+}
+
+#[tokio::test]
+async fn an_invalid_repository_opens_no_conversation() {
+    let Some(pool) = pool().await else { return };
+    let organization = organization(&pool).await;
+    let server = serve(&pool, caller(&organization), FakeRuntime::default(), None).await;
+    let response = reqwest::Client::new()
+        .post(&server.base)
+        .json(&json!({"message": "Bonjour", "repositories": ["pas un depot"]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 422);
+}
+
+async fn upload(pool: &PgPool, organization: &Organization, name: &str, bytes: &[u8]) -> Uuid {
+    usecase(pool)
+        .upload_attachment(
+            caller(organization).subject(),
+            Upload {
+                name: name.into(),
+                bytes: bytes.to_vec().into(),
+            },
+        )
+        .await
+        .unwrap()
+        .id
+        .0
+}
+
+async fn assign_reader(pool: &PgPool, organization: &Organization) {
+    sqlx::query(
+        r#"UPDATE model_assignments
+           SET assignments = assignments || '{"reader": {"provider": "mistral", "model": "mistral-ocr-latest"}, "transcriber": {"provider": "mistral", "model": "voxtral-mini-latest"}}'
+           WHERE organization_id = $1"#,
+    )
+    .bind(organization.id.0)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn post(server: &Server, body: Value) -> reqwest::Response {
+    reqwest::Client::new()
+        .post(&server.base)
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_document_is_read_only_when_the_captain_asks_and_once_for_all() {
+    let Some(pool) = pool().await else { return };
+    let organization = organization(&pool).await;
+    configure_captain(&pool, &organization).await;
+    assign_reader(&pool, &organization).await;
+    let file = upload(&pool, &organization, "devis.pdf", b"%PDF-1.7 devis").await;
+    let runtime = FakeRuntime::scripted(
+        &pool,
+        vec![
+            vec![delta("Je le garde.")],
+            vec![Act::ReadDocument(1)],
+            vec![Act::ReadDocument(1), Act::ReadDocument(2)],
+        ],
+    );
+    let server = serve(
+        &pool,
+        caller(&organization),
+        runtime,
+        Some(FakeExchanger::default()),
+    )
+    .await;
+    let created = post(
+        &server,
+        json!({"message": "Je te mets le devis", "attachment_ids": [file]}),
+    )
+    .await;
+    assert_eq!(created.status(), 201);
+    let created: Value = created.json().await.unwrap();
+    let id = created["id"].as_str().unwrap();
+
+    server.turn(id, json!({})).await.text().await.unwrap();
+    assert!(server.readers.reads.lock().unwrap().is_empty());
+    for message in ["Combien ?", "Tu es sûr ?"] {
+        let turn = server.turn(id, json!({ "message": message })).await;
+        turn.text().await.unwrap();
+    }
+
+    assert_eq!(*server.readers.reads.lock().unwrap(), ["devis.pdf"]);
+    let locals = server.runtime.locals.lock().unwrap().clone();
+    assert!(locals[0].succeeded && locals[1].succeeded && !locals[2].succeeded);
+    assert!(locals[0].text.contains("4 200 euros"));
+    assert_eq!(locals[0].text, locals[1].text);
+    assert_eq!(
+        locals[0].summary,
+        "devis.pdf, 2 page(s), partie 1/1, lu par mistral-ocr-latest"
+    );
+    let requests = server.runtime.requests();
+    assert!(requests[2].history[0].text.contains("n° 1 : devis.pdf"));
+    assert!(
+        requests
+            .iter()
+            .all(|request| !request.history[0].text.contains("4 200"))
+    );
+    let (_, stored) = server.get(id).await;
+    assert_eq!(stored["messages"][0]["text"], "Je te mets le devis");
+    assert_eq!(stored["messages"][0]["attachments"][0]["name"], "devis.pdf");
+    assert_eq!(stored["messages"][1]["attachments"], json!([]));
+}
+
+#[tokio::test]
+async fn without_a_reader_the_captain_is_told_which_role_is_missing() {
+    let Some(pool) = pool().await else { return };
+    let organization = organization(&pool).await;
+    configure_captain(&pool, &organization).await;
+    let file = upload(&pool, &organization, "devis.pdf", b"%PDF-1.7 devis").await;
+    let runtime = FakeRuntime::scripted(&pool, vec![vec![Act::ReadDocument(1)]]);
+    let server = serve(
+        &pool,
+        caller(&organization),
+        runtime,
+        Some(FakeExchanger::default()),
+    )
+    .await;
+    let id = server.create("Bonjour").await;
+
+    server
+        .turn(
+            &id,
+            json!({"message": "Résume ce devis", "attachment_ids": [file]}),
+        )
+        .await
+        .text()
+        .await
+        .unwrap();
+
+    let locals = server.runtime.locals.lock().unwrap().clone();
+    assert!(!locals[0].succeeded && locals[0].text.contains("« Lecteur »"));
+    assert_eq!(locals[0].summary, "devis.pdf : aucun Lecteur choisi");
+    assert!(server.readers.reads.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_recording_is_transcribed_with_its_voices_apart_and_once_for_all() {
+    let Some(pool) = pool().await else { return };
+    let organization = organization(&pool).await;
+    configure_captain(&pool, &organization).await;
+    let file = upload(&pool, &organization, "point.mp3", b"ID3 un point").await;
+    let runtime = FakeRuntime::scripted(
+        &pool,
+        vec![
+            vec![Act::ReadDocument(1)],
+            vec![Act::ReadDocument(1), Act::ReadDocument(1)],
+        ],
+    );
+    let server = serve(
+        &pool,
+        caller(&organization),
+        runtime,
+        Some(FakeExchanger::default()),
+    )
+    .await;
+    let created = post(
+        &server,
+        json!({"message": "Résume ce point", "attachment_ids": [file]}),
+    )
+    .await;
+    assert_eq!(created.status(), 201);
+    let created: Value = created.json().await.unwrap();
+    let id = created["id"].as_str().unwrap();
+
+    server.turn(id, json!({})).await.text().await.unwrap();
+    assign_reader(&pool, &organization).await;
+    let turn = server.turn(id, json!({"message": "Et là ?"})).await;
+    turn.text().await.unwrap();
+
+    let locals = server.runtime.locals.lock().unwrap().clone();
+    assert!(!locals[0].succeeded && locals[0].text.contains("« Transcripteur »"));
+    assert_eq!(locals[0].summary, "point.mp3 : aucun Transcripteur choisi");
+    assert!(
+        locals[1]
+            .text
+            .contains("Voix 1 : Bonjour.\nVoix 2 : Salut.")
+    );
+    assert_eq!(
+        locals[1].summary,
+        "point.mp3, 2 voix, partie 1/1, transcrit par voxtral-mini-latest"
+    );
+    assert_eq!(locals[1], locals[2]);
+    assert_eq!(*server.readers.reads.lock().unwrap(), ["point.mp3"]);
+}
+
+#[tokio::test]
+async fn files_need_a_message_and_must_be_readable() {
+    let Some(pool) = pool().await else { return };
+    let organization = organization(&pool).await;
+    configure_captain(&pool, &organization).await;
+    let pdf = upload(&pool, &organization, "devis.pdf", b"%PDF-1.7 devis").await;
+    let image = upload(&pool, &organization, "a.png", b"\x89PNG\r\n\x1a\n0000").await;
+    let server = serve(
+        &pool,
+        caller(&organization),
+        FakeRuntime::default(),
+        Some(FakeExchanger::default()),
+    )
+    .await;
+    let id = server.create("Bonjour").await;
+
+    let silent = server.turn(&id, json!({"attachment_ids": [pdf]})).await;
+    let drawn = server
+        .turn(&id, json!({"message": "Vois", "attachment_ids": [image]}))
+        .await;
+    let opened = post(
+        &server,
+        json!({"message": "Vois", "attachment_ids": [image]}),
+    )
+    .await;
+
+    assert_eq!(silent.status(), 422);
+    assert_eq!(drawn.status(), 422);
+    assert_eq!(opened.status(), 422);
+    let (_, stored) = server.get(&id).await;
+    assert_eq!(stored["messages"].as_array().unwrap().len(), 1);
 }

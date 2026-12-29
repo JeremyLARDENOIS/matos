@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use axum::{
-    body::Body,
+    body::{Body, Bytes},
     extract::State,
     http::{HeaderMap, HeaderName, HeaderValue, Method, Uri, header},
     response::{IntoResponse, Response},
@@ -10,9 +10,10 @@ use matos_core::domain::{execution::harness::Harness, provider::ProviderKind};
 use serde_json::Value;
 
 use crate::{
-    auth,
+    auth, budget,
     credentials::Credentials,
     error::ProxyError,
+    failover,
     forward::{self, MAX_OUTPUT_TOKENS_CAP},
     proxy::{self, Proxy},
 };
@@ -134,7 +135,7 @@ fn check_body(body: &[u8]) -> Result<Vec<u8>, &'static str> {
 }
 
 async fn run<C: Credentials>(
-    proxy: &Proxy<C>,
+    proxy: &Arc<Proxy<C>>,
     method: &Method,
     uri: &Uri,
     headers: &HeaderMap,
@@ -159,39 +160,39 @@ async fn run<C: Credentials>(
     let permit = proxy.acquire(run_id)?;
     let body = forward::read_request(headers, body, run_id).await?;
     let body = check_body(&body).map_err(|reason| ProxyError::bad_request(run_id, reason))?;
-    let key = proxy
+    let keys = proxy
         .credentials
-        .executor_key(
-            ProviderKind::Google,
-            grant.organization_id,
-            grant.initiated_by.as_deref(),
-        )
-        .await?
-        .ok_or(ProxyError::forbidden(
+        .executor_keys(ProviderKind::Google, &grant)
+        .await?;
+    if keys.is_empty() {
+        return Err(ProxyError::forbidden(
             run_id,
             "no Google key is configured for the run's initiator or the organization",
-        ))?;
-
-    let mut upstream_headers = forward::copy_allowed(headers, &KEPT);
-    let mut credential = HeaderValue::from_str(key.expose())
-        .map_err(|_| ProxyError::forbidden(run_id, "the organization's Google key is unusable"))?;
-    credential.set_sensitive(true);
-    upstream_headers.insert(KEY_HEADER, credential);
+        ));
+    }
+    let hold = budget::hold(proxy, &grant, ProviderKind::Google, &body).await?;
 
     let mut url = format!("{}/{MODELS_PREFIX}{wire}:{call}", proxy.config.google_base);
     if wants_sse(uri.query()) {
         url.push('?');
         url.push_str(SSE_PAIR);
     }
-    let upstream = proxy
-        .http
-        .post(url)
-        .headers(upstream_headers)
-        .body(body)
-        .send()
-        .await
-        .map_err(|error| ProxyError::Upstream(error.without_url().to_string()))?;
-    Ok(forward::relay(upstream, permit))
+    let body = Bytes::from(body);
+    let upstream = failover::send(proxy, run_id, grant.organization_id, keys, |key| {
+        let mut upstream_headers = forward::copy_allowed(headers, &KEPT);
+        let mut credential = HeaderValue::from_str(key.expose()).map_err(|_| {
+            ProxyError::forbidden(run_id, "the organization's Google key is unusable")
+        })?;
+        credential.set_sensitive(true);
+        upstream_headers.insert(KEY_HEADER, credential);
+        Ok(proxy
+            .http
+            .post(&url)
+            .headers(upstream_headers)
+            .body(body.clone()))
+    })
+    .await?;
+    Ok(budget::relay(proxy, hold, upstream, permit))
 }
 
 #[cfg(test)]

@@ -1,0 +1,48 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE github_routine_events SET claimed_at = $1\n            WHERE delivery_id IN (\n                SELECT delivery_id FROM github_routine_events\n                WHERE status = 'pending' AND (claimed_at IS NULL OR claimed_at < $2)\n                ORDER BY received_at, delivery_id\n                LIMIT $3\n                FOR UPDATE SKIP LOCKED\n            )\n            RETURNING delivery_id, event, installation_id, payload AS \"payload!\", received_at\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "delivery_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "event",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "installation_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "payload!",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 4,
+        "name": "received_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "173ba4a0695766dbd3da1583873855b69de9b123bca7891e62412c3e866675f6"
+}

@@ -138,8 +138,30 @@ pub trait IntegratorTools: Send + Sync {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelAttachment {
-    pub media_type: MediaType,
+    pub shown_as: ShownAs,
+    pub media_type: &'static str,
     pub bytes: Bytes,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShownAs {
+    Document,
+    Image,
+}
+
+impl ModelAttachment {
+    pub fn new(media_type: MediaType, bytes: Bytes) -> Option<Self> {
+        let shown_as = match media_type {
+            MediaType::Pdf => ShownAs::Document,
+            MediaType::Png | MediaType::Jpeg | MediaType::Webp => ShownAs::Image,
+            MediaType::Audio(_) | MediaType::Video(_) => return None,
+        };
+        Some(Self {
+            shown_as,
+            media_type: media_type.as_str(),
+            bytes,
+        })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -158,6 +180,7 @@ pub struct IntegratorReport {
     pub tool_calls: Vec<ToolRecord>,
     pub usage: Usage,
     pub cost_micros: i64,
+    pub price_estimated: bool,
     pub stopped: Option<String>,
 }
 

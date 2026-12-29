@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Matos — Tâches</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#FAFAF9}
+a{color:#2B47D1;text-decoration:none}a:hover{color:#16181D}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #FAFAF9; color: #16181D; font-family: Inter, system-ui, sans-serif; letter-spacing: -0.01em; display: flex; flex-wrap: wrap; align-items: flex-start">
+  <dc-import name="Nav" page="Tâches" hint-size="256px,1040px"></dc-import>
+  <main style="flex: 999 1 560px; min-width: 0">
+    <div style="width: 100%; max-width: 1120px; margin: 0 auto; padding: 56px 48px 72px; box-sizing: border-box">
+      <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
+        <div>
+          <h1 style="margin: 0; font-size: 34px; font-weight: 600; letter-spacing: -0.04em">Tâches</h1>
+          <p style="margin: 8px 0 0; font-size: 15px; color: #6B6F76">Ce que tes agents font, et ce qu'ils te proposent.</p>
+        </div>
+        <a href="Main.dc.html" style="min-height: 38px; display: inline-flex; align-items: center; gap: 8px; padding: 0 16px; border-radius: 10px; corner-shape: squircle; background: #16181D; color: #FFFFFF; font-size: 14px; font-weight: 500"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>Nouvelle tâche</a>
+      </header>
+
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 28px">
+        <div role="tablist" aria-label="Affichage" style="display: flex; padding: 2px; border-radius: 9px; background: #F0F0ED">
+          <sc-for list="{{views}}" as="v" hint-placeholder-count="2">
+            <button type="button" role="tab" aria-selected="{{v.sel}}" onClick="{{v.pick}}" style="min-height: 30px; padding: 0 12px; border-radius: 7px; border: none; background: {{v.bg}}; box-shadow: {{v.shadow}}; color: #16181D; font: {{v.font}}; cursor: pointer">{{v.name}}</button>
+          </sc-for>
+        </div>
+        <span style="width: 8px"></span>
+        <button type="button" style="min-height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #E8E8E4; background: #FFFFFF; font: 400 13px Inter, sans-serif; color: #3B4049">Grouper : statut ⌄</button>
+        <button type="button" style="min-height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #E8E8E4; background: #FFFFFF; font: 400 13px Inter, sans-serif; color: #3B4049">Agent ⌄</button>
+        <button type="button" style="min-height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #E8E8E4; background: #FFFFFF; font: 400 13px Inter, sans-serif; color: #3B4049">Projet : FerrisKey ⌄</button>
+        <span style="margin-left: auto; font-size: 13px; color: #6B6F76">16 tâches</span>
+      </div>
+
+      <sc-if value="{{isList}}" hint-placeholder-val="{{true}}">
+        <div style="display: flex; flex-direction: column; gap: 36px; margin-top: 32px">
+          <sc-for list="{{groups}}" as="g" hint-placeholder-count="4">
+            <section aria-label="{{g.name}}">
+              <h2 style="margin: 0 0 10px; display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: {{g.dot}}"></span>{{g.name}}<span style="font-weight: 400; color: #6B6F76">{{g.count}}</span><span style="font-weight: 400; color: #6B6F76; font-size: 13px; margin-left: 4px">{{g.hint}}</span></h2>
+              <ul style="margin: 0; padding: 0; list-style: none; border-top: 1px solid #E8E8E4">
+                <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="3">
+                  <li style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 13px 4px; border-bottom: 1px solid #E8E8E4">
+                    <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #6B6F76; width: 64px">{{r.id}}</span>
+                    <a href="TaskThread.dc.html" style="flex: 1 1 360px; min-width: 0; color: #16181D">
+                      <span style="display: block; font-size: 14.5px; font-weight: 500">{{r.title}}</span>
+                      <span style="display: block; font-size: 13px; color: #6B6F76; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{r.note}}</span>
+                    </a>
+                    <span style="display: inline-flex; align-items: center; gap: 6px; font-size: 13px; width: 116px"><dc-import name="PixelCrab" hue="{{r.hue}}" scale="1" hint-size="20px,19px"></dc-import>{{r.agent}}</span>
+                    <span style="font-size: 12px; color: #6B6F76; width: 52px; text-align: right">{{r.age}}</span>
+                    <sc-if value="{{g.decide}}" hint-placeholder-val="{{false}}">
+                      <span style="display: flex; gap: 6px">
+                        <button type="button" style="min-height: 32px; padding: 0 12px; border-radius: 8px; border: none; background: #16181D; color: #FFFFFF; font: 500 13px Inter, sans-serif">Valider</button>
+                        <button type="button" style="min-height: 32px; padding: 0 12px; border-radius: 8px; border: none; background: #F0F0ED; color: #16181D; font: 500 13px Inter, sans-serif">Rejeter</button>
+                      </span>
+                    </sc-if>
+                  </li>
+                </sc-for>
+              </ul>
+              <sc-if value="{{g.more}}" hint-placeholder-val="{{false}}"><button type="button" style="margin-top: 8px; min-height: 32px; padding: 0 4px; border: none; background: transparent; font: 500 13px Inter, sans-serif; color: #2B47D1">{{g.moreLabel}}</button></sc-if>
+            </section>
+          </sc-for>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{isBoard}}" hint-placeholder-val="{{false}}">
+        <div style="overflow-x: auto; margin-top: 28px">
+          <div style="display: grid; grid-template-columns: repeat(4, minmax(240px, 1fr)); gap: 14px; min-width: 980px">
+            <sc-for list="{{groups}}" as="g" hint-placeholder-count="4">
+              <section aria-label="{{g.name}}" style="background: #F2F2EF; border-radius: 14px; corner-shape: squircle; padding: 12px">
+                <h2 style="margin: 2px 4px 12px; display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: {{g.dot}}"></span>{{g.name}}<span style="font-weight: 400; color: #6B6F76">{{g.count}}</span></h2>
+                <div style="display: flex; flex-direction: column; gap: 8px">
+                  <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="3">
+                    <a href="TaskThread.dc.html" style="display: block; background: #FFFFFF; border-radius: 10px; corner-shape: squircle; padding: 12px; box-shadow: 0 1px 0 #E3E3DF; color: #16181D">
+                      <span style="display: block; font-family: 'JetBrains Mono', monospace; font-size: 11.5px; color: #6B6F76">{{r.id}}</span>
+                      <span style="display: block; font-size: 14px; font-weight: 500; margin-top: 4px; line-height: 1.35">{{r.title}}</span>
+                      <span style="display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 12px; color: #3B4049"><dc-import name="PixelCrab" hue="{{r.hue}}" scale="1" hint-size="20px,19px"></dc-import>{{r.agent}}<span style="margin-left: auto; color: #6B6F76">{{r.age}}</span></span>
+                    </a>
+                  </sc-for>
+                </div>
+              </section>
+            </sc-for>
+          </div>
+        </div>
+      </sc-if>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1310}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { view: 'list' }; }
+  renderVals() {
+    const A = { 'Exécutant': 124, 'Rédacteur': 286, 'Extracteur': 80, 'Bernard': 109 };
+    const row = (id, title, note, agent, age) => ({ id, title, note, agent, age, hue: A[agent] });
+    const groups = [
+      { name: 'À valider', dot: '#D49A2A', hint: 'Proposées par les agents, rien ne bouge sans toi.', decide: true, total: 4, rows: [
+        row('MAT-142', 'Documenter l\u2019import de realm', '« Il faudrait documenter l\u2019import avant la release » · transcript du 18 déc., 00:14:32', 'Rédacteur', '9 min'),
+        row('MAT-141', 'Paginer la liste des groupes SCIM', 'Issue ferriskey#398 · 3 critères d\u2019acceptation', 'Rédacteur', '12 min'),
+        row('MAT-140', 'Test de non-régression sur un JWKS vide', '« On a eu le cas en prod la semaine dernière » · transcript du 18 déc., 00:22:10', 'Extracteur', '12 min'),
+        row('MAT-139', 'Mettre à jour le guide de migration v0.4', 'Proposée dans la conversation avec Bernard', 'Bernard', '1 h')
+      ] },
+      { name: 'En cours', dot: '#3D5DF0', hint: '', decide: false, total: 3, rows: [
+        row('MAT-138', 'Corriger le test e2e de l\u2019import de realm', 'Chantier · ferriskey/ferriskey · étape 4 sur 6', 'Exécutant', '12 min'),
+        row('MAT-137', 'Rédiger les cartes du transcript du 18 déc.', '3 cartes sur 5', 'Rédacteur', '2 min'),
+        row('MAT-136', 'Extraire les actions du transcript du 18 déc.', '11 passages retenus', 'Extracteur', '4 min')
+      ] },
+      { name: 'À faire', dot: '#9AA0AA', hint: '', decide: false, total: 7, rows: [
+        row('MAT-135', 'Limiter le débit du endpoint token', 'Issue ferriskey#412', 'Exécutant', '2 h'),
+        row('MAT-133', 'Traduire la page Connecteurs', 'Projet Matos', 'Rédacteur', 'hier'),
+        row('MAT-131', 'Nettoyer les migrations Iggy', 'Projet Matos', 'Exécutant', 'hier')
+      ] },
+      { name: 'Terminées', dot: '#187A40', hint: 'Cette semaine', decide: false, total: 2, rows: [
+        row('MAT-128', 'Mettre à jour la dépendance Rig', 'PR matos#93 fusionnée', 'Exécutant', 'hier'),
+        row('MAT-126', 'Cartes du transcript du 16 déc.', '5 validées, 1 rejetée', 'Rédacteur', '2 j')
+      ] }
+    ].map((g) => ({ ...g, count: String(g.total), more: g.total > g.rows.length, moreLabel: (g.total - g.rows.length) + ' autres' }));
+    const view = this.state.view;
+    return {
+      groups, isList: view === 'list', isBoard: view === 'board',
+      views: [['list', 'Liste'], ['board', 'Tableau']].map(([id, name]) => ({ name, sel: id === view ? 'true' : 'false', bg: id === view ? '#FFFFFF' : 'transparent', shadow: id === view ? '0 1px 2px rgba(22,24,29,0.1)' : 'none', font: (id === view ? '600' : '500') + ' 13px Inter, sans-serif', pick: () => this.setState({ view: id }) }))
+    };
+  }
+}
+</script>
+</body>
+</html>

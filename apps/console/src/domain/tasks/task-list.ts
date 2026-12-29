@@ -1,10 +1,11 @@
 import type { Schemas } from '#/api/api.client'
 import type { Task, TaskStatus } from '#/domain/tasks/model'
+import { LOCALE } from '#/lib/format'
 
 export const STATUS_ORDER: TaskStatus[] = [
+	'backlog',
 	'progress',
 	'todo',
-	'backlog',
 	'done',
 	'cancelled',
 ]
@@ -17,6 +18,14 @@ export const STATUS_LABEL: Record<TaskStatus, string> = {
 	done: 'Terminé',
 	cancelled: 'Rejeté',
 	backlog: 'Proposé',
+}
+
+export const GROUP_LABEL: Record<TaskStatus, string> = {
+	backlog: 'À valider',
+	progress: 'En cours',
+	todo: 'À faire',
+	done: 'Terminées',
+	cancelled: 'Rejetées',
 }
 
 export type TaskSort = 'maj' | 'creation' | 'titre' | 'priorite'
@@ -58,7 +67,7 @@ export function groupByStatus(
 	return (options.statuses ?? STATUS_ORDER)
 		.map((status) => ({
 			key: status,
-			label: STATUS_LABEL[status],
+			label: GROUP_LABEL[status],
 			status,
 			tasks: tasks.filter((t) => t.status === status),
 		}))
@@ -85,7 +94,7 @@ function groupByKey(
 	return [...groups.values()].sort((a, b) => {
 		if (a.key === NONE) return 1
 		if (b.key === NONE) return -1
-		return a.label.localeCompare(b.label, 'fr')
+		return a.label.localeCompare(b.label, LOCALE)
 	})
 }
 
@@ -167,7 +176,7 @@ export function sortTasks(tasks: ReadonlyArray<Task>, sort: TaskSort): Task[] {
 	const compare: Record<TaskSort, (a: Task, b: Task) => number> = {
 		maj: byUpdated,
 		creation: (a, b) => newestFirst(a.card.created_at, b.card.created_at),
-		titre: (a, b) => a.title.localeCompare(b.title, 'fr'),
+		titre: (a, b) => a.title.localeCompare(b.title, LOCALE),
 		priorite: (a, b) =>
 			PRIORITY_RANK[a.card.priority] - PRIORITY_RANK[b.card.priority] ||
 			byUpdated(a, b),

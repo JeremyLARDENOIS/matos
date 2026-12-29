@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO member_notification_settings (\n                organization_id, member_subject, email, email_enabled, slack_user_id,\n                slack_enabled, notify_approvals, notify_questions, notify_failed_runs,\n                include_content, updated_at)\n            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)\n            ON CONFLICT (organization_id, member_subject) DO UPDATE SET\n                email = EXCLUDED.email,\n                email_enabled = EXCLUDED.email_enabled,\n                slack_user_id = EXCLUDED.slack_user_id,\n                slack_enabled = EXCLUDED.slack_enabled,\n                notify_approvals = EXCLUDED.notify_approvals,\n                notify_questions = EXCLUDED.notify_questions,\n                notify_failed_runs = EXCLUDED.notify_failed_runs,\n                include_content = EXCLUDED.include_content,\n                updated_at = EXCLUDED.updated_at\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Bool",
+        "Text",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6d13fcf9b6ac8067a4cc5c21540dc4b13c832e00a32e2dcd20ba19ee218a7bad"
+}

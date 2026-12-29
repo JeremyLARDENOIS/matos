@@ -98,6 +98,8 @@ async fn serve(pool: &PgPool, organization: &Organization, setup: Setup<'_>) -> 
                 act: None,
             }),
             roles: vec![],
+            scopes: vec![],
+            expires_at: None,
         },
         organization: organization.clone(),
         token: SecretToken::new("user-token"),

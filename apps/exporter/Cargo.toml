@@ -15,12 +15,13 @@ matos-telemetry.workspace = true
 chrono.workspace = true
 clap.workspace = true
 dotenvy.workspace = true
-tokio.workspace = true
+opentelemetry.workspace = true
+tokio = { workspace = true, features = ["net"] }
 tracing.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
-uuid.workspace = true
 
 [lints]
 workspace = true

@@ -3,14 +3,14 @@ import {
 	Outlet,
 	useLocation,
 	useNavigate,
-	useRouter,
 } from '@tanstack/react-router'
 import { useMemo } from 'react'
 import { AuthGate } from '#/components/auth-gate'
 import { AppRail, type RailBadges } from '#/components/layout/app-rail'
-import { AppTopbar } from '#/components/layout/app-topbar'
+import { BreadcrumbBar } from '#/components/layout/breadcrumb-bar'
 import { breadcrumbs, type EntityNames } from '#/components/layout/breadcrumbs'
 import { CommandPalette } from '#/components/layout/command-palette'
+import { fillsScreen } from '#/components/layout/fixed-height'
 import { NAV_SECTIONS } from '#/components/layout/nav-items'
 import type { PaletteCommand } from '#/components/layout/palette-filter'
 import { useCommandPalette } from '#/components/layout/use-command-palette'
@@ -54,7 +54,8 @@ function AppLayout() {
 	useRealtime()
 	const [expanded, setExpanded] = usePersistedFlag(RAIL_STORAGE_KEY, true)
 	const canExpand = useMediaQuery('(min-width: 1024px)')
-	const { pathname } = useLocation()
+	const mobile = !useMediaQuery('(min-width: 768px)')
+	const { pathname, search } = useLocation()
 	const navigate = useNavigate()
 	const { open, setOpen } = useCommandPalette()
 	const newTask = () => void navigate({ to: '/tasks/nouvelle' })
@@ -72,14 +73,16 @@ function AppLayout() {
 		?.name
 	const artifactId = entityIdOf(pathname, 'artifacts')
 	const artifactTitle = useArtifact(artifactId ?? null).data?.title
+	const proposedCards =
+		cards?.filter((card) => card.column === 'proposed').length ?? 0
 	const badges = useMemo<RailBadges>(
 		() => ({
+			...(proposedCards > 0 ? { '/tasks': proposedCards } : {}),
 			...(pendingApprovals > 0 ? { '/approvals': pendingApprovals } : {}),
 			...(unreadInbox > 0 ? { '/inbox/{-$tab}': unreadInbox } : {}),
 		}),
-		[pendingApprovals, unreadInbox],
+		[proposedCards, pendingApprovals, unreadInbox],
 	)
-	const router = useRouter()
 	const liveAgents = useMemo(
 		() =>
 			(agents ?? [])
@@ -89,22 +92,11 @@ function AppLayout() {
 	)
 	const names = useMemo<EntityNames>(
 		() => ({
-			task: (id) => cards?.find((t) => t.id === id)?.title,
-			agent: (id) => agents?.find((a) => a.id === id)?.name,
 			source: (id) => (id === sourceId ? sourceName : undefined),
 			routine: (id) => (id === routineId ? routineName : undefined),
 			artifact: (id) => (id === artifactId ? artifactTitle : undefined),
 		}),
-		[
-			cards,
-			agents,
-			sourceId,
-			sourceName,
-			routineId,
-			routineName,
-			artifactId,
-			artifactTitle,
-		],
+		[sourceId, sourceName, routineId, routineName, artifactId, artifactTitle],
 	)
 	const { preference, setPreference } = useTheme()
 	const dark = resolveTheme(preference, systemPrefersDark()) === 'dark'
@@ -127,6 +119,12 @@ function AppLayout() {
 				to: '/tasks/nouvelle',
 			},
 			{
+				id: 'provider-keys',
+				group: 'Aller à',
+				label: 'Mes clés LLM',
+				to: '/providers',
+			},
+			{
 				id: 'new-routine',
 				group: 'Action',
 				label: 'Nouvelle routine',
@@ -147,14 +145,15 @@ function AppLayout() {
 		else command.run?.()
 	}
 
-	const fixedHeight = pathname.startsWith('/tasks/')
+	const crumbs = breadcrumbs(pathname, names)
+	const fixedHeight = fillsScreen(pathname, search)
 
 	return (
 		<AuthGate>
 			<TooltipProvider>
 				<div
 					className={cn(
-						'flex',
+						'flex flex-col md:flex-row',
 						fixedHeight ? 'relative h-dvh overflow-hidden' : 'min-h-dvh',
 					)}
 				>
@@ -162,6 +161,7 @@ function AppLayout() {
 						sections={NAV_SECTIONS}
 						expanded={expanded}
 						canExpand={canExpand}
+						mobile={mobile}
 						onExpandedChange={setExpanded}
 						onSearch={() => setOpen(true)}
 						onNewTask={newTask}
@@ -172,16 +172,7 @@ function AppLayout() {
 						footer={(isExpanded) => <UserMenuFeature compact={!isExpanded} />}
 					/>
 					<div className="flex min-h-0 min-w-0 flex-1 flex-col">
-						<AppTopbar
-							crumbs={breadcrumbs(pathname, names)}
-							organization={organization}
-							liveCount={liveCount}
-							onSearch={() => setOpen(true)}
-							dark={dark}
-							onToggleTheme={() => setPreference(dark ? 'light' : 'dark')}
-							onRefresh={() => void router.invalidate()}
-							showRefresh={!pathname.startsWith('/tasks/')}
-						/>
+						<BreadcrumbBar crumbs={crumbs} />
 						<main className="flex min-h-0 min-w-0 flex-1 flex-col">
 							<Outlet />
 						</main>

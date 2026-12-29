@@ -1,5 +1,5 @@
 use chrono::Utc;
-use matos_common::{CoreError, SkillId};
+use matos_common::{CoreError, OrganizationId, SkillId};
 
 use super::{
     CONTENT_MAX_CHARS, CatalogSkill, DESCRIPTION_MAX_CHARS, Skill, SkillSource,
@@ -81,22 +81,9 @@ where
         command: CreateSkill,
     ) -> Result<CatalogSkill, CoreError> {
         let organization_id = subject.organization_id;
-        self.require(subject.clone(), Action::SkillManage, None)
+        self.require(subject.clone(), Action::SkillManage { owned: true }, None)
             .await?;
-        let now = Utc::now();
-        let skill = Skill {
-            id: SkillId::new(),
-            organization_id,
-            slug: Slug::try_from(command.slug)?,
-            name: Name::try_from(command.name)?.as_str().to_owned(),
-            description: description(command.description)?,
-            content: content(command.content)?,
-            source: SkillSource::try_from(command.source)?,
-            archived: false,
-            created_by: subject.id,
-            created_at: now,
-            updated_at: now,
-        };
+        let skill = new_skill(organization_id, subject.id, command)?;
         self.skills.insert(&skill).await?;
         self.skills
             .find(organization_id, skill.id)
@@ -110,14 +97,7 @@ where
         id: SkillId,
         command: UpdateSkill,
     ) -> Result<CatalogSkill, CoreError> {
-        let organization_id = subject.organization_id;
-        self.require(subject, Action::SkillManage, Some(id)).await?;
-        let mut skill = self
-            .skills
-            .find(organization_id, id)
-            .await?
-            .ok_or(CoreError::NotFound)?
-            .skill;
+        let mut skill = self.require_manage(subject, id).await?.skill;
         if command.changes_nothing() {
             return Err(CoreError::Invalid(
                 "nothing to update: give at least one field".into(),
@@ -149,13 +129,7 @@ where
         subject: Subject,
         id: SkillId,
     ) -> Result<CatalogSkill, CoreError> {
-        let organization_id = subject.organization_id;
-        self.require(subject, Action::SkillManage, Some(id)).await?;
-        let found = self
-            .skills
-            .find(organization_id, id)
-            .await?
-            .ok_or(CoreError::NotFound)?;
+        let found = self.require_manage(subject, id).await?;
         if found.skill.archived {
             return Ok(found);
         }
@@ -173,6 +147,22 @@ where
             .ok_or(CoreError::NotFound)
     }
 
+    async fn require_manage(
+        &mut self,
+        subject: Subject,
+        id: SkillId,
+    ) -> Result<CatalogSkill, CoreError> {
+        let found = self
+            .skills
+            .find(subject.organization_id, id)
+            .await?
+            .ok_or(CoreError::NotFound)?;
+        let owned = found.skill.created_by == subject.id;
+        self.require(subject, Action::SkillManage { owned }, Some(id))
+            .await?;
+        Ok(found)
+    }
+
     async fn require(
         &self,
         subject: Subject,
@@ -185,6 +175,27 @@ where
         )
         .await
     }
+}
+
+pub(crate) fn new_skill(
+    organization_id: OrganizationId,
+    author: String,
+    command: CreateSkill,
+) -> Result<Skill, CoreError> {
+    let now = Utc::now();
+    Ok(Skill {
+        id: SkillId::new(),
+        organization_id,
+        slug: Slug::try_from(command.slug)?,
+        name: Name::try_from(command.name)?.as_str().to_owned(),
+        description: description(command.description)?,
+        content: content(command.content)?,
+        source: SkillSource::try_from(command.source)?,
+        archived: false,
+        created_by: author,
+        created_at: now,
+        updated_at: now,
+    })
 }
 
 fn description(value: String) -> Result<String, CoreError> {
@@ -202,8 +213,6 @@ fn content(value: String) -> Result<String, CoreError> {
 
 #[cfg(test)]
 mod tests {
-    use matos_common::OrganizationId;
-
     use super::*;
     use crate::domain::{
         authorization::{Decision, ports::MockAuthorizer},
@@ -274,6 +283,33 @@ mod tests {
         assert_eq!(created.skill.source, SkillSource::Manual);
         assert_eq!(created.skill.created_by, "user-1");
         assert!(!created.skill.archived);
+    }
+
+    #[tokio::test]
+    async fn changing_a_skill_asks_whether_the_caller_created_it() {
+        for (caller, owned) in [("user-1", true), ("user-2", false)] {
+            let organization_id = OrganizationId::new();
+            let mut repository = holding(skill(organization_id, "review", "Relis tout."));
+            repository
+                .expect_update()
+                .times(1)
+                .returning(|_| Box::pin(async { Ok(()) }));
+            let mut authorizer = MockAuthorizer::new();
+            authorizer
+                .expect_evaluate()
+                .times(1)
+                .withf(move |request| request.action == Action::SkillManage { owned })
+                .returning(|_| Box::pin(async { Ok(Decision::Allow) }));
+            let subject = Subject {
+                id: caller.into(),
+                ..human(organization_id)
+            };
+
+            SkillService::new(repository, &authorizer)
+                .archive(subject, SkillId::new())
+                .await
+                .unwrap();
+        }
     }
 
     #[tokio::test]

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE organizations\n            SET currency = $2, usd_rate = $3::float8::numeric, usd_rate_updated_at = now()\n            WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "726b31e1ab6ac349a258062b701ff234fdcf76163f4a9bfb527bd0131969f30a"
+}

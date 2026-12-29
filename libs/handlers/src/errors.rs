@@ -26,6 +26,13 @@ pub enum ApiError {
     #[error("conflict: {message}")]
     ConflictCode { code: &'static str, message: String },
 
+    #[error("{message}")]
+    Coded {
+        status: StatusCode,
+        code: &'static str,
+        message: String,
+    },
+
     #[error("payload too large: {0}")]
     PayloadTooLarge(String),
 
@@ -65,6 +72,7 @@ impl ApiError {
             Self::BadRequest(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Conflict(_) | Self::ConflictCode { .. } => StatusCode::CONFLICT,
+            Self::Coded { status, .. } => *status,
             Self::PayloadTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             Self::UnsupportedMediaType(_) => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::BadGateway(_) => StatusCode::BAD_GATEWAY,
@@ -83,6 +91,7 @@ impl ApiError {
             Self::NotFound => "not_found",
             Self::Conflict(_) => "conflict",
             Self::ConflictCode { code, .. } => code,
+            Self::Coded { code, .. } => code,
             Self::PayloadTooLarge(_) => "payload_too_large",
             Self::UnsupportedMediaType(_) => "unsupported_media_type",
             Self::BadGateway(_) => "bad_gateway",
@@ -104,7 +113,8 @@ impl ApiError {
             | Self::BadGateway(message)
             | Self::Busy(message)
             | Self::NotConfigured(message)
-            | Self::ConflictCode { message, .. } => message.clone(),
+            | Self::ConflictCode { message, .. }
+            | Self::Coded { message, .. } => message.clone(),
             Self::Forbidden(Some(reason)) => reason.clone(),
             Self::Unavailable(_) => "unavailable".to_owned(),
             other => other.to_string(),
@@ -121,6 +131,12 @@ impl From<CoreError> for ApiError {
             CoreError::Forbidden { reason } => Self::Forbidden(reason),
             CoreError::Database(message) => Self::Unavailable(message),
             CoreError::Internal(message) => Self::Internal(message),
+            CoreError::BudgetSpent(holder) => Self::Coded {
+                status: StatusCode::PAYMENT_REQUIRED,
+                code: "budget_spent",
+                message: format!("budget spent: {holder}"),
+            },
+            CoreError::Unavailable { reason, .. } => Self::Unavailable(reason.to_string()),
         }
     }
 }
@@ -180,6 +196,17 @@ mod tests {
             (
                 CoreError::Internal("boom".into()),
                 StatusCode::INTERNAL_SERVER_ERROR,
+            ),
+            (
+                CoreError::Unavailable {
+                    reason: matos_common::UnavailableReason::RateLimited,
+                    retry_after: None,
+                },
+                StatusCode::SERVICE_UNAVAILABLE,
+            ),
+            (
+                CoreError::BudgetSpent("organization".into()),
+                StatusCode::PAYMENT_REQUIRED,
             ),
         ];
         for (core, status) in cases {

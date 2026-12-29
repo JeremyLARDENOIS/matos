@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Matos — GitHub</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#FAFAF9}
+a{color:#2B47D1;text-decoration:none}a:hover{color:#16181D}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #FAFAF9; color: #16181D; font-family: Inter, system-ui, sans-serif; letter-spacing: -0.01em; display: flex; flex-wrap: wrap; align-items: flex-start">
+  <dc-import name="Nav" page="GitHub" hint-size="256px,1040px"></dc-import>
+  <main style="flex: 999 1 560px; min-width: 0">
+    <div style="width: 100%; max-width: 1120px; margin: 0 auto; padding: 56px 48px 72px; box-sizing: border-box; display: flex; flex-direction: column; gap: 44px">
+      <header>
+        <h1 style="margin: 0; font-size: 34px; font-weight: 600; letter-spacing: -0.04em">GitHub</h1>
+        <p style="margin: 8px 0 0; font-size: 15px; color: #6B6F76">Les dépôts que Matos peut lire, et ce que chaque agent a le droit d'y faire.</p>
+      </header>
+
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px">
+        <section style="padding: 20px; border-radius: 16px; corner-shape: squircle; background: #FFFFFF; border: 1px solid #E8E8E4">
+          <div style="display: flex; align-items: center; gap: 12px">
+            <span aria-hidden="true" style="width: 40px; height: 40px; border-radius: 11px; corner-shape: squircle; background: #24292F; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9"></path></svg></span>
+            <div style="flex: 1"><h2 style="margin: 0; font-size: 15px; font-weight: 600">Application GitHub</h2><div style="font-size: 12.5px; color: #6B6F76; margin-top: 2px">Installée sur 2 organisations</div></div>
+            <span style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #187A40"><span aria-hidden="true" style="width: 6px; height: 6px; border-radius: 50%; background: #187A40"></span>Active</span>
+          </div>
+          <div style="display: flex; gap: 6px; margin-top: 14px; flex-wrap: wrap">
+            <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; padding: 4px 8px; border-radius: 6px; background: #F2F2EF">autharie</span>
+            <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; padding: 4px 8px; border-radius: 6px; background: #F2F2EF">matos-ai</span>
+            <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; padding: 4px 8px; border-radius: 6px; background: #F2F2EF">ferriskey</span>
+          </div>
+          <button type="button" style="margin-top: 16px; min-height: 32px; padding: 0 12px; border-radius: 8px; border: none; background: #F0F0ED; font: 500 13px Inter, sans-serif; color: #16181D">Gérer sur GitHub</button>
+        </section>
+        <section style="padding: 20px; border-radius: 16px; corner-shape: squircle; background: #FFFFFF; border: 1px solid #E8E8E4">
+          <div style="display: flex; align-items: center; gap: 12px">
+            <span aria-hidden="true" style="width: 40px; height: 40px; border-radius: 50%; background: #EAEAE6; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600">NB</span>
+            <div style="flex: 1"><h2 style="margin: 0; font-size: 15px; font-weight: 600">Ton identité GitHub</h2><div style="font-size: 12.5px; color: #6B6F76; margin-top: 2px">Les PR ouvertes pour toi portent ton nom</div></div>
+          </div>
+          <div style="margin-top: 14px; font-size: 14px">Lié à <span style="font-family: 'JetBrains Mono', monospace; font-size: 13px">@nathael</span> · jeton personnel valide jusqu'au 18 mars</div>
+          <button type="button" style="margin-top: 16px; min-height: 32px; padding: 0 12px; border-radius: 8px; border: none; background: #F0F0ED; font: 500 13px Inter, sans-serif; color: #16181D">Renouveler le jeton</button>
+        </section>
+      </div>
+
+      <section aria-labelledby="repos-h">
+        <div style="display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 12px">
+          <h2 id="repos-h" style="margin: 0; font-size: 21px; font-weight: 600; letter-spacing: -0.025em">Dépôts <span style="font-weight: 400; color: #6B6F76; margin-left: 6px">Accès par agent.</span></h2>
+          <span style="font-size: 13px; color: #6B6F76">5 dépôts sur 23 visibles</span>
+        </div>
+        <div style="overflow-x: auto; margin-top: 16px">
+          <table style="width: 100%; min-width: 760px; border-collapse: collapse; font-size: 13.5px">
+            <thead><tr style="text-align: left; color: #6B6F76; font-size: 12.5px"><th scope="col" style="padding: 10px 8px 10px 0; font-weight: 500; border-bottom: 1px solid #E8E8E4">Dépôt</th><th scope="col" style="padding: 10px 8px; font-weight: 500; border-bottom: 1px solid #E8E8E4">Projet</th><th scope="col" style="padding: 10px 8px; font-weight: 500; border-bottom: 1px solid #E8E8E4">Exécutant</th><th scope="col" style="padding: 10px 8px; font-weight: 500; border-bottom: 1px solid #E8E8E4">Bernard</th><th scope="col" style="padding: 10px 8px; font-weight: 500; border-bottom: 1px solid #E8E8E4">Rédacteur</th><th scope="col" style="padding: 10px 0 10px 8px; font-weight: 500; border-bottom: 1px solid #E8E8E4; text-align: right">Dernière activité</th></tr></thead>
+            <tbody>
+              <sc-for list="{{repos}}" as="r" hint-placeholder-count="5">
+                <tr>
+                  <td style="padding: 13px 8px 13px 0; border-bottom: 1px solid #EFEFEB; font-family: 'JetBrains Mono', monospace; font-size: 12.5px">{{r.name}}</td>
+                  <td style="padding: 13px 8px; border-bottom: 1px solid #EFEFEB; color: #3B4049">{{r.project}}</td>
+                  <td style="padding: 13px 8px; border-bottom: 1px solid #EFEFEB"><span style="font-size: 12px; font-weight: 500; padding: 3px 8px; border-radius: 6px; background: {{r.e.bg}}; color: {{r.e.ink}}">{{r.e.label}}</span></td>
+                  <td style="padding: 13px 8px; border-bottom: 1px solid #EFEFEB"><span style="font-size: 12px; font-weight: 500; padding: 3px 8px; border-radius: 6px; background: {{r.b.bg}}; color: {{r.b.ink}}">{{r.b.label}}</span></td>
+                  <td style="padding: 13px 8px; border-bottom: 1px solid #EFEFEB"><span style="font-size: 12px; font-weight: 500; padding: 3px 8px; border-radius: 6px; background: {{r.w.bg}}; color: {{r.w.ink}}">{{r.w.label}}</span></td>
+                  <td style="padding: 13px 0 13px 8px; border-bottom: 1px solid #EFEFEB; text-align: right; color: #6B6F76">{{r.last}}</td>
+                </tr>
+              </sc-for>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const W = { label: 'Écriture fix/*', bg: '#E7ECFE', ink: '#2B47D1' };
+    const R = { label: 'Lecture', bg: '#F2F2EF', ink: '#3B4049' };
+    const N = { label: 'Aucun', bg: 'transparent', ink: '#6B6F76' };
+    return {
+      repos: [
+        { name: 'ferriskey/ferriskey', project: 'FerrisKey', e: W, b: R, w: R, last: 'il y a 4 min' },
+        { name: 'matos-ai/matos', project: 'Matos', e: W, b: R, w: R, last: 'il y a 3 h' },
+        { name: 'autharie/console', project: 'Autharie', e: R, b: R, w: N, last: 'hier' },
+        { name: 'autharie/autharie', project: 'Autharie', e: R, b: R, w: N, last: 'il y a 2 j' },
+        { name: 'autharie/mcp', project: 'Autharie', e: N, b: R, w: N, last: 'il y a 6 j' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

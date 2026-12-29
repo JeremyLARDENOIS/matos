@@ -30,6 +30,14 @@ pub struct RegistryArgs {
     pub npm_base: String,
 
     #[arg(
+        id = "egress_rustup_base",
+        long = "egress-rustup-base",
+        env = "EGRESS_RUSTUP_BASE",
+        default_value = "https://static.rust-lang.org"
+    )]
+    pub rustup_base: String,
+
+    #[arg(
         id = "egress_public_base",
         long = "egress-public-base",
         env = "EGRESS_PUBLIC_BASE"
@@ -47,6 +55,16 @@ pub struct AttachmentArgs {
     pub s3_endpoint: Option<String>,
 }
 
+#[derive(Debug, Clone, clap::Args)]
+pub struct DocumentArgs {
+    #[arg(
+        id = "egress_api_base",
+        long = "egress-api-base",
+        env = "EGRESS_API_BASE"
+    )]
+    pub api_base: Option<String>,
+}
+
 #[derive(Debug, Clone, Parser)]
 #[command(name = "matos-egress-proxy", version)]
 pub struct Args {
@@ -56,6 +74,8 @@ pub struct Args {
     pub registries: RegistryArgs,
     #[command(flatten)]
     pub attachments: AttachmentArgs,
+    #[command(flatten)]
+    pub documents: DocumentArgs,
     #[command(flatten)]
     pub github: GithubArgs,
     #[command(flatten)]
@@ -112,6 +132,7 @@ mod tests {
             "https://static.crates.io/crates"
         );
         assert_eq!(args.registries.npm_base, "https://registry.npmjs.org");
+        assert_eq!(args.registries.rustup_base, "https://static.rust-lang.org");
         assert_eq!(args.registries.public_base, None);
         let args = Args::parse_from([
             "bin",

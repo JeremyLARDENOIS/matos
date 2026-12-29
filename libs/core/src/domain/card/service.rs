@@ -39,6 +39,7 @@ pub struct CreateTask {
     pub assignee_agent: Option<AgentId>,
     pub parent: Option<CardId>,
     pub repositories: Vec<String>,
+    pub model: Option<String>,
     pub attachment_ids: Vec<AttachmentId>,
 }
 

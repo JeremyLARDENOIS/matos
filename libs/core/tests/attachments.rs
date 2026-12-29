@@ -6,9 +6,12 @@ use matos_common::{CardId, CoreError, OrganizationId};
 use matos_core::{
     MatosUseCase,
     domain::{
-        attachment::{Attachment, MediaType, Upload, ports::AttachmentStore, store_key},
+        attachment::{
+            Attachment, AttachmentId, MediaType, Upload, ports::AttachmentStore, store_key,
+        },
         authorization::Subject,
         card::service::CreateTask,
+        conversation::{Conversation, service::NewConversation, service::NewMessage},
     },
     infrastructure::{
         attachment::{AttachmentStorage, MemoryAttachmentStore},
@@ -85,12 +88,26 @@ impl World {
                     assignee_agent: None,
                     parent: None,
                     repositories: vec![],
+                    model: None,
                     attachment_ids: vec![],
                 },
             )
             .await
             .unwrap()
             .id
+    }
+
+    async fn conversation(&self, files: Vec<AttachmentId>) -> Result<Conversation, CoreError> {
+        self.usecase
+            .create_conversation(
+                self.subject(),
+                NewConversation {
+                    message: "Résume ce devis".into(),
+                    attachment_ids: files,
+                    ..NewConversation::default()
+                },
+            )
+            .await
     }
 
     async fn upload(&self, name: &str, bytes: &'static [u8]) -> Attachment {
@@ -358,4 +375,110 @@ async fn a_card_with_an_active_run_is_not_deleted() {
         .unwrap_err();
 
     assert!(matches!(error, CoreError::Conflict(_)), "{error:?}");
+}
+
+#[tokio::test]
+async fn the_files_of_a_conversation_follow_its_messages() {
+    let Some(world) = world().await else {
+        return;
+    };
+    let devis = world.upload("devis.pdf", PDF).await;
+    let contrat = world.upload("contrat.pdf", PDF).await;
+    let conversation = world.conversation(vec![contrat.id]).await.unwrap();
+
+    let started = world
+        .usecase
+        .start_conversation_turn(
+            world.subject(),
+            conversation.id,
+            Some(NewMessage {
+                text: "Et celui-ci".into(),
+                attachment_ids: vec![devis.id],
+            }),
+        )
+        .await
+        .unwrap();
+
+    let names: Vec<_> = started.documents.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["contrat.pdf", "devis.pdf"]);
+    assert!(started.history[0].text.contains("n° 1 : contrat.pdf"));
+    assert!(started.history[1].text.contains("n° 2 : devis.pdf"));
+    let (_, messages, files) = world
+        .usecase
+        .get_conversation(world.subject(), conversation.id)
+        .await
+        .unwrap();
+    assert_eq!(messages[0].content.text, "Résume ce devis");
+    assert_eq!(files[0].message_id, Some(messages[0].id));
+    assert_eq!(files[1].message_id, Some(messages[1].id));
+}
+
+#[tokio::test]
+async fn a_file_of_a_conversation_is_kept_private_and_used_once() {
+    let Some(world) = world().await else {
+        return;
+    };
+    let card = world.card().await;
+    let file = world.upload("devis.pdf", PDF).await;
+    world.conversation(vec![file.id]).await.unwrap();
+    sqlx::query("UPDATE card_attachments SET created_at = $2 WHERE id = $1")
+        .bind(file.id.0)
+        .bind(Utc::now() - Duration::hours(25))
+        .execute(&world.pool)
+        .await
+        .unwrap();
+
+    world
+        .usecase
+        .sweep_free_attachments(Duration::hours(24))
+        .await
+        .unwrap();
+    let deleted = world
+        .usecase
+        .delete_attachment(world.subject(), file.id)
+        .await;
+    let on_a_card = world
+        .usecase
+        .comment_card_attached(world.subject(), card, "x".into(), vec![file.id])
+        .await;
+    let again = world.conversation(vec![file.id]).await;
+    let stranger = world
+        .usecase
+        .read_attachment(
+            Subject {
+                id: "user-2".into(),
+                ..world.subject()
+            },
+            file.id,
+        )
+        .await;
+    let (_, bytes) = world
+        .usecase
+        .read_attachment(world.subject(), file.id)
+        .await
+        .unwrap();
+
+    assert!(matches!(deleted, Err(CoreError::Conflict(_))));
+    assert!(matches!(on_a_card, Err(CoreError::Invalid(_))));
+    assert!(matches!(again, Err(CoreError::Invalid(_))));
+    assert!(matches!(stranger, Err(CoreError::NotFound)));
+    assert_eq!(bytes.as_ref(), PDF);
+}
+
+#[tokio::test]
+async fn a_conversation_refuses_an_image_and_is_not_opened() {
+    let Some(world) = world().await else {
+        return;
+    };
+    let image = world.upload("a.png", PNG).await;
+
+    let refused = world.conversation(vec![image.id]).await;
+
+    assert!(matches!(refused, Err(CoreError::Invalid(_))));
+    let opened = world
+        .usecase
+        .list_conversations(world.subject())
+        .await
+        .unwrap();
+    assert!(opened.is_empty());
 }

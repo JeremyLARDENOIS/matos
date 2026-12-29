@@ -9,11 +9,11 @@ Secret required (created out of band, never by this chart): {{ .Values.secrets.e
   egress-proxy: {{ join ", " .Values.egressProxy.secretEnv }}
 {{- end }}
 
-{{- if and .Values.exporter.enabled (not .Values.analytics.persistence.enabled) }}
+{{- if and .Values.exporter.enabled (not .Values.analytics.persistence.enabled) (not (include "matos.analyticsObjectStore" .)) }}
 
 WARNING: analytics.persistence.enabled is false. The exporter writes the Parquet
 dataset to an emptyDir: it is lost when the pod is rescheduled, and the api reads
-nothing. Enable analytics.persistence for anything but a trial.
+nothing. Set analytics.uri to an s3:// location or enable analytics.persistence for anything but a trial.
 {{- end }}
 {{- if .Values.migrations.enabled }}
 

@@ -15,7 +15,9 @@ use utoipa::ToSchema;
 
 use crate::{
     HOOK_PREFIX,
-    response::{IssuedTriggerResponse, RoutineResponse, ScheduleDto, TriggerKindDto},
+    response::{
+        GithubTriggerDto, IssuedTriggerResponse, RoutineResponse, ScheduleDto, TriggerKindDto,
+    },
 };
 
 #[derive(TypedPath, Deserialize)]
@@ -43,8 +45,10 @@ pub struct AddTriggerRequest {
     pub kind: TriggerKindDto,
     /// True by default.
     pub enabled: Option<bool>,
-    /// Required for a planning trigger, refused for a webhook.
+    /// Required for a planning trigger, refused for the others.
     pub schedule: Option<ScheduleDto>,
+    /// Required for a GitHub trigger, refused for the others.
+    pub github: Option<GithubTriggerDto>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -52,6 +56,8 @@ pub struct UpdateTriggerRequest {
     pub enabled: Option<bool>,
     /// Planning triggers only; replaces the whole schedule.
     pub schedule: Option<ScheduleDto>,
+    /// GitHub triggers only; replaces every filter.
+    pub github: Option<GithubTriggerDto>,
 }
 
 fn issued(
@@ -82,7 +88,7 @@ fn issued(
         (status = 401, description = "Missing or invalid token", body = matos_handlers::errors::ApiErrorResponse),
         (status = 403, description = "The policy refused the change; agents may not manage routines", body = matos_handlers::errors::ApiErrorResponse),
         (status = 404, description = "No such routine in the caller's organization", body = matos_handlers::errors::ApiErrorResponse),
-        (status = 422, description = "A missing, unexpected or invalid schedule", body = matos_handlers::errors::ApiErrorResponse),
+        (status = 422, description = "A missing, unexpected or invalid schedule or GitHub filters", body = matos_handlers::errors::ApiErrorResponse),
     ),
     security(("bearer_auth" = []))
 )]
@@ -103,10 +109,12 @@ pub async fn add_trigger(
                 kind: match request.kind {
                     TriggerKindDto::Planning => "planning",
                     TriggerKindDto::Webhook => "webhook",
+                    TriggerKindDto::Github => "github",
                 }
                 .to_owned(),
                 enabled: request.enabled.unwrap_or(true),
                 schedule: request.schedule.map(Into::into),
+                github: request.github.map(Into::into),
             },
         )
         .await?;
@@ -150,6 +158,7 @@ pub async fn update_trigger(
             UpdateTrigger {
                 enabled: request.enabled,
                 schedule: request.schedule.map(Into::into),
+                github: request.github.map(Into::into),
             },
         )
         .await?;

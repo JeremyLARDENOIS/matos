@@ -1,0 +1,138 @@
+# Values of the local k3d cluster (scripts/k3d-up.sh). No secret here: the
+# Secrets `matos` and `matos-s3` are created by the script from .tmp/k3d/.
+#
+#   http://matos.localhost       console, /api, /mcp (deploy/k3d/manifests/matos-ingress.yaml)
+#   http://auth.localhost        FerrisKey, issuer http://auth.localhost/realms/matos
+
+image:
+  prefix: ghcr.io/matos-ai/matos
+  pullPolicy: IfNotPresent
+
+config:
+  logJson: false
+  iggy:
+    address: iggy.matos-data.svc.cluster.local:8090
+
+api:
+  replicaCount: 1
+  image:
+    tag: k3d
+  allowedOrigins:
+    - http://matos.localhost
+  consoleUrl: http://matos.localhost
+  # Resource indicator (RFC 8707) the console requests at login (console.config.oidcResource),
+  # declared in FerrisKey by scripts/k3d-bootstrap-ferriskey.sh. Only an identifier, never
+  # fetched: FerrisKey accepts http resources on loopback hosts only (localhost, 127.0.0.1),
+  # and matos.localhost is not one of them, hence https.
+  audience: https://matos.localhost
+  podDisruptionBudget:
+    enabled: false
+
+mcpKanban:
+  replicaCount: 1
+  image:
+    tag: k3d
+  publicUrl: http://matos.localhost
+  podDisruptionBudget:
+    enabled: false
+
+worker:
+  image:
+    tag: k3d
+  consoleUrl: http://matos.localhost
+  llm:
+    # No local model: each organization adds its provider keys in the console (« Clés LLM »).
+    # The worker builds its clients without calling this endpoint; a .invalid host never
+    # resolves (RFC 6761), so a run left on the default model fails fast instead of hanging.
+    baseUrl: http://no-default-llm.invalid/v1
+
+exporter:
+  image:
+    tag: k3d
+
+console:
+  replicaCount: 1
+  image:
+    tag: k3d
+  config:
+    apiUrl: http://matos.localhost
+    oidcIssuerUrl: http://auth.localhost/realms/matos
+    oidcClientId: matos-console
+    oidcResource: https://matos.localhost
+  podDisruptionBudget:
+    enabled: false
+
+migrations:
+  image:
+    tag: k3d
+
+executor:
+  enabled: true
+  namespace: matos-tasks
+  image:
+    repository: matos-executor
+    tag: k3d
+  codexImage: matos-executor-codex:k3d
+  # Agents build and test Rust workspaces: the defaults (2Gi of memory, 4Gi of
+  # workspace, 1Gi of /tmp) are not enough for a cargo test. Two executions at
+  # once fit the node's disk (about 30G free).
+  limits:
+    cpu: "4"
+    memory: 8Gi
+    ephemeralStorage: 18Gi
+  volumes:
+    workspace: 12Gi
+    tmp: 4Gi
+
+egressProxy:
+  replicaCount: 1
+  image:
+    tag: k3d
+  databaseUrlSecretKey: EGRESS_PROXY_DATABASE_URL
+
+s3:
+  bundled:
+    persistence:
+      size: 2Gi
+
+networkPolicy:
+  enabled: true
+  # Traefik (kube-system) is the ingress data plane of k3s.
+  gatewayFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: traefik
+  external:
+    postgres:
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: matos-data
+          podSelector:
+            matchLabels:
+              app: postgres
+      ports: [5432]
+    iggy:
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: matos-data
+          podSelector:
+            matchLabels:
+              app: iggy
+      ports: [8090]
+    # The services reach FerrisKey on its public issuer, http://auth.localhost, which
+    # CoreDNS resolves to Traefik (deploy/k3d/manifests/coredns-custom.yaml): after the
+    # Service DNAT the peer is a Traefik pod on its `web` port, 8000.
+    ferriskey:
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports: [8000]

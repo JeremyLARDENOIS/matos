@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT b.member_subject AS \"member_subject!\",\n                   budget_spend(b.organization_id, NULL, $2, b.member_subject) AS \"spent!\"\n            FROM budgets b\n            WHERE b.organization_id = $1 AND b.member_subject IS NOT NULL\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "member_subject!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "spent!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      true,
+      null
+    ]
+  },
+  "hash": "53169a3f61b2073ba98c899a7b059941dac9b13417602496ccdee7398f9c7b46"
+}

@@ -42,7 +42,8 @@ pub struct RunAgentRequest {
     #[serde(default)]
     pub allow_writes: bool,
     /// `owner/name`: runs the agent in the executor on this repository, one
-    /// of the agent's `repository_grants`, instead of with its connectors.
+    /// of the agent's `repository_grants` or of the task's `repositories`,
+    /// instead of with its connectors.
     #[serde(default)]
     pub repository: Option<String>,
     /// The branch to check out; the repository's default branch when absent.
@@ -50,16 +51,24 @@ pub struct RunAgentRequest {
     #[serde(default)]
     pub base_branch: Option<String>,
     /// `owner/name` of other repositories the run modifies as well, each one
-    /// of the agent's `repository_grants`: at most 4, distinct, and not
-    /// `repository`. Each gets the same branch and its own draft pull
+    /// of the agent's `repository_grants` or of the task's `repositories`: at
+    /// most 4, distinct, and not `repository`. Each gets the same branch and its own draft pull
     /// request. Ignored without `repository`.
     #[serde(default)]
     pub extra_repositories: Vec<String>,
+    /// The model of this run only, in place of the agent's; its harness
+    /// follows from it. It must be served by a harness whose provider the
+    /// caller or the organization connected, or the run is refused with
+    /// `model_not_available`.
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct RunAgentResponse {
     pub run_id: RunId,
+    /// The model chosen for this run; null when it runs on the agent's.
+    pub model: Option<String>,
 }
 
 #[derive(Debug)]
@@ -107,20 +116,39 @@ impl From<CoreError> for RunAgentError {
     }
 }
 
+fn status_of(refusal: &AgentRunRefusal) -> StatusCode {
+    match refusal {
+        AgentRunRefusal::NotConnected(_)
+        | AgentRunRefusal::IdentityNotActive
+        | AgentRunRefusal::NoProvider
+        | AgentRunRefusal::ProviderNotUsable(_)
+        | AgentRunRefusal::GithubNotConnected
+        | AgentRunRefusal::ExecutorDisabled(_)
+        | AgentRunRefusal::BudgetSpent(_)
+        | AgentRunRefusal::NoRunner(_) => StatusCode::CONFLICT,
+        _ => StatusCode::UNPROCESSABLE_ENTITY,
+    }
+}
+
+impl From<RunAgentError> for ApiError {
+    fn from(error: RunAgentError) -> Self {
+        match error {
+            RunAgentError::Api(error) => error,
+            RunAgentError::Refused(refusal) => ApiError::Coded {
+                status: status_of(&refusal),
+                code: refusal.code(),
+                message: refusal.to_string(),
+            },
+        }
+    }
+}
+
 impl IntoResponse for RunAgentError {
     fn into_response(self) -> Response {
         match self {
             Self::Api(error) => error.into_response(),
             Self::Refused(refusal) => {
-                let status = match refusal {
-                    AgentRunRefusal::NotConnected(_)
-                    | AgentRunRefusal::IdentityNotActive
-                    | AgentRunRefusal::NoProvider
-                    | AgentRunRefusal::GithubNotConnected
-                    | AgentRunRefusal::ExecutorDisabled(_)
-                    | AgentRunRefusal::NoRunner(_) => StatusCode::CONFLICT,
-                    _ => StatusCode::UNPROCESSABLE_ENTITY,
-                };
+                let status = status_of(&refusal);
                 let body = ApiErrorResponse {
                     code: refusal.code(),
                     status: status.as_u16(),
@@ -130,6 +158,23 @@ impl IntoResponse for RunAgentError {
             }
         }
     }
+}
+
+/// The run model the caller asked for, refused before anything is stored
+/// when no connected provider serves it.
+pub(crate) async fn checked_model(
+    state: &AppState,
+    caller: &Caller,
+    model: Option<String>,
+) -> Result<Option<String>, RunAgentError> {
+    let Some(model) = model else {
+        return Ok(None);
+    };
+    let checked = state
+        .usecase
+        .check_run_model(caller.subject(), &model)
+        .await??;
+    Ok(Some(checked.as_str().to_owned()))
 }
 
 #[utoipa::path(
@@ -142,10 +187,10 @@ impl IntoResponse for RunAgentError {
     responses(
         (status = 202, description = "A run of the card's assignee agent is queued: with its connectors, or with `repository` an Execute run in the sandboxed executor (audit when writes are not allowed, change otherwise)", body = RunAgentResponse),
         (status = 401, description = "Missing or invalid token", body = matos_handlers::errors::ApiErrorResponse),
-        (status = 403, description = "The policy refused (an agent cannot start an agent run), or repository_not_allowed: the GitHub installation does not reach that repository", body = matos_handlers::errors::ApiErrorResponse),
+        (status = 403, description = "The policy refused (an agent cannot start an agent run; `allow_writes` is refused for an agent whose autonomy ceiling is `ask` or `read_only`), or repository_not_allowed: the GitHub installation does not reach that repository", body = matos_handlers::errors::ApiErrorResponse),
         (status = 404, description = "No such card in the caller's organization", body = matos_handlers::errors::ApiErrorResponse),
-        (status = 409, description = "not_connected (the message names the connector slug), agent_identity_not_active (the agent's FerrisKey client is not ready yet), no_provider (neither the caller nor the organization connected an LLM provider; with `repository`, one of the provider of the harness the agent's model runs on, Anthropic when no harness takes it), github_not_connected, executor_disabled, execution_already_active, or the card changed since it was read", body = matos_handlers::errors::ApiErrorResponse),
-        (status = 422, description = "card_without_agent, agent_archived, agent_paused, repository_not_granted (the agent may not work on that repository), too_many_repositories (more than 4 `extra_repositories`, a duplicate, or the primary repository among them), or an invalid repository, extra repository or base_branch", body = matos_handlers::errors::ApiErrorResponse),
+        (status = 409, description = "not_connected (the message names the connector slug), agent_identity_not_active (the agent's FerrisKey client is not ready yet), no_provider (neither the caller nor the organization connected an LLM provider; with `repository`, one of the provider of the harness the agent's model runs on, Anthropic when no harness takes it), github_not_connected, executor_disabled, budget_spent (the monthly budget of the organization or of the agent is spent), execution_already_active, or the card changed since it was read", body = matos_handlers::errors::ApiErrorResponse),
+        (status = 422, description = "model_not_available (no harness with a connected provider serves `model`), card_without_agent, agent_archived, agent_paused, agent_read_only (an approved call or plan does not run for an agent capped to read-only), repository_not_granted (the agent may not work on that repository), too_many_repositories (more than 4 `extra_repositories`, a duplicate, or the primary repository among them), or an invalid repository, extra repository or base_branch", body = matos_handlers::errors::ApiErrorResponse),
     ),
     security(("bearer_auth" = []))
 )]
@@ -161,6 +206,7 @@ pub async fn handler(
     let mut command = StartAgentRun {
         expected_version: request.expected_version,
         allow_writes: request.allow_writes,
+        model: checked_model(&state, &caller, request.model).await?,
     };
     let started = match request.repository {
         None => start_with_connectors(&state, &caller, card_id, command).await?,
@@ -199,6 +245,7 @@ pub async fn handler(
         StatusCode::ACCEPTED,
         Json(RunAgentResponse {
             run_id: started.run_id,
+            model: started.model,
         }),
     ))
 }
@@ -277,7 +324,7 @@ pub(crate) async fn start_on_repository(
     }
     state
         .usecase
-        .check_agent_repository_run(subject.clone(), card_id, command, &target)
+        .check_agent_repository_run(subject.clone(), card_id, command.clone(), &target)
         .await?;
     let organization_id = subject.organization_id;
     let not_connected = || RunAgentError::Refused(AgentRunRefusal::GithubNotConnected);
@@ -334,6 +381,7 @@ async fn start_on_runner(
         .usecase
         .start_runner_turn(subject, card_id, command, target, &runners.settings)
         .await?;
+    let model = queued.turn.model.clone();
     if let Err(error) = runners.jobs.send(Job::TurnStart(queued.turn)).await {
         tracing::error!(run_id = %queued.run_id, %error, "the turn did not reach its runner");
         let unsent = StaleTurn {
@@ -348,6 +396,7 @@ async fn start_on_runner(
     }
     Ok(matos_core::StartedAgentRun {
         run_id: queued.run_id,
+        model,
     })
 }
 
@@ -364,6 +413,7 @@ fn reaches(reachable: &[RepositoryRef], repository: &RepositoryRef) -> bool {
 #[cfg(test)]
 mod tests {
     use axum::body::to_bytes;
+    use matos_core::domain::agent_task::model_choice::ChoiceRefusal;
 
     use super::*;
 
@@ -426,6 +476,21 @@ mod tests {
                 AgentRunRefusal::HarnessNotSupported("devstral".into()),
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "harness_not_supported",
+            ),
+            (
+                AgentRunRefusal::BudgetSpent("l'organisation".into()),
+                StatusCode::CONFLICT,
+                "budget_spent",
+            ),
+            (
+                AgentRunRefusal::ProviderNotUsable(ChoiceRefusal::Private),
+                StatusCode::CONFLICT,
+                "provider_not_usable",
+            ),
+            (
+                AgentRunRefusal::ModelNotAvailable("gpt-6.1-sol".into()),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "model_not_available",
             ),
         ];
         for (refusal, expected, code) in cases {

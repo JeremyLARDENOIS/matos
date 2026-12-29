@@ -179,6 +179,45 @@ check "its first lines travel in the marker" \
   '{"type":"matos","event":"quality","lint":"failed","excerpt":"warning: unused \"x\"\nsecond line"}' \
   "$(guard_quality_marker)"
 
+MATOS_LINT_COMMAND='echo "custom \"lint\""; exit 3'
+guard_lint 2>/dev/null
+check "a lint command replaces the autodetected linter" failed "$quality_status"
+check "its output is the excerpt" '{"type":"matos","event":"quality","lint":"failed","excerpt":"custom \"lint\""}' "$(guard_quality_marker)"
+MATOS_LINT_COMMAND='true'
+guard_lint 2>/dev/null
+check "a passing lint command is reported as passed" passed "$quality_status"
+unset MATOS_LINT_COMMAND
+
+test_status=x
+guard_test
+check "without a test command the tests are not run" not_run "$test_status"
+check "the marker then has no test field" '{"type":"matos","event":"quality","lint":"passed"}' "$(guard_quality_marker)"
+MATOS_TEST_COMMAND='echo ok'
+guard_test 2>/dev/null
+check "a passing test command is reported as passed" passed "$test_status"
+check "the marker carries the test status" '{"type":"matos","event":"quality","lint":"passed","test":"passed"}' "$(guard_quality_marker)"
+MATOS_TEST_COMMAND='echo "2 failed"; exit 1'
+guard_test 2>/dev/null
+check "a failing test command is reported as failed" failed "$test_status"
+check "the marker carries the test excerpt" '{"type":"matos","event":"quality","lint":"passed","test":"failed","test_excerpt":"2 failed"}' "$(guard_quality_marker)"
+unset MATOS_TEST_COMMAND
+
+guard_setup
+check "without a setup command it is not run" not_run "$setup_status"
+check "without a setup command the prompt has no commands" "" "$(guard_commands_prompt)"
+MATOS_SETUP_COMMAND='echo installing; exit 2'
+guard_setup 2>/dev/null
+check "a failing setup is reported as failed" failed "$setup_status"
+check "its marker carries the excerpt" '{"type":"matos","event":"setup","status":"failed","excerpt":"installing"}' "$(guard_setup_marker)"
+MATOS_SETUP_COMMAND='true'
+MATOS_TEST_COMMAND='make test'
+guard_setup 2>/dev/null
+check "a passing setup has a marker without excerpt" '{"type":"matos","event":"setup","status":"passed"}' "$(guard_setup_marker)"
+prompt="$(guard_commands_prompt)"
+check "the prompt lists the test command" 1 "$(printf '%s\n' "$prompt" | grep -c 'test: `make test`')"
+check "the prompt says the setup ran" 1 "$(printf '%s\n' "$prompt" | grep -c 'setup command already ran and passed')"
+unset MATOS_SETUP_COMMAND MATOS_TEST_COMMAND
+
 if [ "$failures" -gt 0 ]; then
   echo "$failures failure(s)"
   exit 1

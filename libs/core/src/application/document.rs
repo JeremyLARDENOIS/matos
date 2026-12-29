@@ -1,4 +1,4 @@
-use matos_common::CoreError;
+use matos_common::{CoreError, OrganizationId};
 use matos_macros::transactional;
 
 use super::MatosUseCase;
@@ -11,7 +11,7 @@ use crate::{
         },
         provider::{ModelRef, ModelTarget, ProviderAccess, ProviderKind, service::ProviderService},
     },
-    infrastructure::provider::postgres::PgProviderRepository,
+    infrastructure::provider::postgres::PgProviderKeyRepository,
 };
 
 #[derive(Debug, Clone)]
@@ -33,6 +33,7 @@ impl MatosUseCase {
             ModelTarget {
                 model,
                 access: Some(access),
+                ..
             } if access.kind == ProviderKind::Mistral => {
                 Ok(PreparedDocumentReading { model, access })
             }
@@ -73,9 +74,28 @@ impl MatosUseCase {
         })
     }
 
+    pub(super) async fn reader_for_run(
+        &self,
+        organization_id: OrganizationId,
+        initiated_by: Option<&str>,
+    ) -> Result<Option<PreparedDocumentReading>, CoreError> {
+        let Some(model) = self
+            .model_assignments_for(organization_id)
+            .await?
+            .and_then(|assignments| assignments.reader)
+            .filter(|model| model.provider == ProviderKind::Mistral)
+        else {
+            return Ok(None);
+        };
+        let ModelTarget { model, access, .. } = self
+            .model_target(organization_id, initiated_by, model)
+            .await?;
+        Ok(access.map(|access| PreparedDocumentReading { model, access }))
+    }
+
     #[transactional(model_assignment, authz)]
     async fn reader_target(&self, subject: Subject) -> Result<Option<ModelTarget>, CoreError> {
-        let provider_repository = PgProviderRepository::new(&tx, self.secrets.as_deref());
+        let provider_repository = PgProviderKeyRepository::new(&tx, self.secrets.as_deref());
         ProviderService::new(provider_repository, model_assignment_repository, authz)
             .reader_target(subject)
             .await

@@ -35,11 +35,13 @@ impl<C> Clone for ProvidersState<C> {
     }
 }
 
-/// Providers' catalogs per organization, kept for `ttl` so the console does
-/// not call every provider on each page view. Process-local.
+type Viewer = (OrganizationId, String);
+
+/// Providers' catalogs per member, whose own keys count too, kept for `ttl` so
+/// the console does not call every provider on each page view. Process-local.
 pub struct CatalogCache {
     ttl: Duration,
-    entries: Mutex<HashMap<OrganizationId, (Instant, ModelListing)>>,
+    entries: Mutex<HashMap<Viewer, (Instant, ModelListing)>>,
 }
 
 impl CatalogCache {
@@ -50,26 +52,32 @@ impl CatalogCache {
         }
     }
 
-    pub fn get(&self, organization_id: OrganizationId, now: Instant) -> Option<ModelListing> {
+    pub fn get(&self, viewer: &Viewer, now: Instant) -> Option<ModelListing> {
         let entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
         entries
-            .get(&organization_id)
+            .get(viewer)
             .filter(|(stored_at, _)| now.saturating_duration_since(*stored_at) < self.ttl)
             .map(|(_, listing)| listing.clone())
     }
 
-    pub fn put(&self, organization_id: OrganizationId, listing: ModelListing, now: Instant) {
-        self.entries
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(organization_id, (now, listing));
+    pub fn put(&self, viewer: Viewer, listing: ModelListing, now: Instant) {
+        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        entries.retain(|_, (stored_at, _)| now.saturating_duration_since(*stored_at) < self.ttl);
+        entries.insert(viewer, (now, listing));
     }
 
     pub fn invalidate(&self, organization_id: OrganizationId) {
         self.entries
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(&organization_id);
+            .retain(|(organization, _), _| *organization != organization_id);
+    }
+
+    pub fn invalidate_member(&self, viewer: &Viewer) {
+        self.entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(viewer);
     }
 }
 
@@ -77,29 +85,52 @@ impl CatalogCache {
 mod tests {
     use super::*;
 
-    #[test]
-    fn an_entry_lives_for_the_ttl_and_only_for_its_organization() {
-        let cache = CatalogCache::new(Duration::from_secs(600));
-        let (acme, other) = (OrganizationId::new(), OrganizationId::new());
-        let start = Instant::now();
-        cache.put(acme, ModelListing::default(), start);
-
-        assert!(cache.get(acme, start + Duration::from_secs(599)).is_some());
-        assert!(cache.get(acme, start + Duration::from_secs(600)).is_none());
-        assert!(cache.get(other, start).is_none());
+    fn viewer(organization_id: OrganizationId, subject: &str) -> Viewer {
+        (organization_id, subject.to_owned())
     }
 
     #[test]
-    fn invalidating_drops_only_that_organization() {
+    fn an_entry_lives_for_the_ttl_and_only_for_its_viewer() {
+        let cache = CatalogCache::new(Duration::from_secs(600));
+        let (acme, other) = (OrganizationId::new(), OrganizationId::new());
+        let start = Instant::now();
+        let alice = viewer(acme, "alice");
+        cache.put(alice.clone(), ModelListing::default(), start);
+
+        assert!(
+            cache
+                .get(&alice, start + Duration::from_secs(599))
+                .is_some()
+        );
+        assert!(
+            cache
+                .get(&alice, start + Duration::from_secs(600))
+                .is_none()
+        );
+        assert!(cache.get(&viewer(acme, "bob"), start).is_none());
+        assert!(cache.get(&viewer(other, "alice"), start).is_none());
+    }
+
+    #[test]
+    fn invalidating_drops_an_organization_or_one_member() {
         let cache = CatalogCache::new(Duration::from_secs(600));
         let (acme, other) = (OrganizationId::new(), OrganizationId::new());
         let now = Instant::now();
-        cache.put(acme, ModelListing::default(), now);
-        cache.put(other, ModelListing::default(), now);
+        let (alice, bob, carol) = (
+            viewer(acme, "alice"),
+            viewer(acme, "bob"),
+            viewer(other, "carol"),
+        );
+        for member in [&alice, &bob, &carol] {
+            cache.put(member.clone(), ModelListing::default(), now);
+        }
+
+        cache.invalidate_member(&alice);
+        assert!(cache.get(&alice, now).is_none());
+        assert!(cache.get(&bob, now).is_some());
 
         cache.invalidate(acme);
-
-        assert!(cache.get(acme, now).is_none());
-        assert!(cache.get(other, now).is_some());
+        assert!(cache.get(&bob, now).is_none());
+        assert!(cache.get(&carol, now).is_some());
     }
 }

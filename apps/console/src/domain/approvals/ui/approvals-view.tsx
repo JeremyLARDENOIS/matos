@@ -1,65 +1,98 @@
 import { Link } from '@tanstack/react-router'
-import { Shield } from 'lucide-react'
+import { History, Shield } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { EmptyState } from '#/components/layout/empty-state'
 import { InlineAlert } from '#/components/layout/inline-alert'
 import { Page } from '#/components/layout/page'
 import { PageHeader } from '#/components/layout/page-header'
+import { SectionTitle } from '#/components/layout/section-title'
 import { Button } from '#/components/ui/button'
-import {
-	APPROVAL_TABS,
-	type Approval,
-	type ApprovalStatus,
-	type Decision,
-	type DecisionOutcome,
+import type {
+	Approval,
+	Decision,
+	DecisionOutcome,
 } from '#/domain/approvals/model'
 import { ApprovalCard } from '#/domain/approvals/ui/approval-card'
-import { Panel, PanelEmpty } from '#/domain/audit/ui/rows'
+import type { Authorization } from '#/domain/approvals/ui/authorize-dialog'
+import { DecidedList } from '#/domain/approvals/ui/decided-list'
 import { taskPathId } from '#/domain/tasks/task-ids'
-import { cn } from '#/lib/utils'
 
-interface Props {
-	status: ApprovalStatus
+export interface Requester {
+	name: string
+	hue: number
+}
+
+export interface ListState {
 	approvals: ReadonlyArray<Approval>
-	pendingCount: number
 	loading: boolean
 	error: boolean
+	onRetry: () => void
+}
+
+interface Props {
+	pending: ListState
+	decided: ListState
 	outcome: DecisionOutcome | null
 	decideError: string | null
 	busyId: string | null
-	requesterName: (agentId: string | null | undefined) => string | null
-	onStatusChange: (status: ApprovalStatus) => void
-	onRetry: () => void
+	requester: (agentId: string | null | undefined) => Requester | null
 	onDecide: (id: string, decision: Decision, note: string) => void
+	onApproveAndAuthorize: (
+		approval: Approval,
+		note: string,
+		authorization: Authorization,
+	) => void
+	envelopes: ReactNode
 }
 
-const EMPTY: Record<ApprovalStatus, string> = {
-	pending: 'Aucune approbation en attente',
-	approved: 'Aucune approbation accordée',
-	rejected: 'Aucune approbation refusée',
-	expired: 'Aucune approbation expirée',
+function ListStatus({
+	state,
+	failure,
+	pendingLabel,
+	children,
+}: {
+	state: ListState
+	failure: string
+	pendingLabel: string
+	children: ReactNode
+}) {
+	if (state.error)
+		return (
+			<div className="grid justify-items-start gap-2">
+				<InlineAlert tone="danger">{failure}</InlineAlert>
+				<Button variant="outline" onClick={state.onRetry}>
+					Réessayer
+				</Button>
+			</div>
+		)
+	if (state.loading)
+		return (
+			<output className="block py-4 text-[14px] text-muted-foreground">
+				{pendingLabel}
+			</output>
+		)
+	return children
 }
 
 export function ApprovalsView({
-	status,
-	approvals,
-	pendingCount,
-	loading,
-	error,
+	pending,
+	decided,
 	outcome,
 	decideError,
 	busyId,
-	requesterName,
-	onStatusChange,
-	onRetry,
+	requester,
 	onDecide,
+	onApproveAndAuthorize,
+	envelopes,
 }: Props) {
 	return (
 		<Page>
 			<PageHeader
 				title="Approbations"
-				description="Décisions demandées par les agents avant d'agir"
+				description="Les actions que la politique réserve à un humain. Ta décision est inscrite au journal d'audit."
 			/>
 			{outcome ? (
-				<InlineAlert tone={outcome.tone} className="mb-3">
+				<InlineAlert tone={outcome.tone} className="mb-4">
 					{outcome.message}
 					{outcome.cardId ? (
 						<>
@@ -76,71 +109,81 @@ export function ApprovalsView({
 				</InlineAlert>
 			) : null}
 			{decideError ? (
-				<InlineAlert tone="danger" className="mb-3">
+				<InlineAlert tone="danger" className="mb-4">
 					{decideError}
 				</InlineAlert>
 			) : null}
-			<nav
-				aria-label="Statut des approbations"
-				className="mb-3.5 flex gap-0.5 overflow-x-auto border-b"
-			>
-				{APPROVAL_TABS.map((tab) => (
-					<button
-						key={tab.status}
-						type="button"
-						aria-pressed={tab.status === status}
-						onClick={() => onStatusChange(tab.status)}
-						className={cn(
-							'-mb-px inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-2.5 py-[7px] font-medium text-muted-foreground hover:text-foreground',
-							'aria-pressed:border-primary aria-pressed:text-foreground',
-							'focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring',
-						)}
+			<div className="flex flex-col gap-11">
+				<section aria-labelledby="approvals-pending">
+					<SectionTitle
+						id="approvals-pending"
+						title="En attente"
+						description={
+							pending.loading || pending.error
+								? undefined
+								: String(pending.approvals.length)
+						}
+					/>
+					<ListStatus
+						state={pending}
+						failure="Impossible de charger les approbations."
+						pendingLabel="Chargement des approbations…"
 					>
-						{tab.label}
-						{tab.status === 'pending' && pendingCount > 0 ? (
-							<span className="figures rounded-lg bg-secondary px-1.5 text-[11px] leading-4 text-foreground">
-								{pendingCount}
-							</span>
-						) : null}
-					</button>
-				))}
-			</nav>
-			{error ? (
-				<div className="grid gap-2">
-					<InlineAlert tone="danger">
-						Impossible de charger les approbations.
-					</InlineAlert>
-					<div>
-						<Button variant="outline" onClick={onRetry}>
-							Réessayer
-						</Button>
-					</div>
-				</div>
-			) : loading ? (
-				<output className="m-0 text-muted-foreground">
-					Chargement des approbations…
-				</output>
-			) : approvals.length === 0 ? (
-				<Panel>
-					<PanelEmpty icon={Shield} title={EMPTY[status]}>
-						{status === 'pending'
-							? "Quand un agent demande une validation avant d'agir (envoi externe, écriture, dépense), elle apparaît ici."
-							: null}
-					</PanelEmpty>
-				</Panel>
-			) : (
-				<div className="grid gap-2.5">
-					{approvals.map((a) => (
-						<ApprovalCard
-							key={a.id}
-							approval={a}
-							requester={requesterName(a.requested_by_agent_id)}
-							busy={busyId === a.id}
-							onDecide={onDecide}
-						/>
-					))}
-				</div>
-			)}
+						{pending.approvals.length === 0 ? (
+							<EmptyState
+								icon={Shield}
+								title="Aucune approbation en attente"
+								description="Quand un agent demande une validation avant d'agir (envoi externe, écriture, dépense), elle apparaît ici."
+							/>
+						) : (
+							<div className="flex flex-col gap-3.5">
+								{pending.approvals.map((a) => {
+									const who = requester(a.requested_by_agent_id)
+									return (
+										<ApprovalCard
+											key={a.id}
+											approval={a}
+											requester={who?.name ?? null}
+											hue={who?.hue}
+											taskLink
+											busy={busyId === a.id}
+											onDecide={onDecide}
+											onApproveAndAuthorize={onApproveAndAuthorize}
+										/>
+									)
+								})}
+							</div>
+						)}
+					</ListStatus>
+				</section>
+				<section aria-labelledby="approvals-decided">
+					<SectionTitle
+						id="approvals-decided"
+						title="Décidées"
+						description="Les 7 derniers jours."
+					/>
+					<ListStatus
+						state={decided}
+						failure="Impossible de charger les décisions."
+						pendingLabel="Chargement des décisions…"
+					>
+						{decided.approvals.length === 0 ? (
+							<EmptyState
+								icon={History}
+								title="Aucune décision ces 7 derniers jours"
+								description="Les demandes approuvées, refusées ou expirées apparaissent ici."
+								className="py-8"
+							/>
+						) : (
+							<DecidedList
+								approvals={decided.approvals}
+								requesterName={(id) => requester(id)?.name ?? null}
+							/>
+						)}
+					</ListStatus>
+				</section>
+				{envelopes}
+			</div>
 		</Page>
 	)
 }

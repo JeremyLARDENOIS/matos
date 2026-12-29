@@ -88,6 +88,14 @@ function renderPage() {
 }
 
 describe('ProjectsPage', () => {
+	it('titles the list section', async () => {
+		mockApi(BASE)
+		renderPage()
+		expect(
+			await screen.findByRole('heading', { level: 2, name: 'Actifs' }),
+		).toBeTruthy()
+	})
+
 	it('lists the projects of the API with progress from the cards', async () => {
 		mockApi(BASE)
 		renderPage()

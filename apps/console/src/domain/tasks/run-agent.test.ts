@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { pullRequestLink, pullRequestLinks } from '#/domain/tasks/pull-request'
+import {
+	cardPullRequest,
+	pullRequestLink,
+	pullRequestLinks,
+} from '#/domain/tasks/pull-request'
 import {
 	canRunAgent,
 	describeRunError,
@@ -35,7 +39,7 @@ describe('initialRunPlan', () => {
 			repository: 'acme/web-admin',
 			baseBranch: '',
 			allowWrites: false,
-			extraRepositories: [],
+			extraRepositories: ['acme/web'],
 		})
 	})
 
@@ -53,10 +57,20 @@ describe('initialRunPlan', () => {
 		})
 		expect(initialRunPlan([], false, '').target).toBe('connectors')
 	})
+
+	it('takes every granted repository a run can hold', () => {
+		const grants = ['o/a', 'o/b', 'o/c', 'o/d', 'o/e']
+		expect(initialRunPlan(grants, false, '').extraRepositories).toEqual(
+			grants.slice(1),
+		)
+		expect(
+			initialRunPlan([...grants, 'o/f'], false, '').extraRepositories,
+		).toEqual([])
+	})
 })
 
 describe('runRequest', () => {
-	const plan = initialRunPlan(GRANTS, false, '')
+	const plan = initialRunPlan(['acme/web'], false, '')
 
 	it('sends the repository and a trimmed base branch only when set', () => {
 		expect(runRequest(plan, 3)).toEqual({
@@ -123,6 +137,15 @@ describe('describeRunError', () => {
 		],
 		[error(409, 'github_not_connected'), 'github', /GitHub n'est pas connecté/],
 		[
+			error(
+				409,
+				'provider_not_usable',
+				"Le fournisseur « Équipe » de l'agent est désactivé.",
+			),
+			'message',
+			/« Équipe » de l'agent est désactivé/,
+		],
+		[
 			error(409, 'conflict', 'github_not_connected'),
 			'github',
 			/GitHub n'est pas connecté/,
@@ -138,17 +161,24 @@ describe('describeRunError', () => {
 			/déjà en cours/,
 		],
 		[
-			error(409, 'no_provider', 'Aucun fournisseur Anthropic'),
+			error(409, 'no_provider', 'no LLM provider is connected'),
 			'no_provider',
-			/Aucun fournisseur Anthropic/,
+			/Aucun fournisseur LLM connecté/,
 		],
 		[
 			error(409, 'agent_identity_not_active'),
 			'message',
 			/identité FerrisKey de l'agent n'est pas encore prête/,
 		],
+		[error(409, 'budget_spent'), 'message', /budget mensuel/],
 		[error(422, 'agent_paused'), 'message', /en pause/],
 		[error(422, 'agent_archived'), 'message', /archivé/],
+		[error(422, 'agent_read_only'), 'message', /lecture seule/],
+		[
+			error(409, 'not_connected', 'connector mestier is not connected'),
+			'not_connected',
+			/Un connecteur de l'agent n'est pas connecté/,
+		],
 		[
 			error(422, 'agent_without_connector'),
 			'agent_repositories',
@@ -166,11 +196,11 @@ describe('describeRunError', () => {
 			error(
 				409,
 				'executor_disabled',
-				'les exécutions sur un dépôt sont désactivées : EXECUTOR_NAMESPACE manquant',
+				'repository runs are disabled: EXECUTOR_NAMESPACE is not set',
 			),
 		)
 		expect(info.message).toBe(
-			'Les exécutions sur un dépôt sont désactivées sur ce serveur : EXECUTOR_NAMESPACE manquant.',
+			'Les exécutions sur un dépôt sont désactivées sur ce serveur : EXECUTOR_NAMESPACE is not set.',
 		)
 	})
 
@@ -251,12 +281,52 @@ describe('runIconStatus', () => {
 		expect(runIconStatus('todo', undefined)).toBe('todo')
 		expect(runIconStatus('todo', { status: 'running' })).toBe('progress')
 		expect(runIconStatus('todo', { status: 'queued' })).toBe('queued')
-		expect(runIconStatus('todo', { status: 'succeeded' })).toBe('done')
+		expect(runIconStatus('done', { status: 'succeeded' })).toBe('done')
+		expect(runIconStatus('progress', { status: 'succeeded' })).toBe('progress')
+		expect(runIconStatus('todo', { status: 'succeeded' })).toBe('todo')
 		expect(runIconStatus('todo', { status: 'failed' })).toBe('failed')
 		expect(runIconStatus('todo', { status: 'cancelled' })).toBe('stopped')
 		expect(runIconStatus('done', { status: 'failed' })).toBe('done')
 		expect(runIconStatus('cancelled', { status: 'succeeded' })).toBe(
 			'cancelled',
 		)
+	})
+})
+
+describe('describeRunError autonomy', () => {
+	it('explains a refused write run for an ask or read_only agent', () => {
+		const info = describeRunError(new ApiRequestError(403, 'forbidden', 'x'), {
+			allowWrites: true,
+		})
+		expect(info.message).toMatch(/autonomie/)
+		expect(info.message).toMatch(/Sur validation/)
+	})
+
+	it('keeps the generic message for a read run', () => {
+		expect(
+			describeRunError(new ApiRequestError(403, 'forbidden', 'x')).message,
+		).toBe("Tu n'as pas le droit d'exécuter cet agent.")
+	})
+})
+
+describe('cardPullRequest', () => {
+	it('is the last pull request an agent or Matos cited, not a member', () => {
+		expect(
+			cardPullRequest([
+				{
+					author_actor: 'agent:dev',
+					body: 'PR https://github.com/acme/web/pull/3',
+				},
+				{
+					author_actor: 'agent:dev',
+					body: 'PR https://github.com/acme/web/pull/4',
+				},
+				{
+					author_actor: null,
+					body: 'vu https://github.com/acme/web/pull/9',
+				},
+			])?.number,
+		).toBe(4)
+		expect(cardPullRequest([{ author_actor: null, body: 'rien' }])).toBeNull()
 	})
 })

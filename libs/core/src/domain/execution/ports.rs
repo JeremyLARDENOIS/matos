@@ -5,6 +5,7 @@ use tokio::sync::mpsc;
 use super::{
     DraftPullRequest, GithubAppCredentials, GithubAppSummary, GithubInstallation, PullRequestUrl,
     RepositoryIssue, RepositoryListing, RepositoryRef, TaskGrant, TaskLine, TaskOutcome, TaskSpec,
+    issue_context::IssueThreads,
 };
 use crate::domain::{agent::SecretToken, github_user::UserTokens};
 
@@ -31,9 +32,10 @@ pub trait TaskRunner: Send + Sync {
     fn delete(&self, run_id: RunId) -> impl Future<Output = Result<(), CoreError>> + Send;
 }
 
-const NO_DEFAULT_BRANCH: &str = "ce dépôt de code ne donne pas la branche par défaut";
-const NO_PULL_REQUEST_UPDATE: &str = "ce dépôt de code ne met pas à jour les pull requests";
-const NO_MEMBER_IDENTITY: &str = "ce dépôt de code ne gère pas l'identité des membres";
+const NO_DEFAULT_BRANCH: &str = "this code host does not give the default branch";
+const NO_PULL_REQUEST_UPDATE: &str = "this code host does not update pull requests";
+const NO_ISSUE_THREADS: &str = "this code host does not give issues with their comments";
+const NO_MEMBER_IDENTITY: &str = "this code host does not handle member identities";
 
 /// The code host the organization connected (GitHub).
 #[cfg_attr(any(test, feature = "mock"), mockall::automock)]
@@ -58,6 +60,16 @@ pub trait CodeHost: Send + Sync {
         repository: &RepositoryRef,
     ) -> impl Future<Output = Result<Vec<RepositoryIssue>, CoreError>> + Send;
 
+    fn issue_threads(
+        &self,
+        _organization_id: OrganizationId,
+        _installation_id: i64,
+        _repository: &RepositoryRef,
+        _limit: usize,
+    ) -> impl Future<Output = Result<IssueThreads, CoreError>> + Send {
+        std::future::ready(Err(CoreError::Invalid(NO_ISSUE_THREADS.into())))
+    }
+
     /// Opens an issue and returns its URL. With `author`, the issue is opened
     /// in that member's name; without, in the App's.
     fn create_issue(
@@ -71,6 +83,20 @@ pub trait CodeHost: Send + Sync {
     ) -> impl Future<Output = Result<String, CoreError>> + Send {
         std::future::ready(Err(CoreError::Invalid(
             "this code host cannot open issues".into(),
+        )))
+    }
+
+    /// Comments an issue or a pull request in the App's name.
+    fn comment_issue(
+        &self,
+        _organization_id: OrganizationId,
+        _installation_id: i64,
+        _repository: &RepositoryRef,
+        _number: u64,
+        _body: &str,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send {
+        std::future::ready(Err(CoreError::Invalid(
+            "this code host cannot comment issues".into(),
         )))
     }
 
@@ -202,6 +228,12 @@ pub trait GithubAppRepository: Send {
         &mut self,
         organization_id: OrganizationId,
     ) -> impl Future<Output = Result<Option<GithubAppSummary>, CoreError>> + Send;
+
+    /// Across organizations: the App's id alone designates it.
+    fn organization_of_app(
+        &mut self,
+        app_id: i64,
+    ) -> impl Future<Output = Result<Option<OrganizationId>, CoreError>> + Send;
 
     fn insert(
         &mut self,

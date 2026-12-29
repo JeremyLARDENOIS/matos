@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT currency, usd_rate::float8 AS \"usd_rate!\", usd_rate_updated_at\n            FROM organizations WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "currency",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "usd_rate!",
+        "type_info": "Float8"
+      },
+      {
+        "ordinal": 2,
+        "name": "usd_rate_updated_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      true
+    ]
+  },
+  "hash": "6b284f4e5186eb9ba1ecbae6b456f4607cbe60835a4a360e57c3b6fd670757a6"
+}

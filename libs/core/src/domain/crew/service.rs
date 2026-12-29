@@ -1,12 +1,13 @@
 use chrono::Utc;
-use matos_common::{AgentId, CoreError};
+use matos_common::{AgentId, CoreError, OrganizationId};
 use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
     AgentConfig, AgentRevision, AgentSnapshot, AgentStatus, CHANGED_MAX_CHARS, ConnectorGrants,
-    CrewAgent, DESCRIPTION_MAX_CHARS, Hue, INSTRUCTIONS_MAX_CHARS, MODEL_MAX_CHARS, ROLE_MAX_CHARS,
-    RepositoryGrants, Skills, Slug, closes_a_loop, ports::CrewRepository,
+    CrewAgent, CrewError, CrewRefusal, DESCRIPTION_MAX_CHARS, Hue, INSTRUCTIONS_MAX_CHARS,
+    MODEL_MAX_CHARS, ROLE_MAX_CHARS, RepositoryGrants, Skills, Slug, closes_a_loop,
+    free_generalist_slug, ports::CrewRepository,
 };
 use crate::domain::{
     authorization::{AccessRequest, Action, ResourceKind, Subject, ports::Authorizer, require},
@@ -142,48 +143,8 @@ where
                 .await?
                 .ok_or_else(unknown_manager)?;
         }
-        let now = Utc::now();
-        let agent = CrewAgent {
-            id: AgentId::new(),
-            organization_id,
-            slug: Slug::try_from(command.slug)?,
-            name: Name::try_from(command.name)?.as_str().to_owned(),
-            role: trimmed(command.role, ROLE_MAX_CHARS, "role")?,
-            description: bounded_text(
-                command.description,
-                DESCRIPTION_MAX_CHARS,
-                "description",
-                true,
-            )?,
-            model: trimmed(command.model, MODEL_MAX_CHARS, "model")?,
-            status: AgentStatus::Idle,
-            hue: Hue::try_from(command.hue)?,
-            reports_to: command.reports_to,
-            archived: false,
-            instructions: bounded_text(
-                command.instructions,
-                INSTRUCTIONS_MAX_CHARS,
-                "instructions",
-                true,
-            )?,
-            connector_grants: ConnectorGrants::try_from(command.connector_grants)?,
-            repository_grants: RepositoryGrants::try_from(command.repository_grants)?,
-            config: AgentConfig::default(),
-            skills: Skills::default(),
-            paused: false,
-            revision: 1,
-            created_by: subject.id,
-            created_at: now,
-            updated_at: now,
-        };
-        self.agents.insert(&agent).await?;
-        self.agents
-            .insert_revision(&revision_of(
-                &agent,
-                CREATED.to_owned(),
-                agent.created_by.clone(),
-            ))
-            .await?;
+        let agent = new_agent(organization_id, subject.id, command)?;
+        store_new(&mut self.agents, &agent, CREATED).await?;
         Ok(agent)
     }
 
@@ -192,7 +153,7 @@ where
         subject: Subject,
         id: AgentId,
         command: UpdateAgent,
-    ) -> Result<CrewAgent, CoreError> {
+    ) -> Result<CrewAgent, CrewError> {
         let organization_id = subject.organization_id;
         let author = subject.id.clone();
         self.require(subject, Action::AgentManage, Some(id)).await?;
@@ -202,9 +163,12 @@ where
             .await?
             .ok_or(CoreError::NotFound)?;
         if command.changes_nothing() {
-            return Err(CoreError::Invalid(
-                "nothing to update: give at least one field".into(),
-            ));
+            return Err(
+                CoreError::Invalid("nothing to update: give at least one field".into()).into(),
+            );
+        }
+        if agent.generalist && command.archived == Some(true) {
+            return Err(CrewRefusal::GeneralistRequired.into());
         }
         if let Some(slug) = command.slug {
             agent.slug = Slug::try_from(slug)?;
@@ -259,12 +223,13 @@ where
             Change::Set(manager) => {
                 let all = self.agents.list(organization_id, None).await?;
                 if !all.iter().any(|candidate| candidate.id == manager) {
-                    return Err(unknown_manager());
+                    return Err(unknown_manager().into());
                 }
                 if closes_a_loop(&all, id, manager) {
                     return Err(CoreError::Invalid(
                         "an agent cannot report to itself or to one of its own reports".into(),
-                    ));
+                    )
+                    .into());
                 }
                 agent.reports_to = Some(manager);
             }
@@ -382,6 +347,110 @@ where
 }
 
 const CREATED: &str = "Création";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnsuredGeneralist {
+    pub agent: CrewAgent,
+    pub created: bool,
+}
+
+/// The organization's Généraliste, created with its first revision when it
+/// has none. Running it twice, or concurrently, leaves a single one.
+pub async fn ensure_generalist<R: CrewRepository>(
+    agents: &mut R,
+    organization_id: OrganizationId,
+    author: &str,
+) -> Result<EnsuredGeneralist, CoreError> {
+    if let Some(agent) = agents.find_generalist(organization_id).await? {
+        return Ok(EnsuredGeneralist {
+            agent,
+            created: false,
+        });
+    }
+    let taken = agents.list(organization_id, None).await?;
+    let agent = CrewAgent::generalist(
+        organization_id,
+        free_generalist_slug(&taken)?,
+        author.to_owned(),
+        Utc::now(),
+    );
+    if !agents.insert_generalist(&agent).await? {
+        let agent = agents
+            .find_generalist(organization_id)
+            .await?
+            .ok_or_else(|| {
+                CoreError::Conflict("the Généraliste could not be created, retry".into())
+            })?;
+        return Ok(EnsuredGeneralist {
+            agent,
+            created: false,
+        });
+    }
+    agents
+        .insert_revision(&revision_of(&agent, CREATED.to_owned(), author.to_owned()))
+        .await?;
+    Ok(EnsuredGeneralist {
+        agent,
+        created: true,
+    })
+}
+
+pub(super) fn new_agent(
+    organization_id: OrganizationId,
+    author: String,
+    command: CreateAgent,
+) -> Result<CrewAgent, CoreError> {
+    let now = Utc::now();
+    Ok(CrewAgent {
+        id: AgentId::new(),
+        organization_id,
+        slug: Slug::try_from(command.slug)?,
+        name: Name::try_from(command.name)?.as_str().to_owned(),
+        role: trimmed(command.role, ROLE_MAX_CHARS, "role")?,
+        description: bounded_text(
+            command.description,
+            DESCRIPTION_MAX_CHARS,
+            "description",
+            true,
+        )?,
+        model: trimmed(command.model, MODEL_MAX_CHARS, "model")?,
+        status: AgentStatus::Idle,
+        hue: Hue::try_from(command.hue)?,
+        reports_to: command.reports_to,
+        archived: false,
+        instructions: bounded_text(
+            command.instructions,
+            INSTRUCTIONS_MAX_CHARS,
+            "instructions",
+            true,
+        )?,
+        connector_grants: ConnectorGrants::try_from(command.connector_grants)?,
+        repository_grants: RepositoryGrants::try_from(command.repository_grants)?,
+        config: AgentConfig::default(),
+        skills: Skills::default(),
+        paused: false,
+        generalist: false,
+        revision: 1,
+        created_by: author,
+        created_at: now,
+        updated_at: now,
+    })
+}
+
+pub(super) async fn store_new<R: CrewRepository>(
+    agents: &mut R,
+    agent: &CrewAgent,
+    changed: &str,
+) -> Result<(), CoreError> {
+    agents.insert(agent).await?;
+    agents
+        .insert_revision(&revision_of(
+            agent,
+            changed.to_owned(),
+            agent.created_by.clone(),
+        ))
+        .await
+}
 
 fn revision_of(agent: &CrewAgent, changed: String, author: String) -> AgentRevision {
     AgentRevision {
@@ -565,7 +634,7 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(matches!(error, CoreError::Invalid(_)));
+        assert!(matches!(error, CrewError::Core(CoreError::Invalid(_))));
     }
 
     #[tokio::test]
@@ -622,7 +691,7 @@ mod tests {
                 )
                 .await
                 .unwrap_err();
-            assert!(matches!(error, CoreError::Invalid(_)));
+            assert!(matches!(error, CrewError::Core(CoreError::Invalid(_))));
         }
 
         let updated = CrewService::new(holding(vec![boss.clone(), lead.clone()]), &authorizer)
@@ -650,7 +719,7 @@ mod tests {
             .update(human(organization_id), dev.id, UpdateAgent::default())
             .await
             .unwrap_err();
-        assert!(matches!(error, CoreError::Invalid(_)));
+        assert!(matches!(error, CrewError::Core(CoreError::Invalid(_))));
 
         let error = CrewService::new(holding(vec![]), &authorizer)
             .get(human(organization_id), AgentId::new())
@@ -674,5 +743,157 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(error, CoreError::Forbidden { .. }));
+    }
+
+    fn generalist_of(organization_id: OrganizationId) -> CrewAgent {
+        CrewAgent::generalist(
+            organization_id,
+            Slug::try_from(crate::domain::crew::GENERALIST_SLUG.to_owned()).unwrap(),
+            "Matos".into(),
+            Utc::now(),
+        )
+    }
+
+    #[tokio::test]
+    async fn the_generalist_cannot_be_archived() {
+        let organization_id = OrganizationId::new();
+        let generalist = generalist_of(organization_id);
+        let authorizer = allow();
+        let mut repository = MockCrewRepository::new();
+        let found = generalist.clone();
+        repository.expect_find().returning(move |_, _| {
+            let found = found.clone();
+            Box::pin(async move { Ok(Some(found)) })
+        });
+        repository.expect_update().never();
+
+        let error = CrewService::new(repository, &authorizer)
+            .update(
+                human(organization_id),
+                generalist.id,
+                UpdateAgent {
+                    archived: Some(true),
+                    ..UpdateAgent::default()
+                },
+            )
+            .await
+            .unwrap_err();
+
+        assert!(matches!(
+            error,
+            CrewError::Refused(CrewRefusal::GeneralistRequired)
+        ));
+    }
+
+    #[tokio::test]
+    async fn the_generalist_can_be_paused_and_edited() {
+        let organization_id = OrganizationId::new();
+        let generalist = generalist_of(organization_id);
+        let authorizer = allow();
+
+        let updated = CrewService::new(holding(vec![generalist.clone()]), &authorizer)
+            .update(
+                human(organization_id),
+                generalist.id,
+                UpdateAgent {
+                    paused: Some(true),
+                    archived: Some(false),
+                    instructions: Some("Tu réponds en anglais.".into()),
+                    model: Some("gpt-6.1-sol".into()),
+                    ..UpdateAgent::default()
+                },
+            )
+            .await
+            .unwrap();
+
+        assert!(updated.paused);
+        assert!(updated.generalist);
+        assert!(!updated.archived);
+        assert_eq!(updated.model, "gpt-6.1-sol");
+    }
+
+    #[tokio::test]
+    async fn an_organization_without_a_generalist_gets_one_with_its_first_revision() {
+        let organization_id = OrganizationId::new();
+        let mut repository = MockCrewRepository::new();
+        repository
+            .expect_find_generalist()
+            .times(1)
+            .returning(|_| Box::pin(async { Ok(None) }));
+        let dev = agent(organization_id, "generaliste");
+        repository.expect_list().returning(move |_, _| {
+            let all = vec![dev.clone()];
+            Box::pin(async move { Ok(all) })
+        });
+        repository
+            .expect_insert_generalist()
+            .times(1)
+            .withf(|agent| agent.generalist && agent.slug.as_str() == "generaliste-2")
+            .returning(|_| Box::pin(async { Ok(true) }));
+        repository
+            .expect_insert_revision()
+            .times(1)
+            .withf(|revision| revision.revision == 1 && revision.author == "Matos")
+            .returning(|_| Box::pin(async { Ok(()) }));
+
+        let ensured = ensure_generalist(&mut repository, organization_id, "Matos")
+            .await
+            .unwrap();
+
+        assert!(ensured.created);
+        assert_eq!(ensured.agent.name, "Généraliste");
+        assert_eq!(ensured.agent.organization_id, organization_id);
+        assert!(ensured.agent.repository_grants.as_slice().is_empty());
+        assert!(ensured.agent.connector_grants.as_slice().is_empty());
+        assert!(!ensured.agent.paused && !ensured.agent.archived);
+    }
+
+    #[tokio::test]
+    async fn an_existing_generalist_is_returned_unchanged() {
+        let organization_id = OrganizationId::new();
+        let existing = generalist_of(organization_id);
+        let mut repository = MockCrewRepository::new();
+        let found = existing.clone();
+        repository.expect_find_generalist().returning(move |_| {
+            let found = found.clone();
+            Box::pin(async move { Ok(Some(found)) })
+        });
+        repository.expect_insert_generalist().never();
+        repository.expect_insert_revision().never();
+
+        let ensured = ensure_generalist(&mut repository, organization_id, "Matos")
+            .await
+            .unwrap();
+
+        assert!(!ensured.created);
+        assert_eq!(ensured.agent, existing);
+    }
+
+    #[tokio::test]
+    async fn a_generalist_created_meanwhile_wins_and_no_revision_is_written() {
+        let organization_id = OrganizationId::new();
+        let winner = generalist_of(organization_id);
+        let mut repository = MockCrewRepository::new();
+        let mut seen = 0;
+        let found = winner.clone();
+        repository.expect_find_generalist().returning(move |_| {
+            seen += 1;
+            let found = (seen > 1).then(|| found.clone());
+            Box::pin(async move { Ok(found) })
+        });
+        repository
+            .expect_list()
+            .returning(|_, _| Box::pin(async { Ok(Vec::new()) }));
+        repository
+            .expect_insert_generalist()
+            .returning(|_| Box::pin(async { Ok(false) }));
+        repository.expect_insert_revision().never();
+
+        let ensured = ensure_generalist(&mut repository, organization_id, "Matos")
+            .await
+            .unwrap();
+
+        assert!(!ensured.created);
+        assert_eq!(ensured.agent.id, winner.id);
     }
 }

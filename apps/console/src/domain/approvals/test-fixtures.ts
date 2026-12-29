@@ -15,6 +15,8 @@ export function approval(id: string, extra: Partial<Approval> = {}): Approval {
 		decision_note: null,
 		created_at: '2026-11-18T09:00:00Z',
 		resumed_run_id: null,
+		expires_at: '2099-01-01T00:00:00Z',
+		on_approve: 'resume_run',
 		...extra,
 	}
 }

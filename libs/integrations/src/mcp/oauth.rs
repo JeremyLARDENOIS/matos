@@ -12,7 +12,7 @@ use super::{McpHttp, refusal};
 use crate::guard::{self, Answer};
 
 const DOCUMENT_MAX_BYTES: usize = 256 * 1024;
-const RECONNECT: &str = "la connexion a expiré, reconnectez-vous";
+const RECONNECT: &str = "the connection expired, reconnect";
 const PROTOCOL_VERSION: &str = "2025-06-18";
 const CLIENT_NAME: &str = "Matos";
 const MAX_SCOPES: usize = 100;
@@ -96,7 +96,7 @@ impl McpHttp {
             }
         }
         Err(CoreError::Invalid(
-            "ce serveur MCP n'annonce pas de serveur d'autorisation OAuth".into(),
+            "this MCP server does not advertise an authorization server OAuth".into(),
         ))
     }
 
@@ -138,13 +138,13 @@ impl McpHttp {
                     CoreError::Conflict(RECONNECT.into())
                 }
                 TokenFailure::Refused(Some(code)) => CoreError::Invalid(format!(
-                    "le serveur d'autorisation a refusé la demande ({code})"
+                    "the authorization server refused the request ({code})"
                 )),
                 TokenFailure::Refused(None) => {
-                    CoreError::Invalid("le serveur d'autorisation a refusé la demande".into())
+                    CoreError::Invalid("the authorization server refused the request".into())
                 }
                 TokenFailure::Unreadable => {
-                    CoreError::Invalid("la réponse du serveur d'autorisation est illisible".into())
+                    CoreError::Invalid("the authorization server response is unreadable".into())
                 }
             }
         })
@@ -373,7 +373,7 @@ fn parse_protected_resource(
         .and_then(|servers| servers.first())
         .and_then(Value::as_str)
         .ok_or_else(|| {
-            CoreError::Invalid("ce serveur MCP n'annonce pas de serveur d'autorisation".into())
+            CoreError::Invalid("this MCP server does not advertise an authorization server".into())
         })?;
     let scopes = document["scopes_supported"]
         .as_array()

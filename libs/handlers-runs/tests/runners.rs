@@ -131,6 +131,8 @@ async fn fixture_with(runners: Option<Arc<Runners>>) -> Option<Fixture> {
             display_name: None,
             actor: None,
             roles: vec![],
+            scopes: vec![],
+            expires_at: None,
         },
         organization: organization.clone(),
         token: SecretToken::new("user-token"),
@@ -184,7 +186,10 @@ impl Fixture {
         let agent = self
             .usecase
             .create_crew_agent(
-                self.member(),
+                Subject {
+                    is_admin: true,
+                    ..self.member()
+                },
                 CreateAgent {
                     slug: unique("dev"),
                     name: "Dev".into(),

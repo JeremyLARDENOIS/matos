@@ -29,23 +29,9 @@ import { AgentChip } from '#/domain/tasks/ui/agent-chip'
 import { Sev } from '#/domain/tasks/ui/sev'
 import { useCopyToClipboard } from '#/hooks/use-copy-to-clipboard'
 import { shortName } from '#/lib/agent-name'
+import { downloadText } from '#/lib/download-text'
+import { formatDateTimeLong } from '#/lib/format'
 import { cn } from '#/lib/utils'
-
-const DATE = new Intl.DateTimeFormat('fr-FR', {
-	dateStyle: 'long',
-	timeStyle: 'short',
-})
-
-function downloadText(content: string, filename: string, type: string) {
-	const url = URL.createObjectURL(new Blob([content], { type }))
-	const anchor = document.createElement('a')
-	anchor.href = url
-	anchor.download = filename
-	document.body.append(anchor)
-	anchor.click()
-	anchor.remove()
-	setTimeout(() => URL.revokeObjectURL(url), 0)
-}
 
 /** Titre du sommaire actuellement en haut de la zone de lecture. */
 function useActiveHeading(entries: ReadonlyArray<TocEntry>) {
@@ -212,7 +198,7 @@ function ArtifactView({ artifact }: { artifact: ArtifactDetail }) {
 						<Link
 							to="/tasks/$taskId"
 							params={{ taskId: artifact.card_id }}
-							className="min-w-0 truncate text-primary hover:underline"
+							className="min-w-0 truncate text-primary-ink hover:underline"
 						>
 							{artifact.card_title ?? 'Voir la tâche'}
 						</Link>
@@ -224,7 +210,9 @@ function ArtifactView({ artifact }: { artifact: ArtifactDetail }) {
 				<time
 					dateTime={artifact.updated_at}
 					title={
-						Number.isNaN(updated.getTime()) ? undefined : DATE.format(updated)
+						Number.isNaN(updated.getTime())
+							? undefined
+							: formatDateTimeLong(updated)
 					}
 				>
 					Mis à jour {relativeAge(artifact.updated_at)}

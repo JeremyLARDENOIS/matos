@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE approval_envelopes\n            SET revoked_at = $3, revoked_by = $4\n            WHERE organization_id = $1 AND id = $2 AND revoked_at IS NULL\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ceee1f78157a2d43f7e1ca9627ccc6156a4d0a40555fee72692761312a6e4f7a"
+}

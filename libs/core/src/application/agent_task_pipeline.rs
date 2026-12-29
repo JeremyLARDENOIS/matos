@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
-use matos_common::{CardId, CoreError, RunId};
+use matos_common::{CardId, CoreError, RunId, UnavailableReason};
 use matos_events::run::RunStarted;
 use matos_macros::transactional;
 use serde_json::{Value, json};
@@ -11,28 +11,33 @@ use tracing::Instrument;
 use super::{
     MatosUseCase,
     agent_run::{AgentTaskSource, TaskStage},
+    agent_task_trail::{Answered, Trail},
     delegate_tool::{DELEGATE_TOOL, delegate_spec, team_prompt},
+    document_tool::{DocumentShelf, Documents, READ_DOCUMENT_TOOL, read_document_spec},
     execute_pipeline::{CANCEL_POLL_EVERY, defang_mentions},
     execute_stream::truncate_chars,
     intervene_pipeline::{
         carried_calls, fenced, format_cost, is_interruption, output_of, reason_of,
     },
-    pipeline::{claim_decision, new_step},
+    page_tool::{Pages, READ_PAGE_TOOL, read_page_spec, web_prompt},
+    pipeline::{CallSize, Failover, Hold, claim_decision, new_step},
 };
 use crate::domain::{
     agent::Usage,
     agent_task::{
         AGENT_TASK_DEADLINE, AgentTask, actor_of, agent_task_limits,
+        model_choice::{ServedChoice, for_run},
         ports::TaskRuntime,
         tools::{ExposedTool, expose, redacted_arguments},
     },
-    approval::{Approval, ApprovedCall},
+    approval::{Approval, ApprovedCall, service::EnvelopedCall},
     artifact::{Artifact, ReportOrigin},
-    attachment::Attachment,
+    attachment::{Attachment, ports::FileReaders},
     authorization::{Decision, Subject},
+    budget::prices::PriceBook,
     card::{Card, CardComment},
     conversation::{ToolRecord, turn::ToolSpec},
-    crew::CrewAgent,
+    crew::{Autonomy, CrewAgent},
     event::ports::EventEmitter,
     execution::ports::CodeHost,
     integration::intervention::{
@@ -42,14 +47,19 @@ use crate::domain::{
         McpConnector,
         ports::{McpGateway, McpOAuth},
     },
-    provider::{AgentRole, ModelAssignments, ModelTarget, ProviderAccess, ProviderKind},
+    provider::{
+        AgentRole, KeyQuery, KeyRefusal, KeyUse, ModelAssignments, ModelTarget, ProviderKey,
+        ProviderKind, TOKEN_ONLY_MESSAGE,
+    },
     run::{
         Run, RunStatus, RunSubject, StepKind,
+        failover::KeyTrail,
         ports::{RunRepository, StepRepository},
         step::{Step, StepStatus},
     },
     skill::{PROMPT_SKILLS_MAX_CHARS, skills_prompt},
-    user_provider::{NO_PROVIDER_MESSAGE, UserProviderSummary, choose_model},
+    user_provider::{NO_PROVIDER_MESSAGE, choose_model},
+    web::ports::PageReader,
 };
 
 const AGENT_TASK_SEQ: i32 = 0;
@@ -61,11 +71,12 @@ const REPORT_MAX_CHARS: usize = 6_000;
 const FILE_NAME_MAX_CHARS: usize = 200;
 const REASON_MAX_CHARS: usize = 1_000;
 const INTERRUPTED_REASON: &str = "interrompue après des écritures possibles, relancez-la";
-const MISSING_TASK: &str = "exécution d'agent introuvable";
+const MISSING_TASK: &str = "agent run not found";
 const UNKNOWN_REASON: &str = "raison inconnue";
 const MODEL_ERROR: &str = "model error";
 const INTERNAL_ANSWER: &str = "internal error, the call was not completed";
 const WRITE_REFUSED: &str = "Refused: this tool changes data and the person who started this run did not allow writes. Do not retry it; say in your answer what you would have changed.";
+const READ_ONLY_REFUSED: &str = "Refused: this tool changes data and an administrator limited this agent to reading. Do not retry it; say in your answer what you would have changed.";
 const APPROVAL_REQUESTED: &str = "Refused for now: this tool changes data and the person who started this run did not allow writes. An approval request with this call was sent to the team; do not retry it, say in your answer what you would have changed and that it awaits approval.";
 
 const GUARDRAILS: &str = "\
@@ -82,15 +93,21 @@ pub struct AgentTaskConfig {
     pub default_models: ModelAssignments,
     pub deadline: Duration,
     pub console_url: Option<String>,
+    pub prices: PriceBook,
 }
 
 impl AgentTaskConfig {
-    pub fn new(default_models: ModelAssignments, console_url: Option<String>) -> Self {
+    pub fn new(
+        default_models: ModelAssignments,
+        console_url: Option<String>,
+        prices: PriceBook,
+    ) -> Self {
         Self {
             stale_after: AGENT_TASK_DEADLINE + Duration::from_secs(5 * 60),
             default_models,
             deadline: AGENT_TASK_DEADLINE,
             console_url,
+            prices,
         }
     }
 }
@@ -149,27 +166,52 @@ impl MatosUseCase {
     }
 }
 
-pub struct AgentTaskPipeline<R, O, G, H> {
+pub struct AgentReaders<D, W> {
+    pub files: D,
+    pub pages: W,
+}
+
+pub struct AgentTaskPipeline<R, O, G, H, D, W> {
     usecase: MatosUseCase,
     runtime: R,
     oauth: O,
     gateway: G,
     host: Option<H>,
+    readers: AgentReaders<D, W>,
     config: AgentTaskConfig,
+}
+
+fn outage(provider: &str, reason: UnavailableReason, has_fallback: bool) -> String {
+    let reason = match reason {
+        UnavailableReason::RateLimited => "quota atteint",
+        UnavailableReason::Overloaded => "service surchargé",
+        UnavailableReason::Unauthorized => "clé refusée",
+        UnavailableReason::Upstream => "erreur du service",
+    };
+    let fallback = if has_fallback {
+        "Le modèle de repli n'a pas répondu non plus."
+    } else {
+        "L'agent n'a pas de modèle de repli."
+    };
+    format!("Le fournisseur « {provider} » n'a pas répondu ({reason}). {fallback}")
 }
 
 struct Prepared {
     source: AgentTaskSource,
     tools: Vec<ExposedTool>,
     reports: Vec<CrewAgent>,
+    provider: Option<String>,
     target: ModelTarget,
+    alternates: Vec<ModelTarget>,
     files: Vec<Attachment>,
     attachments: Vec<ModelAttachment>,
+    shelf: DocumentShelf,
 }
 
 enum TaskEnd {
     Finished(Result<(), String>),
     Cancelled,
+    Paused,
 }
 
 struct Finished {
@@ -179,6 +221,7 @@ struct Finished {
     stopped: Option<String>,
     usage: Usage,
     cost_micros: i64,
+    price_estimated: bool,
 }
 
 impl Finished {
@@ -190,6 +233,7 @@ impl Finished {
             stopped: None,
             usage: Usage::default(),
             cost_micros: 0,
+            price_estimated: false,
         }
     }
 
@@ -205,6 +249,7 @@ impl Finished {
             stopped: report.stopped,
             usage: report.usage,
             cost_micros: report.cost_micros,
+            price_estimated: report.price_estimated,
         }
     }
 }
@@ -217,13 +262,16 @@ struct Outcome<'a> {
     agent_slug: Option<&'a str>,
 }
 
-impl<R: TaskRuntime, O: McpOAuth, G: McpGateway, H: CodeHost> AgentTaskPipeline<R, O, G, H> {
+impl<R: TaskRuntime, O: McpOAuth, G: McpGateway, H: CodeHost, D: FileReaders, W: PageReader>
+    AgentTaskPipeline<R, O, G, H, D, W>
+{
     pub fn new(
         usecase: MatosUseCase,
         runtime: R,
         oauth: O,
         gateway: G,
         host: Option<H>,
+        readers: AgentReaders<D, W>,
         config: AgentTaskConfig,
     ) -> Self {
         Self {
@@ -232,6 +280,7 @@ impl<R: TaskRuntime, O: McpOAuth, G: McpGateway, H: CodeHost> AgentTaskPipeline<
             oauth,
             gateway,
             host,
+            readers,
             config,
         }
     }
@@ -270,12 +319,19 @@ impl<R: TaskRuntime, O: McpOAuth, G: McpGateway, H: CodeHost> AgentTaskPipeline<
             return Ok(());
         };
         tracing::info!(%run_id, resumed = context.resumed, "agent task claimed");
-        self.track(&context, TaskStage::Started).await;
+        self.usecase
+            .follow_run(&context.run, TaskStage::Started)
+            .await;
         let result = match self.run_task(&context).await {
             Ok(TaskEnd::Finished(result)) => result,
             Ok(TaskEnd::Cancelled) => {
                 self.usecase.finish_cancelled(run_id).await?;
                 tracing::info!(%run_id, "agent task cancelled");
+                return Ok(());
+            }
+            Ok(TaskEnd::Paused) => {
+                let paused = self.usecase.pause_run_for_budget(run_id).await?;
+                tracing::warn!(%run_id, paused, "agent task paused: the budget is spent");
                 return Ok(());
             }
             Err(error) => {
@@ -291,26 +347,13 @@ impl<R: TaskRuntime, O: McpOAuth, G: McpGateway, H: CodeHost> AgentTaskPipeline<
         } else {
             TaskStage::Failed
         };
-        self.track(&context, stage).await;
+        self.usecase.follow_run(&context.run, stage).await;
         self.relaunch(&context).await;
         match result {
             Ok(()) => tracing::info!(%run_id, "agent task succeeded"),
             Err(error) => tracing::warn!(%run_id, %error, "agent task failed"),
         }
         Ok(())
-    }
-
-    /// Keeps the card's column in step with the run. The board is a view of
-    /// the run: a failed move is logged and never fails the run.
-    async fn track(&self, context: &AgentTaskContext, stage: TaskStage) {
-        let run = &context.run;
-        let moved = self
-            .usecase
-            .track_task_card(run, context.card_id, stage)
-            .await;
-        if let Err(error) = moved {
-            tracing::warn!(run_id = %run.id, %error, "the card did not follow the run");
-        }
     }
 
     /// A reply posted while the run was going starts the next one. A refused
@@ -384,23 +427,29 @@ impl<R: TaskRuntime, O: McpOAuth, G: McpGateway, H: CodeHost> AgentTaskPipeline<
             source,
             tools: exposed,
             reports,
+            provider,
             target,
+            alternates,
             files,
             attachments,
+            shelf,
         } = prepared;
+        let trail = KeyTrail::default();
         step.usage.model = target.model.model.clone();
         step.agent = Some(source.agent.slug.as_str().to_owned());
-        let request = IntegratorRequest {
-            prompt: with_attachments(
-                build_prompt(
-                    &source.card,
-                    &source.comments,
-                    source.approved_call.as_ref(),
-                ),
-                &files,
+        let mut prompt = with_attachments(
+            build_prompt(
+                &source.card,
+                &source.comments,
+                source.approved_call.as_ref(),
             ),
+            &files,
+        );
+        shelf.announce(&mut prompt);
+        let request = IntegratorRequest {
+            prompt,
             attachments,
-            target,
+            target: target.clone(),
             limits: agent_task_limits(),
             deadline: self.config.deadline,
             traceparent: matos_telemetry::current_traceparent(),
@@ -415,10 +464,21 @@ impl<R: TaskRuntime, O: McpOAuth, G: McpGateway, H: CodeHost> AgentTaskPipeline<
             run,
             source: &source,
             exposed,
+            documents: Documents {
+                usecase: &self.usecase,
+                readers: &self.readers.files,
+                organization_id: run.organization_id,
+                shelf,
+            },
+            pages: source
+                .agent
+                .can_read_web()
+                .then(|| Pages::new(&self.readers.pages)),
             progress: Mutex::new(Progress {
                 step,
                 records: Vec::new(),
             }),
+            trail: Trail::open(&self.usecase, run).await?,
         };
         let raced = match self
             .usecase
@@ -426,11 +486,46 @@ impl<R: TaskRuntime, O: McpOAuth, G: McpGateway, H: CodeHost> AgentTaskPipeline<
             .await
         {
             Some(reason) => Err(reason),
-            None => tokio::select! {
-                reported = self.runtime.run_task(&system, &request, &tools) => Ok(reported),
-                reason = self.cancelled(run) => Err(reason),
-            },
+            None => {
+                let runner =
+                    Failover::new(&self.usecase, &self.runtime, run.organization_id, &trail)
+                        .falling_back_to(&alternates)
+                        .holding(Hold {
+                            run_id: run.id,
+                            seq: AGENT_TASK_SEQ,
+                            pricing: self
+                                .config
+                                .prices
+                                .price_of(target.model.provider, &target.model.model)
+                                .pricing,
+                        });
+                let size = CallSize {
+                    request_bytes: system.len()
+                        + request.prompt.len()
+                        + request
+                            .attachments
+                            .iter()
+                            .map(|attachment| attachment.bytes.len())
+                            .sum::<usize>(),
+                    max_output_tokens: request.limits.max_output_tokens,
+                };
+                tokio::select! {
+                    reported = runner.attempt(&target, size, |candidate| {
+                        let request = IntegratorRequest { target: candidate, ..request.clone() };
+                        let (runtime, system, tools) = (&self.runtime, &system, &tools);
+                        async move { runtime.run_task(system, &request, tools).await }
+                    }) => Ok(reported),
+                    reason = self.cancelled(run) => Err(reason),
+                }
+            }
         };
+        if let Err(error) = self
+            .usecase
+            .record_step_keys(run.id, AGENT_TASK_SEQ, trail.keys())
+            .await
+        {
+            tracing::warn!(run_id = %run.id, %error, "the keys of the step were not recorded");
+        }
         let Progress { step, records } = tools.progress.into_inner();
         let reported = match raced {
             Ok(reported) => reported,
@@ -440,8 +535,19 @@ impl<R: TaskRuntime, O: McpOAuth, G: McpGateway, H: CodeHost> AgentTaskPipeline<
                     .await;
             }
         };
+        if matches!(reported, Err(CoreError::BudgetSpent(_))) {
+            return Ok(TaskEnd::Paused);
+        }
         let finished = match reported {
             Ok(report) => Finished::reported(report),
+            Err(CoreError::Unavailable { reason, .. }) if provider.is_some() => Finished::failed(
+                outage(
+                    provider.as_deref().unwrap_or_default(),
+                    reason,
+                    !alternates.is_empty(),
+                ),
+                records,
+            ),
             Err(error) => Finished::failed(reason_of(&error), records),
         };
         let report = finished.result.is_ok().then(|| finished.report.clone());
@@ -536,7 +642,7 @@ impl<R: TaskRuntime, O: McpOAuth, G: McpGateway, H: CodeHost> AgentTaskPipeline<
             .await?
             .ok_or_else(|| CoreError::Invalid(MISSING_TASK.into()))?;
         if source.agent.archived {
-            return Err(CoreError::Invalid("l'agent est archivé".into()));
+            return Err(CoreError::Invalid("the agent is archived".into()));
         }
         let mut taken = Vec::new();
         let mut tools = Vec::new();
@@ -572,22 +678,33 @@ impl<R: TaskRuntime, O: McpOAuth, G: McpGateway, H: CodeHost> AgentTaskPipeline<
         } else {
             Vec::new()
         };
-        let target = self
-            .target(run, &source)
-            .await
-            .map_err(|error| match error {
-                CoreError::Database(_) => error,
-                CoreError::Invalid(message) if message == NO_PROVIDER_MESSAGE => {
+        let choices = self.chosen(run, &source).await?;
+        let mut targets = choices.iter().map(ServedChoice::target);
+        let target = match targets.next() {
+            Some(target) => target,
+            None => self
+                .target(run, &source)
+                .await
+                .map_err(|error| match error {
+                    CoreError::Database(_) => error,
                     CoreError::Invalid(message)
-                }
-                other => {
-                    CoreError::Invalid(format!("aucun modèle utilisable : {}", reason_of(&other)))
-                }
-            })?;
+                        if message == NO_PROVIDER_MESSAGE || message == TOKEN_ONLY_MESSAGE =>
+                    {
+                        CoreError::Invalid(message)
+                    }
+                    other => CoreError::Invalid(format!("no usable model: {}", reason_of(&other))),
+                })?,
+        };
+        let alternates = targets.collect();
         let files = self
             .usecase
             .card_files(run.organization_id, context.card_id)
             .await?;
+        let readers = self
+            .usecase
+            .readers_for_run(run.organization_id, Some(&run.initiated_by))
+            .await?;
+        let (files, shelf) = DocumentShelf::sort(files, readers);
         let attachments = self
             .usecase
             .files_for_model(run.organization_id, &files)
@@ -596,10 +713,44 @@ impl<R: TaskRuntime, O: McpOAuth, G: McpGateway, H: CodeHost> AgentTaskPipeline<
             source,
             tools,
             reports,
+            provider: choices.into_iter().next().map(|choice| choice.provider),
             target,
+            alternates,
             files,
             attachments,
+            shelf,
         })
+    }
+
+    async fn chosen(
+        &self,
+        run: &Run,
+        source: &AgentTaskSource,
+    ) -> Result<Vec<ServedChoice>, CoreError> {
+        let declared = source.agent.model_choices();
+        if declared.is_empty() {
+            return Ok(Vec::new());
+        }
+        let served = self
+            .usecase
+            .served_choices(
+                run.organization_id,
+                &run.initiated_by,
+                &source.agent,
+                KeyUse::Direct,
+            )
+            .await?;
+        let requested = source.task.model.as_ref().map(|model| model.model.as_str());
+        let choices = for_run(&declared, served, requested)
+            .map_err(|refusal| CoreError::Invalid(refusal.to_string()))?;
+        if source.task.model.is_none()
+            && let Some(first) = choices.first()
+        {
+            self.usecase
+                .freeze_agent_task_model(run.organization_id, run.id, &first.model_ref())
+                .await?;
+        }
+        Ok(choices)
     }
 
     async fn target(&self, run: &Run, source: &AgentTaskSource) -> Result<ModelTarget, CoreError> {
@@ -608,49 +759,83 @@ impl<R: TaskRuntime, O: McpOAuth, G: McpGateway, H: CodeHost> AgentTaskPipeline<
             .user_credentials_of(run.organization_id, &run.initiated_by)
             .await?;
         let mut organization = Vec::new();
+        let mut token_only = Vec::new();
         for kind in ProviderKind::ALL {
-            if let Some(access) = self
+            let keys = self
                 .usecase
-                .provider_access(run.organization_id, kind)
-                .await?
-            {
-                organization.push(access);
+                .ordered_keys(
+                    run.organization_id,
+                    None,
+                    KeyQuery::any(kind, KeyUse::Direct),
+                )
+                .await?;
+            if keys.refusal == Some(KeyRefusal::TokenOnly) {
+                token_only.push(kind);
+            }
+            if !keys.accesses.is_empty() {
+                organization.push(kind);
             }
         }
-        let model = match &source.task.model {
+        let (usable, tokens): (Vec<&ProviderKey>, Vec<&ProviderKey>) = credentials
+            .iter()
+            .filter(|credential| credential.enabled)
+            .partition(|credential| KeyUse::Direct.accepts(credential.auth()));
+        token_only.extend(tokens.iter().map(|credential| credential.kind));
+        let missing = |wanted: Option<ProviderKind>| {
+            let known = wanted.map_or(!token_only.is_empty(), |kind| token_only.contains(&kind));
+            CoreError::Invalid(
+                if known {
+                    TOKEN_ONLY_MESSAGE
+                } else {
+                    NO_PROVIDER_MESSAGE
+                }
+                .into(),
+            )
+        };
+        let connected: Vec<ProviderKind> =
+            usable.iter().map(|credential| credential.kind).collect();
+        let organization_model = run
+            .models
+            .as_ref()
+            .unwrap_or(&self.config.default_models)
+            .require_role(AgentRole::Integrator)?;
+        let mut model = match &source.task.model {
             Some(frozen) => frozen.clone(),
             None => {
-                let summaries: Vec<UserProviderSummary> =
-                    credentials.iter().map(UserProviderSummary::from).collect();
-                let kinds: Vec<ProviderKind> =
-                    organization.iter().map(|access| access.kind).collect();
-                let assignments = run.models.as_ref().unwrap_or(&self.config.default_models);
+                let preferences = self
+                    .usecase
+                    .user_preferences_of(run.organization_id, &run.initiated_by)
+                    .await?;
                 let chosen = choose_model(
                     &source.agent.model,
-                    &summaries,
-                    &kinds,
-                    assignments.require_role(AgentRole::Integrator)?,
+                    &connected,
+                    &preferences,
+                    &organization,
+                    organization_model,
                 )
-                .ok_or_else(|| CoreError::Invalid(NO_PROVIDER_MESSAGE.into()))?;
+                .ok_or_else(|| missing(None))?;
                 self.usecase
                     .freeze_agent_task_model(run.organization_id, run.id, &chosen)
                     .await?
             }
         };
-        let access = credentials
-            .into_iter()
-            .find(|credential| credential.kind == model.provider)
-            .map(ProviderAccess::from)
-            .or_else(|| {
-                organization
-                    .into_iter()
-                    .find(|access| access.kind == model.provider)
-            })
-            .ok_or_else(|| CoreError::Invalid(NO_PROVIDER_MESSAGE.into()))?;
-        Ok(ModelTarget {
-            model,
-            access: Some(access),
-        })
+        if organization_model.is_same_model(&model) {
+            model.key = organization_model.key;
+        }
+        let mut target = self
+            .usecase
+            .model_target(run.organization_id, Some(&run.initiated_by), model)
+            .await?;
+        if target.access.is_none() {
+            if target.model.key.is_some() {
+                return Err(CoreError::Invalid(
+                    KeyRefusal::AccountUnusable.message().into(),
+                ));
+            }
+            return Err(missing(Some(target.model.provider)));
+        }
+        target.effort = source.agent.effort_on(&target.model);
+        Ok(target)
     }
 
     async fn conclude(
@@ -675,8 +860,11 @@ impl<R: TaskRuntime, O: McpOAuth, G: McpGateway, H: CodeHost> AgentTaskPipeline<
             model,
             input_tokens: finished.usage.input_tokens,
             output_tokens: finished.usage.output_tokens,
+            cache_read_tokens: finished.usage.cache_read_tokens,
+            cache_creation_tokens: finished.usage.cache_creation_tokens,
         };
         step.cost_micros = finished.cost_micros;
+        step.price_estimated = finished.price_estimated;
         step.latency_ms = Some(i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX));
         step.finished_at = Some(Utc::now());
         match &finished.result {
@@ -773,11 +961,16 @@ fn build_system(source: &AgentTaskSource, reports: &[CrewAgent]) -> String {
     } else {
         String::new()
     };
+    let web = if source.agent.can_read_web() {
+        format!("\n\n{}", web_prompt())
+    } else {
+        String::new()
+    };
     match skills_prompt(&source.skills, PROMPT_SKILLS_MAX_CHARS) {
         Some(skills) => {
-            format!("{identity}\n\n{skills}\n\n{GUARDRAILS}\n- {writes}{delegation}")
+            format!("{identity}\n\n{skills}\n\n{GUARDRAILS}\n- {writes}{web}{delegation}")
         }
-        None => format!("{identity}\n\n{GUARDRAILS}\n- {writes}{delegation}"),
+        None => format!("{identity}\n\n{GUARDRAILS}\n- {writes}{web}{delegation}"),
     }
 }
 
@@ -933,7 +1126,7 @@ struct Progress {
     records: Vec<ToolRecord>,
 }
 
-struct McpTools<'a, O, G, H> {
+struct McpTools<'a, O, G, H, D, W> {
     usecase: &'a MatosUseCase,
     oauth: &'a O,
     gateway: &'a G,
@@ -941,7 +1134,10 @@ struct McpTools<'a, O, G, H> {
     run: &'a Run,
     source: &'a AgentTaskSource,
     exposed: Vec<ExposedTool>,
+    documents: Documents<'a, D>,
+    pages: Option<Pages<'a, W>>,
     progress: Mutex<Progress>,
+    trail: Trail<'a>,
 }
 
 fn failed(text: impl Into<String>, summary: impl Into<String>) -> ToolAnswer {
@@ -952,7 +1148,9 @@ fn failed(text: impl Into<String>, summary: impl Into<String>) -> ToolAnswer {
     }
 }
 
-impl<O: McpOAuth, G: McpGateway, H: CodeHost> McpTools<'_, O, G, H> {
+impl<O: McpOAuth, G: McpGateway, H: CodeHost, D: FileReaders, W: PageReader>
+    McpTools<'_, O, G, H, D, W>
+{
     fn task(&self) -> &AgentTask {
         &self.source.task
     }
@@ -966,12 +1164,24 @@ impl<O: McpOAuth, G: McpGateway, H: CodeHost> McpTools<'_, O, G, H> {
         }
     }
 
-    async fn answer(&self, name: &str, arguments: &Value) -> ToolAnswer {
+    async fn answer(&self, name: &str, arguments: &Value) -> Answered {
+        if name == READ_PAGE_TOOL
+            && let Some(pages) = &self.pages
+        {
+            return pages.read(arguments).await;
+        }
+        self.answer_privately(name, arguments).await.into()
+    }
+
+    async fn answer_privately(&self, name: &str, arguments: &Value) -> ToolAnswer {
         if name == DELEGATE_TOOL && self.source.agent.can_delegate() {
             return self
                 .usecase
                 .delegate_from_run(self.host, self.run, self.source, arguments)
                 .await;
+        }
+        if name == READ_DOCUMENT_TOOL && !self.documents.shelf.is_empty() {
+            return self.documents.read(arguments).await;
         }
         let Some(tool) = self.exposed.iter().find(|tool| tool.name == name) else {
             return failed(
@@ -1007,8 +1217,15 @@ impl<O: McpOAuth, G: McpGateway, H: CodeHost> McpTools<'_, O, G, H> {
                 return failed(INTERNAL_ANSWER, format!("{name}: internal error"));
             }
         }
+        if tool.write && self.source.agent.autonomy() == Autonomy::ReadOnly {
+            return failed(
+                READ_ONLY_REFUSED,
+                format!("{name}: write refused, agent is read-only"),
+            );
+        }
         if tool.write && !self.task().allow_writes {
-            if self.spend_grant(name, arguments).await {
+            if self.spend_grant(name, arguments).await || self.spend_envelope(name, arguments).await
+            {
                 return self.call_connector(connector, tool, arguments).await;
             }
             return self.request_approval(name, arguments).await;
@@ -1033,6 +1250,28 @@ impl<O: McpOAuth, G: McpGateway, H: CodeHost> McpTools<'_, O, G, H> {
             Ok(spent) => spent,
             Err(error) => {
                 tracing::warn!(run_id = %self.run.id, tool = name, %error, "the approved call could not be spent");
+                false
+            }
+        }
+    }
+
+    /// True when a pre-approval of the member who started the run covers this
+    /// call; one of its calls is spent before the call is made.
+    async fn spend_envelope(&self, name: &str, arguments: &Value) -> bool {
+        let agent = &self.source.agent;
+        let call = EnvelopedCall {
+            organization_id: self.run.organization_id,
+            agent: (agent.id, agent.name.as_str()),
+            member: &self.run.initiated_by,
+            card_id: self.task().card_id,
+            run_id: self.run.id,
+            tool: name,
+            arguments,
+        };
+        match self.usecase.cover_with_envelope(call).await {
+            Ok(covered) => covered.is_some(),
+            Err(error) => {
+                tracing::warn!(run_id = %self.run.id, tool = name, %error, "the pre-approvals could not be spent");
                 false
             }
         }
@@ -1147,7 +1386,9 @@ impl<O: McpOAuth, G: McpGateway, H: CodeHost> McpTools<'_, O, G, H> {
     }
 }
 
-impl<O: McpOAuth, G: McpGateway, H: CodeHost> IntegratorTools for McpTools<'_, O, G, H> {
+impl<O: McpOAuth, G: McpGateway, H: CodeHost, D: FileReaders, W: PageReader> IntegratorTools
+    for McpTools<'_, O, G, H, D, W>
+{
     fn specs(&self) -> Vec<ToolSpec> {
         let mut specs: Vec<ToolSpec> = self
             .exposed
@@ -1161,14 +1402,22 @@ impl<O: McpOAuth, G: McpGateway, H: CodeHost> IntegratorTools for McpTools<'_, O
         if self.source.agent.can_delegate() {
             specs.push(delegate_spec());
         }
+        if !self.documents.shelf.is_empty() {
+            specs.push(read_document_spec());
+        }
+        if self.pages.is_some() {
+            specs.push(read_page_spec());
+        }
         specs
     }
 
     async fn call(&self, name: &str, arguments: &Value) -> ToolAnswer {
         let started = Instant::now();
-        let answer = self.answer(name, arguments).await;
-        self.stamp(name, arguments, &answer, started).await;
-        answer
+        let call = self.trail.called(name, redacted_arguments(arguments)).await;
+        let answered = self.answer(name, arguments).await;
+        self.stamp(name, arguments, &answered.answer, started).await;
+        self.trail.answered(call, name, &answered).await;
+        answered.answer
     }
 }
 
@@ -1188,6 +1437,7 @@ mod tests {
             organization_id,
             card_id: Some(CardId::new()),
             comment_id: None,
+            message_id: None,
             name: name.into(),
             media_type,
             size_bytes: 2_048,

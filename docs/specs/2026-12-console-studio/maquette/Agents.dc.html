@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Matos — Agents</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#FAFAF9}
+a{color:#2B47D1;text-decoration:none}a:hover{color:#16181D}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #FAFAF9; color: #16181D; font-family: Inter, system-ui, sans-serif; letter-spacing: -0.01em; display: flex; flex-wrap: wrap; align-items: flex-start">
+  <dc-import name="Nav" page="Agents" hint-size="256px,1040px"></dc-import>
+  <main style="flex: 999 1 560px; min-width: 0">
+    <div style="width: 100%; max-width: 1120px; margin: 0 auto; padding: 56px 48px 72px; box-sizing: border-box">
+      <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
+        <div>
+          <h1 style="margin: 0; font-size: 34px; font-weight: 600; letter-spacing: -0.04em">Agents</h1>
+          <p style="margin: 8px 0 0; font-size: 15px; color: #6B6F76">Ton équipe : qui fait quoi, avec quel modèle, et jusqu'où elle peut aller.</p>
+        </div>
+        <div style="display: flex; gap: 8px">
+          <a href="#" style="min-height: 38px; display: inline-flex; align-items: center; padding: 0 14px; border-radius: 10px; background: #F0F0ED; color: #16181D; font-size: 14px; font-weight: 500">Organigramme</a>
+          <a href="#" style="min-height: 38px; display: inline-flex; align-items: center; gap: 8px; padding: 0 16px; border-radius: 10px; corner-shape: squircle; background: #16181D; color: #FFFFFF; font-size: 14px; font-weight: 500"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>Recruter un agent</a>
+        </div>
+      </header>
+
+      <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; margin-top: 36px">
+        <sc-for list="{{agents}}" as="a" hint-placeholder-count="5">
+          <a href="#" style="display: flex; flex-direction: column; border-radius: 16px; corner-shape: squircle; background: #F2F2EF; overflow: hidden; color: #16181D">
+            <span style="position: relative; display: flex; align-items: center; justify-content: center; height: 168px">
+              <span aria-hidden="true" style="position: absolute; left: 0; right: 0; top: 84px; height: 1px; background: #E3E3DF"></span>
+              <span aria-hidden="true" style="position: absolute; top: 0; bottom: 0; left: {{a.vx}}; width: 1px; background: #E3E3DF"></span>
+              <span aria-hidden="true" style="position: absolute; top: 24px; right: 28px; width: 4px; height: 4px; border-radius: 50%; background: #16181D"></span>
+              <span style="position: relative; width: 104px; height: 104px; background: #FFFFFF; border-radius: 6px; box-shadow: 0 1px 0 #E3E3DF, 0 8px 18px rgba(22,24,29,0.06); transform: rotate({{a.tilt}}); display: flex; align-items: center; justify-content: center; opacity: {{a.fade}}">
+                <dc-import name="PixelCrab" hue="{{a.hue}}" gear="{{a.gear}}" scale="4" label="{{a.name}}" hint-size="80px,76px"></dc-import>
+              </span>
+              <span style="position: absolute; top: 14px; left: 14px; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: #FFFFFF; font-size: 12px; color: {{a.stateInk}}"><span aria-hidden="true" style="width: 6px; height: 6px; border-radius: 50%; background: {{a.stateDot}}"></span>{{a.state}}</span>
+            </span>
+            <span style="display: block; padding: 16px 18px 18px; background: #FFFFFF; border-top: 1px solid #E8E8E4; flex: 1">
+              <span style="display: flex; align-items: baseline; gap: 8px"><span style="font-size: 16px; font-weight: 600">{{a.name}}</span><span style="font-size: 13px; color: #6B6F76">{{a.role}}</span></span>
+              <span style="display: block; font-size: 13px; color: #3B4049; margin-top: 6px; line-height: 1.45">{{a.does}}</span>
+              <span style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px">
+                <span style="font-family: 'JetBrains Mono', monospace; font-size: 11.5px; padding: 3px 8px; border-radius: 6px; background: #F2F2EF">{{a.model}}</span>
+                <span style="font-size: 11.5px; font-weight: 600; padding: 3px 8px; border-radius: 6px; background: {{a.whereBg}}; color: {{a.whereInk}}">{{a.where}}</span>
+                <span style="font-size: 11.5px; padding: 3px 8px; border-radius: 6px; background: #F2F2EF; color: #3B4049">{{a.access}}</span>
+              </span>
+              <span style="display: flex; justify-content: space-between; margin-top: 14px; padding-top: 12px; border-top: 1px solid #EFEFEB; font-size: 12.5px; color: #6B6F76"><span>{{a.runs}} exécutions · 14 j</span><span style="color: #16181D; font-weight: 500">{{a.cost}}</span></span>
+            </span>
+          </a>
+        </sc-for>
+        <a href="#" style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 380px; border-radius: 16px; corner-shape: squircle; border: 1.5px dashed #D9D9D4; color: #3B4049; font-size: 14px; font-weight: 500">
+          <span aria-hidden="true" style="width: 44px; height: 44px; border-radius: 12px; background: #F2F2EF; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg></span>
+          Recruter un agent
+          <span style="font-size: 13px; font-weight: 400; color: #6B6F76">Rôle, modèle, dépôts, permissions</span>
+        </a>
+      </div>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1380}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const work = { state: 'Au travail', stateDot: '#3D5DF0', stateInk: '#2B47D1', fade: 1 };
+    const idle = { state: 'Disponible', stateDot: '#9AA0AA', stateInk: '#6B6F76', fade: 1 };
+    const sleep = { state: 'En veille', stateDot: '#C9CCD3', stateInk: '#6B6F76', fade: 0.55 };
+    const local = { where: 'Local', whereBg: '#E3F1E8', whereInk: '#187A40' };
+    const cloud = { where: 'Cloud', whereBg: '#ECEEF2', whereInk: '#3B4049' };
+    return {
+      agents: [
+        { ...idle, ...local, name: 'Bernard', role: 'Capitaine', does: 'Reçoit tes missions, pose les questions utiles et propose des cartes.', model: 'mistral-small', access: 'Kanban · lecture', runs: 31, cost: '1,10 €', hue: 109, gear: 'none', tilt: '-5deg', vx: '30%' },
+        { ...work, ...local, name: 'Extracteur', role: 'Transcripts', does: 'Repère les actions dans un transcript et cite le passage exact.', model: 'mistral-small', access: 'Sources · lecture', runs: 64, cost: '1,50 €', hue: 80, gear: 'paper', tilt: '0deg', vx: '70%' },
+        { ...work, ...local, name: 'Rédacteur', role: 'Cartes', does: 'Écrit les cartes proposées, avec critères d\u2019acceptation.', model: 'qwen-3', access: 'Kanban · proposer', runs: 58, cost: '1,70 €', hue: 286, gear: 'none', tilt: '6deg', vx: '24%' },
+        { ...work, ...cloud, name: 'Exécutant', role: 'Chantiers', does: 'Prend une carte validée, code dans une VM isolée et ouvre la PR.', model: 'claude-code', access: '2 dépôts · fix/*', runs: 119, cost: '8,10 €', hue: 124, gear: 'hat', tilt: '0deg', vx: '66%' },
+        { ...sleep, ...local, name: 'Veille légale', role: 'Routine', does: 'Surveille les textes publiés chaque lundi et résume ce qui change.', model: 'mistral-small', access: 'Web · lecture', runs: 0, cost: '0,00 €', hue: 233, gear: 'clock', tilt: '-4deg', vx: '40%' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

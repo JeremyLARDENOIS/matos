@@ -140,7 +140,7 @@ async fn submit(
             body: BODY.into(),
             metadata: matos_core::domain::transcript::MeetingMetadata::new(
                 None,
-                None,
+                vec![],
                 repository.map(str::to_owned),
             )
             .unwrap(),

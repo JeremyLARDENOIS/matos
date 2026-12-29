@@ -10,6 +10,8 @@ pub struct GithubIntegration {
     pub apps: Arc<GithubApps>,
     pub signer: Option<StateSigner>,
     pub console_url: Option<String>,
+    /// Where GitHub delivers the App's events, from `PUBLIC_API_URL`.
+    pub webhook_url: Option<String>,
 }
 
 impl GithubIntegration {
@@ -18,6 +20,7 @@ impl GithubIntegration {
             apps,
             signer: None,
             console_url: None,
+            webhook_url: None,
         }
     }
 

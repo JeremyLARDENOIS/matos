@@ -6,7 +6,8 @@ forbid (
     Matos::Action::"models.assign",
     Matos::Action::"github.manage",
     Matos::Action::"integration.manage",
-    Matos::Action::"budget.manage"
+    Matos::Action::"budget.manage",
+    Matos::Action::"agent.manage"
   ],
   resource
 )
